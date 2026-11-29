@@ -40,15 +40,17 @@ begin
     with inserted_workshops as (
         insert into public.workshops (
             organizer_id, organizing_unit, title, description, location, capacity, status,
-            registration_enabled, registration_opens_at, registration_closes_at, starts_at, ends_at
+            registration_enabled, registration_opens_at, registration_closes_at, starts_at, ends_at,
+            category, speaker
         )
         select fixture_organizer_id, 'CLB Kiem Thu WMS', fixture.title, fixture.description, 'Phong Test', 1,
             'published', true, seed_time - interval '1 hour', seed_time + interval '1 day',
-            seed_time + interval '2 days', seed_time + interval '2 days 2 hours'
+            seed_time + interval '2 days', seed_time + interval '2 days 2 hours',
+            'General', fixture.speaker
         from (values
-            ('[WMS Seed] FIFO', 'One confirmed student and two waiting students.'),
-            ('[WMS Seed] Last Seat', 'One empty seat for a two-session concurrency test.')
-        ) as fixture(title, description)
+            ('[WMS Seed] FIFO', 'One confirmed student and two waiting students.', null),
+            ('[WMS Seed] Last Seat', 'One empty seat for a two-session concurrency test.', 'WMS Test Speaker')
+        ) as fixture(title, description, speaker)
         where not exists (
             select 1 from public.workshops as existing
             where existing.organizer_id = fixture_organizer_id and existing.title = fixture.title
@@ -60,8 +62,8 @@ begin
     where title = '[WMS Seed] FIFO';
 
     if full_workshop_id is not null then
-        insert into public.registrations (user_id, workshop_id, status)
-        values (student_a_id, full_workshop_id, 'confirmed');
+        insert into public.registrations (user_id, workshop_id, status, created_at, confirmed_at)
+        values (student_a_id, full_workshop_id, 'confirmed', seed_time, seed_time);
 
         insert into public.registrations (user_id, workshop_id, status)
         values (student_b_id, full_workshop_id, 'waiting');

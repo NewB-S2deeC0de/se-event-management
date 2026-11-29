@@ -5,14 +5,13 @@ create table public.users (
     student_code text unique check (student_code <> '' and student_code = btrim(student_code)),
     faculty_name text check (btrim(faculty_name) <> ''),
     created_at timestamptz not null default now(),
-    updated_at timestamptz not null default now(),
-    constraint users_student_code_required check (role <> 'student' or student_code is not null)
+    updated_at timestamptz not null default now()
 );
 
 create table public.workshops (
     id bigint generated always as identity primary key,
     organizer_id uuid not null references public.users (id) on delete restrict,
-    organizing_unit text not null check (btrim(organizing_unit) <> ''),
+    organizing_unit text check (btrim(organizing_unit) <> ''),
     title text not null check (btrim(title) <> ''),
     description text not null,
     location text not null check (btrim(location) <> ''),
@@ -27,6 +26,9 @@ create table public.workshops (
     ends_at timestamptz not null,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
+    speaker text constraint workshops_speaker_length check (char_length(btrim(speaker)) between 1 and 200),
+    category text not null constraint workshops_category_length check (char_length(btrim(category)) between 1 and 100),
+    banner_path text,
     constraint workshops_confirmed_within_capacity check (confirmed_count between 0 and capacity),
     constraint workshop_time_order check (
         registration_opens_at < registration_closes_at
@@ -45,7 +47,13 @@ create table public.registrations (
     checked_in_by uuid references public.users (id) on delete restrict,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
+    idempotency_key uuid,
+    confirmed_at timestamptz,
+    cancelled_at timestamptz,
+    cancellation_reason text constraint registrations_cancellation_reason_values
+        check (cancellation_reason in ('student_cancelled', 'workshop_cancelled')),
     constraint registrations_id_workshop_key unique (id, workshop_id),
+    constraint registrations_idempotency_key unique (user_id, workshop_id, idempotency_key),
     constraint registrations_check_in_consistency check (
         (checked_in_at is null and checked_in_by is null)
         or (status = 'confirmed' and checked_in_at is not null and checked_in_by is not null)
@@ -215,10 +223,10 @@ grant select, insert, update, delete on public.users, public.registrations
 grant select, delete on public.workshops to service_role;
 grant insert (organizer_id, organizing_unit, title, description, location, eligibility_notes,
     capacity, status, registration_enabled, registration_opens_at, registration_closes_at,
-    starts_at, ends_at, created_at, updated_at),
+    starts_at, ends_at, created_at, updated_at, speaker, category, banner_path),
     update (organizer_id, organizing_unit, title, description, location, eligibility_notes,
     capacity, status, registration_enabled, registration_opens_at, registration_closes_at,
-    starts_at, ends_at, created_at, updated_at)
+    starts_at, ends_at, created_at, updated_at, speaker, category, banner_path)
     on public.workshops to service_role;
 grant select on public.waiting_list to service_role;
 grant usage on sequence public.workshops_id_seq, public.registrations_id_seq to service_role;

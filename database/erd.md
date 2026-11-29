@@ -36,6 +36,9 @@ erDiagram
         timestamptz ends_at
         timestamptz created_at
         timestamptz updated_at
+        text speaker
+        text category
+        text banner_path
     }
 
     REGISTRATIONS {
@@ -47,6 +50,10 @@ erDiagram
         uuid checked_in_by FK
         timestamptz created_at
         timestamptz updated_at
+        uuid idempotency_key
+        timestamptz confirmed_at
+        timestamptz cancelled_at
+        text cancellation_reason
     }
 
     WAITING_LIST {
@@ -57,7 +64,9 @@ erDiagram
     }
 ```
 
-- `users.student_code` bắt buộc với vai trò `student` và duy nhất khi có giá trị. `faculty_name` có thể để trống.
+- `users.student_code` và `faculty_name` có thể để trống. `student_code` duy nhất khi có giá trị.
+- `workshops.category` bắt buộc. `speaker`, `organizing_unit` và `banner_path` có thể để trống.
 - `workshops.confirmed_count` do trigger cập nhật cùng giao dịch với đăng ký. Ràng buộc `0 <= confirmed_count <= capacity` cũng chặn việc giảm sức chứa thấp hơn số suất đã xác nhận.
+- Bộ `(user_id, workshop_id, idempotency_key)` duy nhất khi có khóa. Đăng ký qua API lưu khóa cùng lịch sử xác nhận và hủy.
 - `registrations.checked_in_by` tham chiếu `users.id`. Một đăng ký đã điểm danh phải có cả thời điểm và người thực hiện, đồng thời ở trạng thái `confirmed`. Backend kiểm tra quyền điểm danh trên từng workshop.
 - `waiting_list (registration_id, workshop_id)` là khóa ngoại ghép trỏ đến `registrations (id, workshop_id)`. Điều này giữ mục chờ thuộc đúng workshop. Thứ tự FIFO trong từng workshop là `joined_at, id`.
