@@ -3,7 +3,11 @@
 -- wms-organizer@example.com, wms-student-a@example.com,
 -- wms-student-b@example.com, wms-student-c@example.com
 -- Run this file through the SQL Editor after applying the schema.
--- Re-running keeps the current state of existing fixture workshops.
+-- Re-running keeps the current state of existing fixture workshops; this is NOT a reset.
+-- This script may change fixture profile roles: NEVER use it against production accounts.
+-- Seed registrations have no idempotency key or consent payload; do not infer API consent.
+-- category General below is explicit fixture data, not a product/SQL default.
+-- Check-in is deferred beyond v1; no checked_in_* value is written here.
 
 do $$
 declare

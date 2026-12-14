@@ -52,6 +52,11 @@ create table public.registrations (
     cancelled_at timestamptz,
     cancellation_reason text constraint registrations_cancellation_reason_values
         check (cancellation_reason in ('student_cancelled', 'workshop_cancelled')),
+    -- NULL for seed/legacy without evidence; API routines must write the normalized boolean.
+    request_accept_waitlist boolean,
+    constraint registrations_payload_requires_key check (
+        request_accept_waitlist is null or idempotency_key is not null
+    ),
     constraint registrations_id_workshop_key unique (id, workshop_id),
     constraint registrations_idempotency_key unique (user_id, workshop_id, idempotency_key),
     constraint registrations_check_in_consistency check (
