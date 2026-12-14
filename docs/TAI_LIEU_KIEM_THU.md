@@ -18,12 +18,12 @@
     - [3.2.3. Test case 3: Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng](#test-case-3)
     - [3.2.4. Test case 4: Tìm kiếm, lọc workshop và đăng ký thành công khi còn suất](#test-case-4)
       - [3.2.4.1. Dữ liệu kiểm thử tìm kiếm và lọc](#3241-dữ-liệu-kiểm-thử-tìm-kiếm-và-lọc)
-    - [3.2.5. Test case 5: Tự động ghi nhận vào danh sách chờ khi workshop hết suất](#test-case-5)
+    - [3.2.5. Test case 5: Xác nhận vào danh sách chờ khi workshop hết suất](#test-case-5)
     - [3.2.6. Test case 6: Sinh viên hủy đăng ký chính thức và tự động chuyển suất FIFO](#test-case-6)
     - [3.2.7. Test case 7: Cập nhật tăng sức chứa workshop và tự động đôn danh sách chờ](#test-case-7)
     - [3.2.8. Test case 8: Kiểm tra điều kiện tham gia khi đăng ký và chuyển suất](#test-case-8)
     - [3.2.9. Test case 9: Ban tổ chức hủy workshop và hủy hàng loạt lượt đăng ký hiệu lực](#test-case-9)
-    - [3.2.10. Test case 10: Điểm danh sinh viên tham dự và xuất báo cáo danh sách CSV](#test-case-10)
+    - [3.2.10. Test case 10: Xem danh sách tham gia và xuất CSV](#test-case-10)
 
 <a id="bảng-đánh-giá-thành-viên"></a>
 
@@ -45,11 +45,11 @@
 Kiểm thử hệ thống Workshop Management System (WMS) theo các yêu cầu chức năng (`FR-01`–`FR-12`), yêu cầu phi chức năng (`NFR-01`–`NFR-06`), quy định nghiệp vụ (`BR-01`–`BR-08`) trong tài liệu *Phân tích yêu cầu* và kiến trúc trong *Tài liệu Thiết kế*.
 
 * **Phạm vi kiểm thử (In-Scope):**
-  * Xác thực phiên qua Supabase Auth (OAuth Microsoft / Email) và kiểm soát phân quyền RBAC (`student`, `organizer`, khách vãng lai).
+  * Xác thực phiên qua Supabase Auth Email/Password demo (OAuth giai đoạn sau) và kiểm soát phân quyền RBAC (`student`, `organizer`, khách vãng lai).
   * Khám phá, tìm kiếm, lọc và xem chi tiết workshop (`UC-01`–`UC-03`).
-  * Luồng đăng ký chính thức, tự động vào danh sách chờ (`UC-05`, `UC-06`), chống trùng giao dịch (`Idempotency-Key`), kiểm tra điều kiện tham gia (`eligibility_notes`) và hủy đăng ký (`UC-08`).
+  * Luồng đăng ký chính thức, xác nhận vào danh sách chờ (`UC-05`, `UC-06`), chống trùng giao dịch (`Idempotency-Key`), kiểm tra điều kiện tham gia (`eligibility_notes`) và hủy đăng ký (`UC-08`).
   * Cơ chế chuyển suất tự động theo nguyên tắc FIFO khi có lượt hủy hợp lệ hoặc khi Ban tổ chức tăng sức chứa (`FR-06`, `BR-04`, `BR-05`).
-  * Quản lý vòng đời workshop của Ban tổ chức: tạo, sửa, upload banner, đóng/mở đăng ký, hủy sự kiện hàng loạt, điểm danh và xuất báo cáo CSV (`UC-09`–`UC-13`, `FR-11`).
+  * Quản lý vòng đời workshop của Ban tổ chức: tạo, sửa, upload banner, đóng/mở đăng ký, hủy sự kiện hàng loạt, roster và xuất báo cáo CSV (`UC-09`–`UC-13`, `FR-11`).
   * Kiểm thử chịu tải tranh chấp đồng thời (Concurrency) tại điểm giới hạn sức chứa (`NFR-04`).
 * **Ngoài phạm vi kiểm thử (Out-of-Scope):**
   * Các tính năng chưa thuộc phạm vi phiên bản hiện tại như thông báo qua email/push notification tự động, quét mã QR check-in và kết nối WebSocket thời gian thực.
@@ -95,12 +95,12 @@ Kiểm thử hệ thống Workshop Management System (WMS) theo các yêu cầu 
 | 2 | `TC-02` | Chống gửi trùng giao dịch đăng ký bằng `Idempotency-Key` | API `POST /workshops/{id}/registrations` (`BR-01`, `NFR-04`) | Chế Nguyễn Thùy Trang | Xác minh hệ thống không tạo nhiều bản ghi đăng ký khi người dùng nhấn đúp hoặc gửi lại yêu cầu do rớt mạng. |
 | 3 | `TC-03` | Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng | Transaction Lock & Trigger (`FR-05`, `NFR-04`, `NFR-06`) | Chế Nguyễn Thùy Trang | Đảm bảo khi 30 sinh viên đăng ký cùng lúc vào 1 suất trống, chỉ có đúng 1 người được `confirmed` và 29 người vào `waiting_list`, không vượt sức chứa. |
 | 4 | `TC-04` | Tìm kiếm, lọc workshop và đăng ký thành công khi còn suất | UI & API `GET /workshops`, `POST /workshops/{id}/registrations` (`UC-02`, `UC-05`) | Bùi Quốc Đạt | Xác minh sinh viên tìm được workshop phù hợp và nhận vé chính thức kèm `confirmed_at` khi còn chỗ. |
-| 5 | `TC-05` | Tự động ghi nhận vào danh sách chờ khi workshop hết suất | UI & API `POST /workshops/{id}/registrations` (`UC-06`, `FR-05`) | Bùi Quốc Đạt | Xác minh khi workshop đã đầy nhưng cổng đăng ký vẫn mở, sinh viên được xếp vào cuối hàng chờ kèm thứ tự chính xác. |
+| 5 | `TC-05` | Xác nhận vào danh sách chờ khi workshop hết suất | UI & API `POST /workshops/{id}/registrations` (`UC-06`, `FR-05`) | Bùi Quốc Đạt | Xác minh khi workshop đã đầy nhưng cổng đăng ký vẫn mở, sinh viên được xếp vào cuối hàng chờ kèm thứ tự chính xác. |
 | 6 | `TC-06` | Sinh viên hủy đăng ký chính thức và tự động chuyển suất FIFO | API `POST /registrations/{id}/cancel` (`UC-08`, `FR-06`, `BR-05`) | Bùi Quốc Đạt | Xác minh khi người đã xác nhận hủy trước giờ bắt đầu, người đứng đầu hàng chờ `(joined_at, id)` tự động được đôn lên `confirmed` và giữ nguyên mã đăng ký. |
 | 7 | `TC-07` | Cập nhật tăng sức chứa workshop và tự động đôn danh sách chờ | API `PATCH /workshops/{id}` (`UC-10`, `FR-10`, `BR-05`) | Chế Nguyễn Thùy Trang | Xác minh khi Ban tổ chức tăng `capacity`, hệ thống tự động chuyển các lượt chờ đủ điều kiện lên `confirmed` cho đến khi hết chỗ trống. |
 | 8 | `TC-08` | Kiểm tra điều kiện tham gia (`eligibility_notes`) khi đăng ký & chuyển suất | Service Validation & FIFO Engine (`FR-03`, `BR-02`) | Chế Nguyễn Thùy Trang | Xác minh hệ thống từ chối (`403 ELIGIBILITY_NOT_MET`) sinh viên không thỏa quy tắc `FACULTY` / `STUDENT_PREFIX` và bỏ qua lượt không đủ điều kiện khi xét FIFO. |
 | 9 | `TC-09` | Ban tổ chức hủy workshop và hủy hàng loạt lượt đăng ký hiệu lực | API `POST /workshops/{id}/cancel` (`UC-11`, `BR-07`) | Trần Thị Lợi | Xác minh khi workshop bị hủy, toàn bộ vé `confirmed` và `waiting` chuyển sang `cancelled` với lý do `workshop_cancelled` và không kích hoạt chuyển suất FIFO. |
-| 10 | `TC-10` | Điểm danh sinh viên tham dự và xuất báo cáo danh sách CSV | API Check-in & `GET .../export` (`FR-11`) | Trần Thị Lợi | Xác minh Ban tổ chức điểm danh được sinh viên đã xác nhận và xuất file CSV đúng định dạng UTF-8, không chứa người chờ và chống lỗi CSV Formula Injection. |
+| 10 | `TC-10` | Xem danh sách tham gia và xuất CSV | Roster & `GET .../export` (`FR-11`) | Trần Thị Lợi | Xác minh Ban tổ chức xem roster và xuất file CSV đúng định dạng UTF-8, không chứa người chờ và chống lỗi CSV Formula Injection. |
 
 <a id="đặc-tả-các-test-case"></a>
 
@@ -118,7 +118,7 @@ Người soạn thảo TC-01–TC-10: Nguyễn Thế Anh (24120164). Mỗi test 
 | **Related Use case** | `UC-04` (Đăng nhập), `UC-10` (Chỉnh sửa workshop), `UC-13` (Quản lý danh sách tham gia) — Đáp ứng `FR-09`, `BR-08`, `NFR-05` |
 | **Context** | Hệ thống đã có tài khoản `wms-organizer@example.com` (sở hữu workshop `[WMS Seed] FIFO` có ID thực tế `{fifo_id}`), một tài khoản tổ chức khác `wms-organizer-2@example.com` (không sở hữu `{fifo_id}`), và tài khoản sinh viên `wms-student-a@example.com`. |
 | **Input Data** | 1. Request không gửi token gọi `GET /api/v1/me/registrations`.<br>2. Token của `wms-student-a@example.com` gọi `POST /api/v1/workshops` với payload tạo workshop hợp lệ.<br>3. Token của `wms-organizer-2@example.com` gọi `GET /api/v1/workshops/{fifo_id}/registrations` và `PATCH /api/v1/workshops/{fifo_id}`.<br>4. Truy vấn trực tiếp bảng `public.registrations` bằng `anon` key của Supabase. |
-| **Expected Output** | 1. Request thiếu token trả về HTTP `401 UNAUTHENTICATED`.<br>2. Sinh viên gọi API tạo workshop trả về HTTP `403 FORBIDDEN`.<br>3. Ban tổ chức khác không phải chủ sở hữu `{fifo_id}` gọi xem roster hoặc chỉnh sửa `{fifo_id}` trả về HTTP `403 FORBIDDEN`.<br>4. Truy vấn trực tiếp bằng `anon` key bị từ chối bởi chính sách Row Level Security (RLS) của PostgreSQL. |
+| **Expected Output** | 1. Request thiếu token trả về HTTP `401 UNAUTHENTICATED`.<br>2. Sinh viên gọi API tạo workshop trả về HTTP `403 FORBIDDEN`.<br>3. Ban tổ chức khác không phải chủ sở hữu `{fifo_id}` gọi xem roster hoặc chỉnh sửa `{fifo_id}` trả về HTTP `403 FORBIDDEN`.<br>4. Truy vấn trực tiếp bằng `anon` key bị từ chối bởi grants/RLS; service_role bypass RLS không chứng minh caller runtime riêng đã đúng quyền. |
 | **Test steps** | 1. Gửi request `GET /api/v1/me/registrations` không kèm header `Authorization`.<br>2. Đăng nhập bằng `wms-student-a@example.com`, lấy `access_token` và gửi `POST /api/v1/workshops`.<br>3. Dùng tài khoản chủ sở hữu xác minh workshop FIFO tồn tại (GET chi tiết trả 200), lưu ID thực tế `{fifo_id}` và đối chiếu quyền sở hữu trong CSDL. Xác minh organizer thứ hai không sở hữu workshop. Đăng nhập bằng `wms-organizer-2@example.com`, lấy `access_token` và lần lượt gọi `GET /api/v1/workshops/{fifo_id}/registrations` cùng `PATCH /api/v1/workshops/{fifo_id}` với payload chỉnh sửa hợp lệ; đối chiếu dữ liệu trước/sau để bảo đảm không thay đổi.<br>4. Gọi REST API trực tiếp của Supabase (`/rest/v1/registrations`) bằng `anon` key để kiểm tra RLS.<br>5. Đối chiếu mã trạng thái HTTP và nội dung JSON lỗi trả về. |
 | **Actual Output** | *Chưa thực hiện kiểm thử.* |
 | **Result** | *Not Run (chưa kiểm thử)* |
@@ -147,7 +147,7 @@ Người soạn thảo TC-01–TC-10: Nguyễn Thế Anh (24120164). Mỗi test 
 | **Test case** | `TC-03`: Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng |
 | **Related Use case** | `UC-05` (Đăng ký workshop), `UC-06` (Đăng ký danh sách chờ) — Đáp ứng `FR-04`, `FR-05`, `FR-12`, `NFR-04` |
 | **Context** | Workshop `[WMS Seed] Last Seat` đang ở trạng thái `published`, `registration_enabled = true`, chưa tới hạn đăng ký, có `capacity = 1` và `confirmed_count = 0` (còn duy nhất 1 chỗ trống). |
-| **Input Data** | - 30 tài khoản sinh viên hợp lệ khác nhau (`student_01` đến `student_30`), mỗi tài khoản sở hữu Bearer JWT riêng và một `Idempotency-Key` UUID v4 duy nhất.<br>- 30 request `POST /api/v1/workshops/{last_seat_id}/registrations` được gửi đồng thời (concurrent burst). |
+| **Input Data** | - 30 tài khoản sinh viên hợp lệ khác nhau (`student_01` đến `student_30`), mỗi tài khoản sở hữu Bearer JWT riêng và một `Idempotency-Key` UUID v4 duy nhất.<br>- 30 request `POST /api/v1/workshops/{last_seat_id}/registrations` với body {"accept_waitlist":true} được gửi đồng thời (concurrent burst). |
 | **Expected Output** | - Tất cả 30 request đều trả về HTTP `201 Created` (không có lỗi `500` hay deadlock).<br>- Có 1 sinh viên nhận phản hồi `status = 'confirmed'` kèm thông tin vé (`ticket`).<br>- 29 sinh viên còn lại nhận phản hồi `status = 'waitlisted'` với `queue_position` là các số nguyên liên tiếp từ `1` đến `29` không trùng lặp.<br>- Trong CSDL: `workshops.confirmed_count = 1` (thỏa `confirmed_count <= capacity`), bảng `registrations` có 1 dòng `confirmed` và 29 dòng `waiting`, bảng `waiting_list` có đúng 29 dòng xếp theo thứ tự `(joined_at ASC, id ASC)`. |
 | **Test steps** | 1. Chuẩn bị 30 token đăng nhập của 30 tài khoản sinh viên hợp lệ trên môi trường kiểm thử.<br>2. Sử dụng công cụ kiểm thử đồng thời (K6 hoặc script bất đồng bộ) gửi đồng loạt 30 request `POST /api/v1/workshops/{last_seat_id}/registrations` tại cùng một mili-giây.<br>3. Thu thập toàn bộ 30 JSON response để thống kê số lượng trạng thái `confirmed`, `waitlisted` và kiểm tra tính duy nhất của `queue_position`.<br>4. Truy vấn bảng `workshops`, `registrations` và `waiting_list` trên Supabase PostgreSQL để xác minh không xảy ra overbooking. |
 | **Actual Output** | *Chưa thực hiện kiểm thử.* |
@@ -186,16 +186,16 @@ Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 
 
 <a id="test-case-5"></a>
 
-#### 3.2.5. Test case 5: Tự động ghi nhận vào danh sách chờ khi workshop hết suất
+#### 3.2.5. Test case 5: Xác nhận vào danh sách chờ khi workshop hết suất
 
 | Trường đặc tả | Nội dung chi tiết |
 | :--- | :--- |
-| **Test case** | `TC-05`: Tự động ghi nhận vào danh sách chờ khi workshop hết suất |
+| **Test case** | `TC-05`: Xác nhận vào danh sách chờ khi workshop hết suất |
 | **Related Use case** | `UC-06` — `FR-05` |
 | **Context** | Fixture FIFO: A confirmed, B và C đang chờ theo thứ tự, sức chứa 1; cổng đăng ký mở; sinh viên D đủ điều kiện chưa đăng ký. |
-| **Input Data** | JWT D, UUID v4 mới, ID workshop FIFO. |
-| **Expected Output** | HTTP `201 Created`, API `status = waitlisted`, `queue_position = 3`; CSDL `status = waiting`, đúng một mục chờ mới sau B và C, `confirmed_count = 1`. Không yêu cầu xác nhận lần hai; giao diện hiển thị trạng thái chờ. |
-| **Test steps** | Ghi nhận thứ tự `(joined_at, id)` trước khi chạy. D mở chi tiết và bấm đăng ký một lần. Kiểm tra phản hồi POST, giao diện và `GET /api/v1/me/registrations`; truy vấn `registrations`, `waiting_list`, `workshops`. |
+| **Input Data** | JWT D, UUID v4 mới cho mỗi thao tác, ID workshop FIFO; body {"accept_waitlist":true} sau khi xác nhận. |
+| **Expected Output** | HTTP `201 Created`, API `status = waitlisted`, `queue_position = 3`; CSDL `status = waiting`, đúng một mục chờ mới sau B và C, `confirmed_count = 1`. Phải có consent trước khi vào chờ; đã ở queue thì chuyển suất không cần xác nhận lại. Giao diện hiển thị trạng thái chờ. |
+| **Test steps** | Ghi nhận thứ tự `(joined_at, id)` trước khi chạy. D đăng ký mặc định false khi full nhận 409 WORKSHOP_FULL, chưa tạo lượt; xác nhận vào chờ rồi gửi key mới và body accept_waitlist=true. Kiểm tra phản hồi POST, giao diện và `GET /api/v1/me/registrations`; truy vấn `registrations`, `waiting_list`, `workshops`. |
 | **Actual Output** | *Chưa thực hiện kiểm thử.* |
 | **Result** | *Not Run (chưa kiểm thử)* |
 
@@ -261,18 +261,88 @@ Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 
 
 <a id="test-case-10"></a>
 
-#### 3.2.10. Test case 10: Điểm danh sinh viên tham dự và xuất báo cáo danh sách CSV
+#### 3.2.10. Test case 10: Xem danh sách tham gia và xuất CSV
 
 | Trường đặc tả | Nội dung chi tiết |
 | :--- | :--- |
-| **Test case** | `TC-10`: Điểm danh sinh viên tham dự và xuất báo cáo danh sách CSV |
+| **Test case** | `TC-10`: Xem danh sách tham gia và xuất CSV |
 | **Related Use case** | `UC-13` — `FR-11`, `BR-08` |
-| **Context** | Workshop đang diễn ra; A confirmed, B waiting, có một lượt cancelled; chủ sở hữu và organizer khác. Tạo thêm sinh viên confirmed có tên bắt đầu bằng ký tự công thức, đủ sức chứa. |
-| **Input Data** | `POST /api/v1/registrations/{id}/check-in`; `GET /api/v1/workshops/{id}/registrations/export`; JWT organizer; bộ lọc từ khóa hiện hành; tên mẫu `=TEST`, `+TEST`, `-TEST`, `@TEST`. |
-| **Expected Output** | Chủ sở hữu điểm danh A thành công; `checked_in_at` và `checked_in_by` có giá trị đúng. Không điểm danh được B hoặc lượt cancelled; organizer khác bị từ chối. CSV UTF-8 chỉ chứa confirmed khớp bộ lọc, không giới hạn theo trang, các ô bắt đầu bằng ký tự công thức được thêm dấu nháy đơn. Không điểm danh ngoài thời gian diễn ra. |
-| **Test steps** | Gọi check-in A trong thời gian diễn ra; kiểm tra CSDL; thử B, lượt cancelled, organizer khác và ngoài khung giờ trên fixture riêng. Xuất CSV có/không lọc, mở bằng trình đọc CSV UTF-8, đối chiếu toàn bộ roster và kiểm tra ký tự đầu ô ở dạng văn bản thô; thử xuất bằng organizer khác. |
+| **Context** | Workshop có A confirmed, B waiting và một lượt cancelled; chủ sở hữu và organizer khác. Tên dữ liệu có ký tự công thức, đủ sức chứa. |
+| **Input Data** | GET /api/v1/workshops/{id}/registrations và /registrations/export; JWT organizer; q hiện hành; tên =TEST, +TEST, -TEST, @TEST. Không gọi check-in API v1. |
+| **Expected Output** | Owner xem active roster và xuất toàn bộ confirmed khớp q, UTF-8, không giới hạn phân trang; escaping và chống CSV formula injection. Organizer khác bị từ chối, người chờ/cancelled không có trong CSV. |
+| **Test steps** | So sánh roster/pagination với CSV toàn bộ có/không q; thử dữ liệu Unicode/quote/newline/formula và organizer khác; kiểm tra raw CSV. Check-in online giữ cho giai đoạn sau và không là tiêu chí v1. |
 | **Actual Output** | *Chưa thực hiện kiểm thử.* |
 | **Result** | *Not Run (chưa kiểm thử)* |
 
 
+
+
+## Bổ sung baseline và traceability nghiệm thu
+
+Các test API trong tài liệu chưa chạy, không chuyển Not Run thành Passed. Demo #3 có signup/login Email/Password, public signup student, profile/JWT/confirmation; OAuth và check-in online ở giai đoạn sau. Fixture DB local và kiểm tra migration không thay thế nghiệm thu HTTP/concurrency hay Supabase Auth.
+
+TC-02 replay chỉ 200 khi payload chuẩn hóa đã biết và khớp; mismatch/legacy unknown trả 409 kể cả cancelled. TC-03 nếu tất cả true thì 1 confirmed, còn lại waiting; chế độ false thì còn lại FULL và không tạo queue. TC-04 còn suất chấp nhận omitted body/false. TC-05 phải xác nhận consent trước khi queue, sau đó tự đôn không xác nhận lại.
+
+Các dòng dưới đây là tiêu chí cho triển khai, tất cả expected/chưa chạy. AS-26–AS-33 giữ nguyên ID do file hướng dẫn review trước cung cấp, không ngụ ý có bộ lịch sử AS-01–AS-25. Các scenario cũ không có ID giữ nguyên tên để đối chiếu diff; không đánh lại số hoặc xóa scenario. Dùng tiền tố FR-F01/FR-F02/FR-F03/FR-F05 cho scenario mới của final review, duy nhất trong tài liệu. Nhãn Demo #3 và OAuth giai đoạn sau tách mốc nghiệm thu. Kết quả chạy thực tế phải được ghi riêng khi thực hiện các Issue tương ứng.
+
+| Tình huống | Kết quả mong đợi |
+| :--- | :--- |
+| Speaker bị bỏ qua/null khi POST, bỏ qua/null/rỗng khi PATCH | Kết quả đúng mục 3.1, giữ hoặc xóa diễn giả đúng ý định. |
+| Tạo workshop qua API | Lưu đủ thời điểm mở, `published/true`, phản hồi `active/open`, không lỗi NOT NULL hoặc CHECK. |
+| Request xử lý trùng mốc hết hạn | Từ chối theo `decision_at`, không ghi dữ liệu một phần. |
+| Workshop chưa đến giờ mở hoặc đang draft | Chưa mở trả lỗi theo mục 3.2. Draft không xuất hiện ở API v1. |
+| Category bị bỏ qua/null/rỗng khi POST/PATCH | Theo mục 3.3 đã được người dùng chốt: POST thiếu/null/rỗng trả 400; PATCH bỏ qua giữ nguyên, null/rỗng trả 400. Chờ nhóm review và implementation. |
+| Suất cuối vừa hết, người dùng chưa đồng ý vào chờ | `WORKSHOP_FULL`, không tạo lượt chờ. Sinh viên có thể từ chối. |
+| Đồng ý vào chờ và gửi lại vì timeout | Chỉ một lượt đăng ký, giữ nguyên ID. |
+| Đã ở hàng chờ, có suất do hủy hợp lệ hoặc tăng capacity | Tự động chuyển lượt đủ điều kiện theo `(joined_at, id)` lên confirmed, giữ ID, không cần xác nhận lại; vẫn áp dụng khi đóng cổng hoặc quá hạn đăng ký, không áp dụng khi workshop đã hủy hoặc bắt đầu. |
+| Gửi lại khóa của lượt đã hủy | Chỉ trả 200 cùng ID, cancelled và ticket:null khi payload đã biết khớp; payload khác hoặc legacy thiếu payload không xác minh được trả 409 IDEMPOTENCY_KEY_REUSED, không tạo lượt mới. |
+| Người đầu hàng chờ thiếu điều kiện | Bỏ qua trong lần xét và giữ thứ tự. Xét người đủ điều kiện tiếp theo, không vượt capacity. |
+| Eligibility sai cấu trúc hoặc hồ sơ thiếu thông tin | Sai cấu trúc trả `400`. Đăng ký mới thiếu điều kiện trả `403 ELIGIBILITY_NOT_MET`. |
+| ID lớn hơn giới hạn số nguyên an toàn của JavaScript nhưng còn trong bigint | Vẫn đọc đúng tài nguyên và serialize đúng ID. Ngoài bigint trả `404`, không lỗi cast `500`. |
+| [OAuth giai đoạn sau, không thuộc demo #3] Thiếu tên hiển thị, đăng nhập lại | Hồ sơ vẫn đáp ứng `full_name`, role mặc định student và không bị tạo trùng hoặc đổi tên ngoài ý muốn. |
+| CSV theo phạm vi v1 | Chỉ owner xuất toàn bộ confirmed phù hợp filter, escape CSV và xử lý formula injection theo contract. |
+
+Các tình huống bổ sung có ID theo review (tất cả **expected, chưa chạy**, không đánh dấu Passed):
+
+| ID đề xuất | Tình huống | Kết quả mong đợi |
+| :--- | :--- | :--- |
+| AS-26 | Promotion thử rồi admission FULL: capacity=2, A confirmed, B waiting vừa đủ điều kiện, C accept_waitlist=false | Rollback cả promotion và admission theo giới hạn v1 đã chốt tại mục 6.2; B vẫn waiting, còn một suất, không lưu key của C. |
+| AS-27 | Replay key legacy thiếu payload | Theo phương án bảo toàn đã chốt tại mục 6.3; không suy diễn payload. Nếu không xác minh được, 409 IDEMPOTENCY_KEY_REUSED là ngoại lệ replay 200. |
+| AS-28 | PATCH eligibility tương đương khi còn active registration | Không bị chặn chỉ vì khác biểu diễn; parser so sánh ngữ nghĩa theo mục 4.3/6.4. Thay đổi thực sự mới trả 409 theo mục 6.4 đã được người dùng chọn, chờ review nhóm và triển khai. |
+| AS-29 | PATCH deadline vi phạm opens_at | 400 VALIDATION_ERROR trên merged resource, không đổi dữ liệu. |
+| AS-30 | Reopen đúng hoặc sau deadline | 409 REGISTRATION_DEADLINE_PASSED nếu không có lỗi ưu tiên cao hơn (cancelled/started). |
+| AS-31 | Client giả mạo actor/role | Không vượt quyền; field lạ/read-only bị xử lý theo contract; quyền dựa trên identity đã xác minh và kiểm tra role/owner. |
+| AS-32 | Hai request cùng key khác payload đồng thời | Nếu một request thành công, request còn lại 409 IDEMPOTENCY_KEY_REUSED; tối đa một registration cho key. Nếu chưa có request nào thành công, không giả định đã lưu key. |
+| AS-33 | Auth provisioning lỗi | Với trigger đồng giao dịch, signup rollback, không tạo identity/profile một phần; hồ sơ cũ thiếu có quy trình backfill tin cậy, không tự cấp organizer. |
+
+Các tình huống bổ sung khác (expected, chưa chạy):
+
+| Tình huống | Kết quả mong đợi |
+| :--- | :--- |
+| Cùng key, payload khác sau thành công | 409 IDEMPOTENCY_KEY_REUSED; không tạo lượt mới |
+| Body bỏ qua và false dùng cùng key | 200 cùng ID sau lần thành công có payload xác minh được; legacy thiếu payload theo mục 6.3/AS-27 |
+| Hủy confirmed đồng thời register/capacity edit | Không vượt capacity; queue đủ điều kiện được ưu tiên |
+| Promotion lỗi giữa giao dịch | Rollback cả hủy, counter và queue |
+| Thay eligibility khi có active registration | Thay đổi ngữ nghĩa mới trả 409 theo mục 6.4 đã chốt; biểu diễn tương đương theo AS-28 không bị chặn |
+| Queue chỉ có người không đủ điều kiện | Không cấp suất sai; có thể còn suất trống |
+| [Demo #3] Auth user cũ, signup Email/Password mới | Profile idempotent, role student mặc định, không tự cấp organizer; backfill tin cậy cho hồ sơ cũ thiếu. Trường hợp OAuth thiếu tên giữ ở scenario giai đoạn sau phía trên. |
+| Anon/authenticated truy cập bảng hoặc RPC ghi trực tiếp | Bị từ chối; Backend role thực hiện đúng quyền |
+| Migration sạch và nâng cấp (nếu có) | Schema, constraints, grants và triggers khớp snapshot |
+| Upload lỗi hoặc commit không rõ | Không xóa banner đang được tham chiếu |
+| Đọc roster trong lúc promotion | Count, rank, total và list nhất quán trong response |
+
+Các scenario final review bổ sung, **expected, chưa chạy**:
+
+| ID | Mốc / tình huống | Expected |
+| :--- | :--- | :--- |
+| FR-F01-AUTH | Demo #3: public signup/login Email/Password, JWT, role và profile | Student tự đăng ký, profile idempotent, role student; JWT sai/hết hạn bị từ chối; không tự cấp organizer; thiếu profile trả 403 và sửa bằng backfill tin cậy. Giữ test lỗi trigger AS-33. |
+| FR-F01-EMAIL | Demo #3: email confirmation và nguồn email | Khi bật confirmation, chưa xác nhận không có quyền app/session hợp lệ, UI hướng dẫn xác nhận rồi login; link hợp lệ/hết hạn xử lý đúng. Email lấy từ Auth server; nếu cấu hình tắt confirmation không tự coi email là verified. |
+| FR-F02-ROLE | Runtime role RPC-only positive/negative | Kết nối đúng role, EXECUTE authorized RPC thành công; actor không đủ quyền bị từ chối; DML trực tiếp, SET ROLE owner/admin và sửa function/schema bị từ chối. |
+| FR-F02-RLS | Read/RLS dưới caller và function owner thực tế | SELECT/read routine đúng quyền và không lộ owner khác; non-BYPASSRLS owner có policy/cơ chế đọc ghi được giải trình, thiếu policy bị chặn; DEFINER không tự bypass RLS. Kiểm thử đúng transport cấu hình được kiểm chứng ở issue triển khai. |
+| FR-F03-TIME | Registration mới, promotion, cancel | created_at/confirmed_at khi nhận chính thức dùng cùng decision_at; promote/cancel giữ lịch sử và thỏa thứ tự timestamp cho dữ liệu hợp lệ. joined_at vẫn do trigger, FIFO không đổi. |
+| FR-F03-CLOCK | Clock regression được mô phỏng trên DB test nếu khả thi | Theo policy đề xuất: decision_at thấp hơn mốc registration cần bảo toàn thì rollback toàn bộ, không fabricate timestamp; nếu chưa mô phỏng được ghi chưa kiểm chứng, không Passed. Không chỉnh giờ DB thật. |
+| FR-F05-LEGACY | Replay key đã cancelled với payload khác hoặc legacy thiếu payload | 409 IDEMPOTENCY_KEY_REUSED cho cả hai; known payload khớp mới 200 cùng registration cancelled. |
+| FR-F05-BODY | Omitted body, {}, object accept_waitlist=false, JSON null, media sai và malformed JSON | Omitted/{}/object accept_waitlist=false chuẩn hóa false; JSON literal false là scalar không hợp lệ trả 400; JSON null và sai cấu trúc trả 400; media sai khi có body trả 415; JSON lỗi/whitespace-only trả 400. Không mutation/lưu key khi thất bại. |
+
+Mốc refresh 5 giây/hiển thị thay đổi trong 10 giây, giới hạn banner, snapshot và rollback tiếp tục là nội dung cần nhóm duyệt trong contract. Các kiểm thử concurrency và end-to-end chạy ở #12–#14. Bằng chứng database test sẵn sàng cho #1 cần có trước khi đóng Issue #1.
 

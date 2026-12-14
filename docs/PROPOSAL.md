@@ -71,7 +71,7 @@ Bên cạnh vấn đề tiếp cận thông tin, quá trình đăng ký và qu�
 
 Từ những vấn đề trên, nhóm đề xuất xây dựng **Website đăng ký Workshop và quản lý danh sách chờ**, đóng vai trò là một nền tảng tập trung để sinh viên có thể tìm kiếm, xem thông tin và đăng ký các workshop được tổ chức bởi các Khoa, Câu lạc bộ và đơn vị trong trường. Người tổ chức có thể tạo và quản lý thông tin workshop, số lượng chỗ, thời gian đăng ký và danh sách người tham gia trên cùng một hệ thống.
 
-Điểm cốt lõi của hệ thống là cơ chế quản lý sức chứa kết hợp **danh sách chờ tự động**. Khi workshop đã đủ số lượng đăng ký, sinh viên vẫn có thể đăng ký vào danh sách chờ theo thứ tự thời gian thay vì bị từ chối hoàn toàn. Khi một sinh viên đã đăng ký chủ động hủy đăng ký hợp lệ và workshop vẫn cho phép bổ sung người tham gia, hệ thống sẽ tự động chuyển suất cho sinh viên hợp lệ đứng đầu danh sách chờ theo nguyên tắc First-In, First-Out (FIFO).
+Điểm cốt lõi của hệ thống là cơ chế quản lý sức chứa kết hợp **danh sách chờ tự động**. Khi workshop đã đủ số lượng đăng ký, sinh viên vẫn có thể đăng ký vào danh sách chờ theo thứ tự thời gian thay vì bị từ chối hoàn toàn. Khi sinh viên chính thức hủy hợp lệ hoặc tăng sức chứa trước start, workshop chưa bị hủy, hệ thống sẽ tự động chuyển suất cho sinh viên hợp lệ đứng đầu danh sách chờ theo nguyên tắc First-In, First-Out (FIFO).
 
 Đối với sinh viên, việc thiếu một nền tảng tập trung để theo dõi workshop và thiếu cơ chế đăng ký chờ, hủy đăng ký thuận tiện làm hạn chế cơ hội tiếp cận và tham gia các hoạt động. Vì vậy, nhóm đề xuất xây dựng website đăng ký workshop và quản lý danh sách chờ, nhằm giúp sinh viên dễ dàng tìm kiếm thông tin, chủ động hủy đăng ký khi không thể tham dự và tạo điều kiện để những sinh viên khác có nhu cầu được tiếp nhận suất còn trống.
 
@@ -83,12 +83,12 @@ Nhóm đề xuất xây dựng **website đăng ký workshop và quản lý danh
 
 Giải pháp kế thừa cách đăng ký trực tuyến đang được sử dụng tại trường, nhưng kết nối các bước tra cứu, đăng ký, hủy đăng ký, quản lý danh sách chờ. Nhờ đó, sinh viên dễ dàng tiếp cận và đồng thời có nhiều cơ hội hơn để tham gia workshop.
 
-Điểm trọng tâm của website là **quản lý sức chứa kết hợp danh sách chờ theo thứ tự FIFO**. Khi workshop đã đủ chỗ, sinh viên vẫn có thể được ghi nhận trong danh sách chờ. Khi một đăng ký chính thức được hủy và workshop còn cho phép bổ sung người tham gia, hệ thống tự động xác nhận sinh viên hợp lệ đứng đầu danh sách chờ.
+Điểm trọng tâm của website là **quản lý sức chứa kết hợp danh sách chờ theo thứ tự FIFO**. Khi workshop đã đủ chỗ, sinh viên vẫn có thể được ghi nhận trong danh sách chờ. Khi một đăng ký chính thức hủy hợp lệ hoặc tăng sức chứa, workshop chưa hủy/chưa bắt đầu, hệ thống tự động xác nhận sinh viên hợp lệ đứng đầu danh sách chờ.
 
 Phiên bản đồ án phục vụ hai nhóm người dùng chính:
 
 * **Sinh viên:** Tra cứu workshop, đăng ký, hủy đăng ký hoặc rời danh sách chờ và theo dõi trạng thái.  
-* **Ban tổ chức:** Tạo và quản lý workshop thuộc phạm vi phụ trách, xem danh sách đăng ký và ghi nhận việc tham dự.
+* **Ban tổ chức:** Tạo và quản lý workshop thuộc phạm vi phụ trách, xem danh sách đăng ký và xem danh sách người tham gia và xuất CSV; điểm danh trực tuyến triển khai ở giai đoạn sau.
 
 Các thao tác kiểm tra sức chứa, sắp xếp danh sách chờ và chuyển trạng thái được hệ thống thực hiện tự động theo quy tắc nghiệp vụ. Đây là logic xử lý của phần mềm, không phải một vai trò người dùng riêng.
 
@@ -99,11 +99,11 @@ Các thao tác kiểm tra sức chứa, sắp xếp danh sách chờ và chuyể
 3. Sinh viên tìm kiếm, xem chi tiết và thực hiện đăng ký.  
 4. Hệ thống kiểm tra điều kiện:  
    * Nếu còn chỗ, ghi nhận đăng ký chính thức.  
-   * Nếu đã đủ chỗ, ghi nhận sinh viên vào danh sách chờ.  
+   * Nếu đã đủ chỗ, hỏi xác nhận trước khi ghi nhận sinh viên vào danh sách chờ; từ chối thì không tạo lượt chờ.
    * Nếu đăng ký không hợp lệ, từ chối và nêu lý do.  
 5. Khi sinh viên hủy đăng ký hợp lệ, hệ thống cập nhật trạng thái và xử lý người tiếp theo trong danh sách chờ nếu còn được phép bổ sung.
 
-Cơ chế tự động bổ sung người chờ trước workshop chỉ hoạt động khi có suất được giải phóng do hủy đăng ký hợp lệ. Trường hợp sinh viên không đến tại thời điểm điểm danh cần có quy định riêng về thời điểm xác định vắng mặt và cách nhận người thay thế; chưa mặc định xử lý giống việc hủy đăng ký.
+Cơ chế tự động bổ sung người chờ trước workshop hoạt động khi hủy suất chính thức hợp lệ hoặc tăng sức chứa. Chuyển các lượt đủ điều kiện theo FIFO đến hết suất hoặc hết người chờ đủ điều kiện, không đợi xác nhận lại; đóng cổng/hết hạn không chặn promotion trước start. Trường hợp sinh viên không đến tại thời điểm điểm danh cần có quy định riêng về thời điểm xác định vắng mặt và cách nhận người thay thế; chưa mặc định xử lý giống việc hủy đăng ký.
 
 2. ### **Danh sách các chức năng phần mềm** {#danh-sách-các-chức-năng-phần-mềm}
 
@@ -146,7 +146,7 @@ Nhóm quyết định sẽ phát triển web theo mô hình Scrum, vì:
 
 - Hệ thống cung cấp nền tảng web tập trung cho sinh viên tra cứu, tìm kiếm, lọc và xem thông tin chi tiết các workshop.  
 - Sinh viên có thể đăng ký tham gia, hủy đăng ký, và theo dõi trạng thái cá nhân (Đã xác nhận, Danh sách chờ, Đã hủy).  
-- Quản lý danh sách chờ tự động: cho phép sinh viên đăng ký khi đã đủ sức chứa và tự động phân bổ suất trống cho người đứng đầu danh sách theo nguyên tắc First-In, First-Out khi có người hủy.  
+- Quản lý danh sách chờ tự động: cho phép sinh viên đăng ký khi đã đủ sức chứa và tự động phân bổ suất trống cho người đứng đầu danh sách theo FIFO khi hủy chính thức hợp lệ hoặc tăng sức chứa, không cần xác nhận lại.
 - Ban tổ chức có quyền tạo, chỉnh sửa thông tin, mở/đóng đăng ký, và hủy workshop thuộc phạm vi quản lý.  
 - Ban tổ chức có thể xem và quản lý danh sách đăng ký chính thức, danh sách chờ và trạng thái đăng ký của sinh viên thuộc workshop trong phạm vi phụ trách.  
 - Xác thực người dùng thông qua cơ chế đăng nhập được thống nhất với nhà trường; phân quyền theo vai trò và giới hạn quyền quản lý workshop.  
@@ -282,7 +282,7 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 | BR-02 | Sinh viên chỉ được đăng ký tham gia workshop khi workshop đang mở đăng ký và sinh viên đáp ứng các điều kiện đăng ký. | FR-04 |
 | BR-03 | Khi số lượng người tham gia chính thức đạt sức chứa tối đa, các sinh viên đăng ký tiếp theo được đưa vào danh sách chờ thay vì danh sách tham gia chính thức. | FR-05 |
 | BR-04 | Danh sách chờ được sắp xếp theo thứ tự đăng ký; sinh viên đăng ký trước được ưu tiên xử lý trước. | FR-05, FR-06 |
-| BR-05 | Khi có vị trí phù hợp được giải phóng, hệ thống ưu tiên chuyển sinh viên hợp lệ đứng đầu danh sách chờ vào danh sách tham gia chính thức. | FR-06, FR-13 |
+| BR-05 | Khi có vị trí phù hợp được giải phóng, hệ thống tự động chuyển các lượt chờ đủ điều kiện theo FIFO lên chính thức đến hết suất hoặc hết người đủ điều kiện, không đợi sinh viên xác nhận lại. | FR-06 |
 | BR-06 | Sinh viên chỉ được hủy đăng ký hoặc rời danh sách chờ khi đáp ứng các điều kiện hủy do hệ thống quy định. | FR-07 |
 | BR-07 | Số lượng người tham gia chính thức không được vượt quá sức chứa của workshop; việc đăng ký, hủy đăng ký và chuyển từ danh sách chờ phải đảm bảo tính nhất quán dữ liệu. | FR-04, FR-06, FR-07, FR-12 |
 | BR-08 | Chỉ người tổ chức có quyền quản lý workshop tương ứng mới được thực hiện các thao tác quản lý workshop và danh sách người tham gia của workshop đó. | FR-09, FR-10, FR-11 |
@@ -300,7 +300,7 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 * **Luồng chính:**   
   * Sinh viên đăng nhập, xem chi tiết workshop đang mở đăng ký và chọn đăng ký.  
   * Hệ thống kiểm tra điều kiện đăng ký và xác định workshop đã đủ sức chứa.  
-  * Hệ thống ghi nhận đăng ký với trạng thái **Danh sách chờ** và xác định vị trí của sinh viên theo thứ tự đăng ký.  
+  * Sinh viên xác nhận đồng ý vào chờ; hệ thống ghi nhận đăng ký với trạng thái **Danh sách chờ** và xác định vị trí của sinh viên theo thứ tự đăng ký.
   * Hệ thống thông báo kết quả và vị trí trong danh sách chờ cho sinh viên.  
 * **Kết quả:** Sinh viên được ghi nhận trong danh sách chờ; số người tham gia chính thức không vượt quá sức chứa.  
 * **Quy tắc nghiệp vụ liên quan:** BR-02, BR-03, BR-04, BR-07.
@@ -312,7 +312,7 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 * **Luồng chính:**  
   * Sinh viên yêu cầu hủy đăng ký khi vẫn còn trong thời hạn cho phép.  
   * Hệ thống kiểm tra điều kiện hủy và chuyển đăng ký của sinh viên sang trạng thái **Đã hủy**.  
-  * Nếu danh sách chờ có người, hệ thống chuyển sinh viên hợp lệ đứng đầu hàng chờ sang trạng thái **Đã xác nhận**.  
+  * Nếu còn suất và người chờ đủ điều kiện, hệ thống lần lượt chuyển theo FIFO sang **Đã xác nhận**, không đợi xác nhận lại. Tăng capacity cũng gọi cùng routine trước start; withdrawal chỉ loại khỏi queue, không tạo suất mới.
   * Hệ thống cập nhật vị trí của các sinh viên còn lại trong danh sách chờ và thông báo kết quả.  
 * **Kết quả:** Suất tham dự được phân bổ theo thứ tự ưu tiên; sức chứa và trạng thái đăng ký được duy trì nhất quán.  
 * **Quy tắc nghiệp vụ liên quan:** BR-04, BR-05, BR-06, BR-07.
@@ -415,3 +415,11 @@ Các khoản chi phí trên là ước tính phục vụ lập kế hoạch, kh�
 
 Nhóm sẽ ưu tiên các giải pháp miễn phí trong suốt quá trình phát triển. Việc mua tên miền hoặc nâng cấp dịch vụ lưu trữ chỉ được thực hiện khi thật sự cần thiết và được các thành viên thống nhất. Nếu không phát sinh nhu cầu sử dụng dịch vụ trả phí, tổng chi phí thực tế có thể thấp hơn mức dự toán.
 
+
+## Đồng bộ baseline v1 ngày 14/12/2026
+
+Các quyết định đã được người dùng xác nhận thông qua; chưa có bằng chứng runtime ứng dụng. Demo sử dụng Supabase Auth Email/Password, public signup chỉ tạo student; Microsoft OAuth giai đoạn sau. V1 roster/CSV, không có API check-in. Việc điểm danh tại sự kiện có thể dùng CSV ngoài hệ thống; cột checked_in_* dự phòng không mở rộng scope v1.
+
+Workshop API tạo published/open (mốc mở do DB cấp), category bắt buộc, speaker nullable; điều kiện tham gia được Backend/RPC kiểm tra trên fixture khoa/MSSV do quản trị cấp, student không tự sửa. Đăng ký full chỉ ghi chờ sau consent; đã chờ thì tự đôn khi cancel confirmed/tăng capacity hợp lệ. Giữ FIFO `(joined_at,id)`, unique active và rollback cả tentative promotion khi admission thất bại. Backend dùng RPC-only kể cả create workshop, không đổi grants trước khi routine đã test. Auth/FIFO runtime và nguồn hồ sơ production không được coi đã nghiệm thu.
+
+Các câu hỏi khảo sát ở trên là lịch sử thu thập yêu cầu; các lựa chọn đã được người dùng chốt không phải câu hỏi mở lại. [Contract](API_CONTRACT.md) ghi quy tắc triển khai/bằng chứng, team review còn cần theo phân công.

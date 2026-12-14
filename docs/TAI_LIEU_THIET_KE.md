@@ -65,7 +65,7 @@ erDiagram
 ### 2.3. Ràng buộc nghiệp vụ
 
 1. **Lịch sử đăng ký.** Một sinh viên có thể có nhiều lượt đăng ký trong lịch sử cho cùng một workshop, nhưng có tối đa một lượt còn hiệu lực tại một thời điểm. Lượt còn hiệu lực có trạng thái **Chính thức** hoặc **Đang chờ**. Nếu sinh viên tự hủy rồi đăng ký lại hợp lệ, hệ thống tạo lượt mới và giữ lượt đã hủy trong lịch sử.
-2. **Sức chứa và hàng chờ.** Số lượt **Chính thức** của workshop không vượt quá sức chứa. Khi workshop còn tiếp nhận và sinh viên đáp ứng điều kiện tham gia, hệ thống ưu tiên xử lý các lượt **đang chờ** theo thứ tự FIFO. Nếu vẫn còn suất, hệ thống ghi nhận lượt đăng ký mới ở trạng thái Chính thức. Nếu hết suất, hệ thống tự động ghi nhận lượt đăng ký vào cuối danh sách chờ mà không yêu cầu sinh viên xác nhận thêm.
+2. **Sức chứa và hàng chờ.** Số lượt **Chính thức** của workshop không vượt quá sức chứa. Khi workshop còn tiếp nhận và sinh viên đáp ứng điều kiện tham gia, hệ thống ưu tiên xử lý các lượt **đang chờ** theo thứ tự FIFO. Nếu vẫn còn suất, hệ thống ghi nhận lượt đăng ký mới ở trạng thái Chính thức. Nếu hết suất, chỉ ghi vào cuối hàng chờ khi accept_waitlist=true đã được sinh viên xác nhận; false trả WORKSHOP_FULL và rollback. Đã ở queue thì chuyển suất không yêu cầu xác nhận lại.
 3. **Chuyển suất theo FIFO.** Sinh viên chỉ được hủy lượt đăng ký **Chính thức** hoặc rút khỏi hàng chờ trước giờ workshop bắt đầu. Khi có lượt đăng ký chính thức được hủy hợp lệ hoặc khi Ban tổ chức tăng sức chứa, hệ thống tự động chuyển các lượt đủ điều kiện sang **Chính thức** theo thứ tự FIFO cho đến khi hết suất trống hoặc hết người chờ đủ điều kiện, với điều kiện workshop chưa bị hủy và chưa bắt đầu. Các lượt chưa đủ điều kiện được bỏ qua trong lần xét hiện tại và giữ nguyên trạng thái **Đang chờ**. Sinh viên được chuyển suất giữ nguyên lượt đăng ký ban đầu. Việc rút khỏi hàng chờ chỉ loại lượt đó khỏi hàng và không giải phóng suất chính thức.
 4. **Hủy workshop.** Ban tổ chức chỉ được hủy workshop mình phụ trách trước giờ workshop bắt đầu. Khi workshop bị hủy, hệ thống ngừng nhận lượt đăng ký mới và dừng chuyển suất cho workshop đó. Các lượt **Chính thức** và **Đang chờ** của workshop được chuyển sang **Đã hủy** với lý do *Workshop bị hủy*. Hệ thống giữ lịch sử đăng ký.
 
@@ -85,7 +85,7 @@ Workshop Management System là ứng dụng web theo kiến trúc Client–Serve
 flowchart TB
     ST["Sinh viên"] --> FE["Frontend web responsive"]
     ORG["Ban tổ chức"] --> FE
-    FE <-->|"Supabase Auth SDK: session, JWT (Microsoft OAuth / Email)"| AUTH["Supabase Auth"]
+    FE <-->|"Supabase Auth SDK: session, JWT (Email/Password demo; OAuth sau)"| AUTH["Supabase Auth"]
     FE <-->|"HTTPS / REST / JSON / Bearer JWT"| BE["Backend web service"]
     BE <-->|"Xác minh token và ánh xạ identity"| AUTH
     BE <-->|"Truy vấn / DB transaction & atomic RPC"| DB[("Supabase PostgreSQL")]
@@ -95,14 +95,14 @@ flowchart TB
 *Hình 3.1. Kiến trúc tổng thể của hệ thống Workshop Management System. Mũi tên giữa Backend và Supabase Auth thể hiện việc xác minh chữ ký JWT theo cấu hình định danh và đồng bộ hồ sơ người dùng khi cần.*
 
 * **Tầng Presentation (Frontend):** Giao diện web responsive chạy trên trình duyệt, tương tác trực tiếp với Supabase Auth SDK để xử lý đăng nhập, quản lý phiên và làm mới token. Đối với toàn bộ dữ liệu nghiệp vụ, Frontend chỉ giao tiếp qua REST API của Backend và tuyệt đối không truy cập trực tiếp vào cơ sở dữ liệu.
-* **Tầng Business (Backend):** Đóng vai trò trung tâm điều phối nghiệp vụ, xác thực JWT, kiểm tra phân quyền theo vai trò (`student` / `organizer`) và quyền sở hữu dữ liệu, thực thi cơ chế đăng ký, danh sách chờ FIFO và điểm danh.
+* **Tầng Business (Backend):** Đóng vai trò trung tâm điều phối nghiệp vụ, xác thực JWT, kiểm tra phân quyền theo vai trò (`student` / `organizer`) và quyền sở hữu dữ liệu, thực thi đăng ký, FIFO và roster/CSV; điểm danh online hoãn sau v1.
 * **Tầng Data & Dịch vụ hỗ trợ:** Sử dụng PostgreSQL trên Supabase để lưu trữ dữ liệu có cấu trúc kèm các ràng buộc toàn vẹn ở mức CSDL; sử dụng Supabase Storage (Object Storage) làm dịch vụ lưu trữ tệp ảnh banner của workshop dưới sự kiểm soát của Backend.
 
 | Thành phần triển khai | Công nghệ / Phương án kỹ thuật | Căn cứ thiết kế |
 | :--- | :--- | :--- |
 | Frontend | Website responsive; triển khai trên Render Static Site | Đáp ứng `NFR-01`, `NFR-02` |
 | Backend | REST API chuẩn `/api/v1` (modular monolith); triển khai trên Render Web Service | Đáp ứng `FR-01`–`FR-12`, `NFR-03` |
-| Xác thực & Định danh | Supabase Auth SDK (hỗ trợ OAuth tài khoản Microsoft của trường và Email/Password); Backend xác minh Bearer JWT | Đáp ứng `FR-09`, `NFR-05` |
+| Xác thực & Định danh | Supabase Auth SDK (Email/Password demo; Microsoft OAuth giai đoạn sau); Backend xác minh Bearer JWT | Đáp ứng `FR-09`, `NFR-05` |
 | Cơ sở dữ liệu | Supabase PostgreSQL (khóa ngoại, chỉ mục, ràng buộc CHECK, trigger đồng bộ và Row Level Security) | Đáp ứng `NFR-04`–`NFR-06` |
 | Lưu trữ tệp tin | Supabase Storage (Public Bucket cho ảnh banner workshop) | Đáp ứng `FR-03`, `FR-10` |
 
@@ -122,13 +122,13 @@ flowchart TD
     FE --> F2["1.2. Danh sách, tìm kiếm, lọc và xem chi tiết workshop"]
     FE --> F3["1.3. Đăng ký, theo dõi danh sách chờ, hủy và Workshop của tôi"]
     FE --> F4["1.4. Tạo/sửa workshop, upload banner, đóng/mở đăng ký, hủy sự kiện"]
-    FE --> F5["1.5. Quản lý danh sách tham gia, điểm danh và xuất CSV"]
+    FE --> F5["1.5. Quản lý danh sách tham gia và xuất CSV"]
     BE --> B1["2.1. REST API core, validation, error handler, health check"]
     BE --> B2["2.2. Xác thực JWT, phân quyền RBAC và kiểm tra sở hữu"]
     BE --> B3["2.3. Quản lý vòng đời workshop và kiểm tra điều kiện tham gia"]
     BE --> B4["2.4. Đăng ký, kiểm soát sức chứa và chống trùng (Idempotency)"]
     BE --> B5["2.5. Điều phối danh sách chờ FIFO và tự động chuyển suất"]
-    BE --> B6["2.6. Quản lý danh sách tham gia, điểm danh và xuất báo cáo CSV"]
+    BE --> B6["2.6. Quản lý danh sách tham gia và xuất báo cáo CSV"]
     BE --> B7["2.7. Data Access (Supabase Client/Pool, Transaction/RPC, Storage Adapter)"]
     DATA --> AUTH["3.1. Supabase Auth (auth.users)"]
     DATA --> DB["3.2. PostgreSQL"]
@@ -149,15 +149,15 @@ Toàn bộ các endpoint nghiệp vụ sử dụng tiền tố `/api/v1` (ngoạ
 
 | Thành phần | Trách nhiệm và giao tiếp API | Yêu cầu đáp ứng |
 | :--- | :--- | :--- |
-| **Frontend – Tài khoản** | Giao tiếp Supabase Auth SDK (`signUp`, `signInWithPassword`, `signInWithOAuth`, `refreshSession`, `signOut`); gọi `GET /auth/me` để lấy hồ sơ và vai trò. | `FR-09` |
+| **Frontend – Tài khoản** | Giao tiếp Supabase Auth SDK (`signUp`, `signInWithPassword`, `refreshSession`, `signOut`); gọi `GET /auth/me` để lấy hồ sơ và vai trò. | `FR-09` |
 | **Frontend – Khám phá** | Hiển thị danh sách phân trang, tìm kiếm theo từ khóa, lọc theo chuyên mục/thời gian/trạng thái mở đăng ký và xem chi tiết workshop (`GET /workshops`, `GET /workshops/{id}`). | `FR-01`–`FR-03` |
 | **Frontend – Đăng ký** | Điều phối thao tác đăng ký (kèm header `Idempotency-Key`), theo dõi 3 trạng thái đăng ký và hủy đăng ký (`POST /workshops/{id}/registrations`, `GET /me/registrations`, `POST /registrations/{id}/cancel`). | `FR-04`–`FR-08` |
-| **Frontend – Quản lý** | Hiển thị danh sách workshop phụ trách, biểu mẫu tạo/cập nhật, tải ảnh banner, đóng/mở đăng ký, hủy workshop, thực hiện điểm danh và tải tệp CSV. | `FR-10`–`FR-11` |
+| **Frontend – Quản lý** | Hiển thị danh sách workshop phụ trách, biểu mẫu tạo/cập nhật, tải ảnh banner, đóng/mở đăng ký, hủy workshop, xem roster và tải tệp CSV; điểm danh online giai đoạn sau. | `FR-10`–`FR-11` |
 | **Backend – API Core** | Cung cấp endpoint `/health`, kiểm tra tính hợp lệ của dữ liệu đầu vào (validation), phân trang, chuẩn hóa mã lỗi HTTP (`400`, `401`, `403`, `404`, `409`, `413`, `415`, `500`) và cấu hình CORS cho phép header `Idempotency-Key`. | `NFR-03`, `NFR-05` |
 | **Backend – Auth & RBAC** | Xác minh chữ ký và thời hạn JWT từ Supabase Auth, ánh xạ `auth.users` sang `public.users`, kiểm tra vai trò và quyền sở hữu workshop/đăng ký. | `FR-09`, `BR-08`, `NFR-05` |
 | **Backend – Workshop** | Xử lý vòng đời workshop (`GET /organizer/workshops`, `POST /workshops`, `PATCH /workshops/{id}`, `PATCH /workshops/{id}/registration-status`, `POST /workshops/{id}/cancel`, `POST /workshops/{id}/banner`), kiểm tra ràng buộc thời gian, sức chứa và điều kiện tham gia. | `FR-10`, `BR-02` |
 | **Backend – Registration & FIFO** | Kiểm tra điều kiện tham gia, chống đăng ký trùng, cấp suất chính thức hoặc đưa vào danh sách chờ, xử lý hủy đăng ký và tự động chuyển suất theo thứ tự FIFO trong giao dịch nguyên tử. | `FR-04`–`FR-08`, `FR-12`, `BR-01`–`BR-07` |
-| **Backend – Roster & Điểm danh** | Cung cấp danh sách người tham gia (`GET /workshops/{id}/registrations`), ghi nhận điểm danh cho sinh viên có vé xác nhận (`POST /registrations/{id}/check-in`) và xuất danh sách điểm danh định dạng CSV (`GET /workshops/{id}/registrations/export`). | `FR-11`, `BR-08` |
+| **Backend – Roster & CSV** | Cung cấp danh sách người tham gia (`GET /workshops/{id}/registrations`), xuất danh sách điểm danh định dạng CSV (`GET /workshops/{id}/registrations/export`). | `FR-11`, `BR-08` |
 | **Backend – Data Access** | Đóng gói truy vấn thông qua Supabase Client/Pool, thực thi giao dịch nguyên tử (transaction / RPC) và điều phối lưu trữ tệp ảnh qua Storage Adapter. | `FR-12`, `NFR-04`, `NFR-06` |
 | **PostgreSQL** | Lưu trữ 4 bảng nghiệp vụ, duy trì tính toàn vẹn qua khóa ngoại, chỉ mục, ràng buộc CHECK, trigger đồng bộ bộ đếm/hàng chờ và Row Level Security (RLS). | `NFR-04`–`NFR-06` |
 
@@ -186,20 +186,22 @@ flowchart LR
 * **Service:** Thực thi các quy tắc nghiệp vụ (`BR-01`–`BR-08`), kiểm tra quyền sở hữu đối tượng và kiểm soát phạm vi giao dịch (transaction boundary). Các thao tác làm thay đổi trạng thái suất đăng ký hoặc hàng chờ bắt buộc chạy trong một giao dịch nguyên tử duy nhất, không tách thành các lệnh gọi CRUD rời rạc.
 * **Repository:** Đóng gói các câu lệnh truy vấn SQL và lời gọi hàm RPC tới PostgreSQL, ánh xạ dữ liệu giữa mô hình CSDL và mô hình API.
 
-#### 3.4.2. Luồng đăng ký, tự động vào danh sách chờ và chống trùng (`UC-05`, `UC-06`)
+#### 3.4.2. Luồng đăng ký, xác nhận vào danh sách chờ và chống trùng (`UC-05`, `UC-06`)
 
 ```mermaid
 flowchart TD
     A["Sinh viên xem chi tiết Workshop"] --> C["Bấm nút Đăng ký tham gia"]
-    C --> E["FE tạo Idempotency-Key & gọi POST /workshops/{id}/registrations"]
+    C --> E["FE tạo key và POST registration với accept_waitlist theo consent"]
     E --> F["BE xác thực JWT, vai trò, header & mở Transaction khóa dòng Workshop"]
     F --> G{"Idempotency-Key đã xử lý thành công?"}
-    G -->|Có| H["200 OK: Trả về bản ghi đăng ký hiện tại"]
+    G -->|Có| H["Known payload khớp: 200 hiện tại; khác hoặc legacy thiếu: 409"]
     G -->|Không| I{"Kiểm tra vòng đời, trùng đăng ký, điều kiện tham gia & hạn đăng ký"}
     I -->|Không hợp lệ| J["409 Conflict / 403 ELIGIBILITY_NOT_MET theo điều kiện"]
     I -->|Hợp lệ| K{"Còn suất trống sau khi xét hàng chờ?"}
-    K -->|Còn suất| L["Tạo bản ghi status = 'confirmed' và ghi confirmed_at"]
-    K -->|Hết suất| M["Tự động tạo bản ghi status = 'waiting' (Trigger thêm vào waiting_list)"]
+    K -->|Còn suất| L["Tạo confirmed; ghi key, payload và confirmed_at"]
+    K -->|Hết suất| Q{"accept_waitlist = true?"}
+    Q -->|Có| M["Tạo waiting; lưu key và payload; trigger thêm queue"]
+    Q -->|Không| R["409 WORKSHOP_FULL; rollback cả promotion thử; FE hỏi consent"]
     L --> N["Commit; 201 Created (confirmed + thông tin vé)"]
     M --> O["Commit; 201 Created (waitlisted + vị trí hàng chờ)"]
     H --> P["FE cập nhật giao diện & tải lại dữ liệu mới nhất"]
@@ -207,10 +209,10 @@ flowchart TD
     O --> P
 ```
 
-*Hình 3.4. Luồng xử lý đăng ký, tự động vào danh sách chờ và chống trùng giao dịch.*
+*Hình 3.4. Luồng xử lý đăng ký, consent vào danh sách chờ và chống trùng giao dịch.*
 
-* **Tương tác người dùng (`UC-06`):** Sinh viên thực hiện đăng ký workshop bằng một thao tác duy nhất. Backend kiểm tra điều kiện đăng ký và sức chứa tại thời điểm xử lý. Nếu còn suất sau khi xét hàng chờ hiện có, sinh viên được xác nhận tham gia. Nếu đã hết suất, hệ thống tự động đưa sinh viên vào cuối danh sách chờ và hiển thị vị trí tương ứng trên giao diện, không yêu cầu xác nhận thêm.
-* **Chống gửi trùng (`Idempotency-Key`):** Endpoint đăng ký bắt buộc nhận header `Idempotency-Key` dạng UUID v4. Khi mạng chập chờn hoặc người dùng nhấn nút nhiều lần, Frontend gửi lại cùng một khóa. Nếu khóa đã được dùng thành công cho cùng sinh viên và workshop, Backend trả về bản ghi của cùng lượt đăng ký với trạng thái hiện tại (`200 OK`). Nếu lượt đó đã được hủy, phản hồi có trạng thái `cancelled` và `ticket: null`. Nếu sinh viên chủ động hủy đăng ký rồi đăng ký lại hợp lệ, Frontend sinh một khóa mới để tạo lượt đăng ký mới. Cột `idempotency_key` chỉ cho phép `NULL` với dữ liệu lịch sử được nhập ngoài luồng API đăng ký hoặc trong migration; mọi lượt đăng ký tạo qua API đều phải lưu khóa không `NULL`.
+* **Tương tác người dùng (`UC-06`):** Xác nhận trước khi vào danh sách chờ. POST accept_waitlist=false mặc định; còn suất sau queue thì confirmed, full false trả 409 WORKSHOP_FULL và rollback. Full true tạo waitlisted. Sau FULL người dùng đồng ý vào chờ là thao tác mới với key mới/true. Đã ở queue thì tự đôn theo FIFO khi có suất hợp lệ, không xác nhận lại.
+* **Idempotency:** Lưu idempotency_key và request_accept_waitlist chuẩn hóa khi tạo thành công. Replay known payload khớp trả 200 cùng ID/trạng thái hiện tại kể cả cancelled; payload khác hoặc legacy key thiếu payload trả 409 IDEMPOTENCY_KEY_REUSED. Seed/legacy giữ NULL, không bịa consent. API mới bắt buộc đủ key/payload. Retry timeout cùng key/body, rollback không lưu key; đăng ký lại chủ động dùng key mới.
 * **Mốc thời gian quyết định (`decision_at`):** Sau khi giành được khóa mức dòng trên bản ghi `workshops`, Backend lấy mốc thời gian hiện tại của máy chủ CSDL (`clock_timestamp()`) để đối chiếu hạn đăng ký và giờ bắt đầu, loại bỏ hoàn toàn sai lệch đồng hồ từ phía trình duyệt.
 
 #### 3.4.3. Hủy đăng ký và tự động chuyển suất theo FIFO (`UC-08`, `FR-06`)
@@ -248,7 +250,7 @@ Hệ thống áp dụng cơ chế phòng thủ đa tầng giữa Backend và Pos
 
 | Cơ chế bảo vệ | Tầng thực thi | Vai trò kỹ thuật |
 | :--- | :--- | :--- |
-| Khóa bi quan mức dòng (`FOR UPDATE`) | Backend / RPC | Tuần tự hóa mọi thao tác làm thay đổi suất hoặc trạng thái của cùng một workshop, tránh xung đột đọc–ghi đồng thời. |
+| Khóa bi quan mức dòng (`FOR NO KEY UPDATE`) | Backend / RPC | Tuần tự hóa mọi thao tác làm thay đổi suất hoặc trạng thái của cùng một workshop, tránh xung đột đọc–ghi đồng thời. |
 | `registrations_one_active_per_workshop` | PostgreSQL (Partial Unique Index) | Bảo đảm mỗi sinh viên chỉ có tối đa một lượt đăng ký đang hiệu lực (`waiting` hoặc `confirmed`) trên mỗi workshop, đồng thời cho phép lưu nhiều bản ghi `cancelled` trong lịch sử. |
 | `registrations_idempotency_key` | PostgreSQL (Unique Constraint) | Bảo đảm tính duy nhất của bộ `(user_id, workshop_id, idempotency_key)` để chống xử lý lặp giao dịch. |
 | `workshops_confirmed_within_capacity` | PostgreSQL (CHECK Constraint) | Ràng buộc cứng `0 <= confirmed_count <= capacity`; mọi giao dịch làm vượt sức chứa đều bị CSDL từ chối và rollback. |
@@ -260,18 +262,18 @@ Hệ thống áp dụng cơ chế phòng thủ đa tầng giữa Backend và Pos
 
 #### 3.4.5. Xác thực, phân quyền và bảo mật
 
-* **Xác thực đa phương thức (`FR-09`):** Hệ thống sử dụng Supabase Auth làm dịch vụ quản lý phiên. Ở môi trường vận hành chính thức, hệ thống ưu tiên cấu hình đăng nhập một lần (OAuth / Azure AD) bằng **tài khoản Microsoft của trường**; đồng thời hỗ trợ đăng nhập qua **Email/Password** cho giai đoạn phát triển, kiểm thử và tài khoản quản trị dự phòng.
+* **Xác thực đa phương thức (`FR-09`):** Hệ thống sử dụng Supabase Auth làm dịch vụ quản lý phiên. Demo v1 dùng Email/Password, public signup chỉ tạo student; Microsoft OAuth/Azure ở giai đoạn sau khi có cấu hình và kiểm thử, không là gate demo.
 * **Kiểm soát truy cập (`BR-08`, `NFR-05`):** Backend xác minh chữ ký, nhà phát hành (issuer) và thời hạn của JWT ở mọi yêu cầu cần bảo vệ, sau đó ánh xạ `id` sang bảng `public.users` để lấy vai trò tin cậy (`student` hoặc `organizer`). Hệ thống không tin cậy vai trò hoặc `user_id` do client tự truyền lên.
   * Khách vãng lai (chưa đăng nhập) chỉ được xem danh sách và thông tin công khai của workshop, không được truy cập danh sách người tham gia hay thông tin cá nhân sinh viên.
   * Sinh viên chỉ được xem và hủy các lượt đăng ký thuộc về chính mình.
-  * Ban tổ chức chỉ được chỉnh sửa, đóng/mở cổng đăng ký, hủy sự kiện, thực hiện điểm danh và xuất báo cáo cho các workshop có `organizer_id` trùng với định danh của mình.
+  * Ban tổ chức chỉ được chỉnh sửa, đóng/mở cổng đăng ký, hủy sự kiện, xem roster và xuất báo cáo CSV cho các workshop có `organizer_id` trùng với định danh của mình.
 
-#### 3.4.6. Đồng bộ giao diện, lưu trữ banner, điểm danh và xuất CSV
+#### 3.4.6. Đồng bộ giao diện, lưu trữ banner, roster và xuất CSV
 
 * **Cơ chế đồng bộ dữ liệu giao diện:** Ngay sau khi thực hiện thành công các thao tác đăng ký, hủy hoặc cập nhật workshop, Frontend tự động tải lại dữ liệu mới nhất từ API. Đối với các màn hình có biến động dữ liệu cao (Danh sách workshop, Chi tiết workshop, Workshop của tôi và Danh sách người tham gia), Frontend áp dụng cơ chế làm mới định kỳ (polling) mỗi **5 giây** khi tab trình duyệt đang mở và tạm dừng khi tab bị ẩn, bảo đảm người dùng nhìn thấy thay đổi từ các phiên khác trong vòng tối đa 10 giây sau khi giao dịch hoàn tất.
 * **Quản lý ảnh banner (`POST /workshops/{id}/banner`):** Hệ thống tiếp nhận tệp ảnh định dạng JPEG, PNG hoặc WebP với dung lượng tối đa **5 MiB**. Backend kiểm tra định dạng thực tế của tệp, tải ảnh lên **Public Bucket** của Supabase Storage theo đường dẫn `workshops/{workshop_id}/{filename}`, sau đó khóa bản ghi workshop để cập nhật `banner_path` và trả về URL công khai tĩnh (`banner_url`). Nếu workshop đã bị hủy hoặc đã bắt đầu tại thời điểm ghi DB, Backend từ chối cập nhật (`409 Conflict`) và thực hiện thao tác bù (compensation) để xóa tệp ảnh vừa tải lên Storage.
 * **Điểm danh và xuất danh sách tham dự (`FR-11`):**
-  * **Điểm danh trực tiếp:** Trong thời gian diễn ra workshop, Ban tổ chức có thể xác nhận sự có mặt của từng sinh viên có trạng thái `confirmed` thông qua API điểm danh (`POST /registrations/{id}/check-in`), lưu lại thời điểm (`checked_in_at`) và người thực hiện (`checked_in_by`).
+  * **Điểm danh trực tiếp (giai đoạn sau):** Không có API check-in v1; giữ cột dự phòng NULL. V1 dùng roster và CSV, chưa nghiệm thu check-in online.
   * **Xuất báo cáo CSV:** Ban tổ chức có thể xuất toàn bộ danh sách sinh viên đã xác nhận tham gia ra tệp CSV chuẩn UTF-8 (`GET /workshops/{id}/registrations/export`). Dữ liệu xuất được lọc theo từ khóa hiện hành, không bị giới hạn phân trang và được xử lý chống tấn công chèn công thức (CSV Formula Injection) bằng cách thêm dấu nháy đơn (`'`) trước các ký tự điều khiển (`=`, `+`, `-`, `@`).
 
 ---
@@ -282,7 +284,7 @@ Hệ thống áp dụng cơ chế phòng thủ đa tầng giữa Backend và Pos
 | :--- | :--- |
 | **NFR-01, NFR-02** | Giao diện web thiết kế responsive tương thích máy tính và thiết bị di động; bố cục nhất quán và hiển thị đúng chức năng theo vai trò người dùng. |
 | **NFR-03** | Áp dụng phân trang chuẩn (`limit` mặc định 20, tối đa 100), tối ưu truy vấn bằng các chỉ mục trên khóa ngoại và trạng thái, bảo đảm thời gian phản hồi các thao tác thông thường $\le 3$ giây. |
-| **NFR-04** | Sử dụng khóa mức dòng (`FOR UPDATE`), giao dịch nguyên tử, ràng buộc duy nhất có điều kiện và khóa `Idempotency-Key` để xử lý chính xác kịch bản 20–50 sinh viên đăng ký đồng thời vào 1 suất cuối cùng mà không xảy ra vượt sức chứa. |
+| **NFR-04** | Sử dụng khóa mức dòng (`FOR NO KEY UPDATE`), giao dịch nguyên tử, ràng buộc duy nhất có điều kiện và khóa `Idempotency-Key` để xử lý chính xác kịch bản 20–50 sinh viên đăng ký đồng thời vào 1 suất cuối cùng mà không xảy ra vượt sức chứa. |
 | **NFR-05** | Bảo mật kết nối qua HTTPS, xác thực JWT kết hợp RBAC ở Backend, bật RLS và thu hồi quyền truy cập bảng trực tiếp ở PostgreSQL, che giấu thông tin nhạy cảm và mã khóa dịch vụ khỏi phía client. |
 | **NFR-06** | Bảo toàn tính nhất quán dữ liệu thông qua khóa ngoại ghép, ràng buộc `CHECK`, trigger đồng bộ bộ đếm/hàng chờ và cơ chế rollback toàn bộ giao dịch khi phát sinh lỗi hệ thống. |
 
@@ -294,14 +296,14 @@ Bảng dưới đây tổng hợp các quyết định chuẩn hóa giữa **Tà
 
 | Hạng mục | Quy định tại Tài liệu Yêu cầu (Docs) | Phương án chuẩn hóa trong Thiết kế Kiến trúc & Dữ liệu |
 | :--- | :--- | :--- |
-| **Luồng đăng ký hàng chờ (`UC-06`)** | Bản Requirement Analysis hiện tại yêu cầu sinh viên xác nhận trước khi ghi nhận vào danh sách chờ. | Frontend gửi một yêu cầu `POST /workshops/{id}/registrations` kèm `Idempotency-Key`. Backend tự động ghi nhận đăng ký vào danh sách chờ khi yêu cầu hợp lệ và đã hết suất, phù hợp API Contract. Cần cập nhật UC-06 để đồng bộ với phương án này. |
-| **Chuyển suất khi tăng sức chứa (`FR-06`, `FR-10`, `BR-05`)** | Proposal hiện mô tả cơ chế tự động bổ sung người chờ khi có lượt hủy hợp lệ. | Khi Ban tổ chức tăng sức chứa, Backend tự động chuyển người chờ đủ điều kiện theo FIFO cho đến khi hết suất trống hoặc hết người chờ đủ điều kiện, phù hợp API Contract. Cần bổ sung trường hợp này vào Proposal và UC-10. |
-| **Phương thức đăng nhập (`FR-09`)** | Ưu tiên tích hợp tài khoản Microsoft của trường; hỗ trợ xác thực thử nghiệm khi chưa kết nối hệ thống trường. | Sử dụng Supabase Auth hỗ trợ đồng thời OAuth (Microsoft Azure AD) cho vận hành chính thức và Email/Password cho môi trường phát triển/kiểm thử. |
-| **Điểm danh & Xuất danh sách (`FR-11`)** | Ban tổ chức quản lý danh sách người tham gia và ghi nhận việc tham dự workshop. | Hỗ trợ cả hai chức năng: điểm danh trực tiếp trên hệ thống (lưu `checked_in_at`, `checked_in_by` cho đăng ký `confirmed`) và xuất danh sách tham dự định dạng CSV. |
-| **Điều kiện tham gia (`FR-03`, `BR-02`)** | Workshop có thông tin đối tượng/điều kiện tham gia; hệ thống từ chối nếu sinh viên không đáp ứng điều kiện. | `eligibility_notes` lưu quy tắc điều kiện. Giá trị `NULL`, chuỗi rỗng hoặc `ALL` biểu thị không giới hạn. Các quy tắc cụ thể có dạng `FACULTY=<tên khoa>` hoặc `STUDENT_PREFIX=<tiền tố mã sinh viên>`, phân tách bằng dấu `;` và kết hợp bằng AND; không kết hợp `ALL` với quy tắc khác. Backend kiểm tra định dạng và đối chiếu `faculty_name`, `student_code` khi đăng ký hoặc xét chuyển suất. Nếu thiếu thông tin cần thiết hoặc không thỏa quy tắc, sinh viên chưa đủ điều kiện. Yêu cầu đăng ký mới bị từ chối; lượt đang chờ được bỏ qua trong lần xét và giữ nguyên trạng thái, thứ tự. API Contract cần bổ sung trường này khi tạo, sửa và xem chi tiết workshop, cùng lỗi `403 ELIGIBILITY_NOT_MET` khi đăng ký không đủ điều kiện. |
-| **Danh mục & Diễn giả (`FR-03`, `UC-09`)** | Tạo workshop yêu cầu tên, mô tả, thời gian, địa điểm, đối tượng, sức chứa, hạn đăng ký; không bắt buộc nhập diễn giả hoặc danh mục phức tạp. | Cột `speaker` cho phép giá trị `NULL`. Cần cập nhật API Contract để `POST /workshops` cho phép bỏ qua trường `speaker` hoặc gửi `null`. Với `PATCH /workshops/{id}`, bỏ qua trường này giữ nguyên diễn giả và gửi `null` xóa giá trị. Phản hồi có trường `speaker` trả `null` khi workshop chưa có diễn giả. `category` vẫn bắt buộc và có độ dài 1–100 ký tự sau khi bỏ khoảng trắng. Người tạo workshop phải chọn hoặc nhập chuyên mục cụ thể. Hệ thống không tự gán mặc định `'General'`. |
+| **Luồng đăng ký hàng chờ (`UC-06`)** | Bản Requirement Analysis hiện tại yêu cầu sinh viên xác nhận trước khi ghi nhận vào danh sách chờ. | Frontend POST registration kèm key và accept_waitlist theo consent. Full false trả FULL chưa tạo lượt; true tạo waitlisted. Sau khi đã chờ, tự đôn khi có suất hợp lệ, không xác nhận lại. |
+| **Chuyển suất khi tăng sức chứa (`FR-06`, `FR-10`, `BR-05`)** | Proposal đã đồng bộ cả hủy confirmed hợp lệ và tăng capacity theo FR-06. | Khi Ban tổ chức tăng sức chứa, Backend tự động chuyển người chờ đủ điều kiện theo FIFO cho đến khi hết suất trống hoặc hết người chờ đủ điều kiện, phù hợp API Contract. Proposal và UC-10 được đồng bộ trường hợp này theo baseline. |
+| **Phương thức đăng nhập (`FR-09`)** | Ưu tiên tích hợp tài khoản Microsoft của trường; hỗ trợ xác thực thử nghiệm khi chưa kết nối hệ thống trường. | Sử dụng Supabase Auth Email/Password cho demo public signup student; OAuth Microsoft/Azure là giai đoạn sau, không là gate demo. |
+| **Điểm danh & Xuất danh sách (`FR-11`)** | Ban tổ chức quản lý danh sách người tham gia và ghi nhận việc tham dự workshop. | V1 chỉ roster và CSV. Cột checked_in_* dự phòng, API check-in online chuyển sang giai đoạn sau; không gọi endpoint check-in v1. |
+| **Điều kiện tham gia (`FR-03`, `BR-02`)** | Workshop có thông tin đối tượng/điều kiện tham gia; hệ thống từ chối nếu sinh viên không đáp ứng điều kiện. | `eligibility_notes` lưu quy tắc điều kiện. Giá trị `NULL`, chuỗi rỗng hoặc `ALL` biểu thị không giới hạn. Các quy tắc cụ thể có dạng `FACULTY=<tên khoa>` hoặc `STUDENT_PREFIX=<tiền tố mã sinh viên>`, phân tách bằng dấu `;` và kết hợp bằng AND; không kết hợp `ALL` với quy tắc khác. Backend kiểm tra định dạng và đối chiếu `faculty_name`, `student_code` khi đăng ký hoặc xét chuyển suất. Nếu thiếu thông tin cần thiết hoặc không thỏa quy tắc, sinh viên chưa đủ điều kiện. Yêu cầu đăng ký mới bị từ chối; lượt đang chờ được bỏ qua trong lần xét và giữ nguyên trạng thái, thứ tự. API Contract quy định trường này khi tạo, sửa và xem chi tiết workshop, cùng lỗi `403 ELIGIBILITY_NOT_MET` khi đăng ký không đủ điều kiện. |
+| **Danh mục & Diễn giả (`FR-03`, `UC-09`)** | Tạo workshop yêu cầu tên, mô tả, thời gian, địa điểm, đối tượng, sức chứa, hạn đăng ký; không bắt buộc nhập diễn giả hoặc danh mục phức tạp. | Cột `speaker` cho phép giá trị `NULL`. API Contract quy định `POST /workshops` cho phép bỏ qua trường `speaker` hoặc gửi `null`. Với `PATCH /workshops/{id}`, bỏ qua trường này giữ nguyên diễn giả và gửi `null` xóa giá trị. Phản hồi có trường `speaker` trả `null` khi workshop chưa có diễn giả. `category` vẫn bắt buộc và có độ dài 1–100 ký tự sau khi bỏ khoảng trắng. Người tạo workshop phải chọn hoặc nhập chuyên mục cụ thể. Hệ thống không tự gán mặc định `'General'`. |
 | **Vòng đời & Trạng thái mở đăng ký** | Workshop có trạng thái mở/đóng đăng ký và trạng thái hủy sự kiện (`UC-11`, `UC-12`). | Khi `POST /workshops` thành công, Backend ghi rõ `status = 'published'`, `registration_enabled = true` và lấy giờ máy chủ tại thời điểm tạo làm `registration_opens_at`. Hạn đăng ký trong request phải sau mốc này và không muộn hơn giờ bắt đầu. `registration_deadline` trong API ánh xạ sang `registration_closes_at` trong CSDL. Phản hồi ánh xạ `published` thành `event_status = 'active'`, giữ `cancelled` cho workshop đã hủy và ánh xạ `registration_enabled` thành `registration_status` mở hoặc đóng thủ công. Bản ghi `draft` chưa công bố không xuất hiện trong API tra cứu công khai. `is_registration_available` chỉ đúng khi workshop đã công bố, cổng đăng ký bật, đã đến thời điểm mở, chưa tới hạn đăng ký và chưa tới giờ bắt đầu. |
-| **Chuẩn hóa mã yêu cầu (`BR-05`)** | Tài liệu Proposal ghi tham chiếu `BR-05` tới `FR-13` (lỗi đánh máy do danh mục chỉ có `FR-01`–`FR-12`). | Chuẩn hóa tham chiếu quy định chuyển suất tự động (`BR-05`) về đúng yêu cầu chức năng `FR-06` trong toàn bộ tài liệu thiết kế. |
+| **Chuẩn hóa mã yêu cầu (`BR-05`)** | BR-05 trong Proposal được chuẩn hóa về FR-06; danh mục chỉ có FR-01–FR-12. | Chuẩn hóa tham chiếu quy định chuyển suất tự động (`BR-05`) về đúng yêu cầu chức năng `FR-06` trong toàn bộ tài liệu thiết kế. |
 
 <a id="thiết-kế-dữ-liệu"></a>
 
@@ -393,6 +395,7 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
         uuid idempotency_key
+        boolean request_accept_waitlist
         timestamptz confirmed_at
         timestamptz cancelled_at
         text cancellation_reason
@@ -544,7 +547,7 @@ Thuộc tính `eligibility_notes` lưu thông tin điều kiện tham gia worksh
 
 Vị trí hiện tại của người chờ được xác định từ thứ tự các mục đang có hiệu lực. Nhờ đó, mô hình hạn chế việc lưu trữ thêm thông tin vị trí có thể trở nên sai lệch khi danh sách chờ thay đổi.
 
-Thiết kế dữ liệu hỗ trợ việc tự động đưa sinh viên vào danh sách chờ khi workshop đã đầy và hỗ trợ chuyển người chờ sang danh sách chính thức khi phát sinh suất trống. Việc lựa chọn người được chuyển suất và kiểm tra điều kiện nghiệp vụ được thực hiện tại Backend.
+Thiết kế dữ liệu hỗ trợ đưa sinh viên đã consent vào danh sách chờ khi workshop đã đầy và hỗ trợ chuyển người chờ sang danh sách chính thức khi phát sinh suất trống. Việc lựa chọn người được chuyển suất và kiểm tra điều kiện nghiệp vụ được thực hiện tại Backend.
 
 #### 4.1.6. Đối chiếu mô hình dữ liệu với yêu cầu hệ thống
 
@@ -630,6 +633,7 @@ Ràng buộc thời gian yêu cầu `registration_opens_at < registration_closes
 | `created_at` | `timestamptz` | NOT NULL / `now()` | — | Thời điểm tạo lượt đăng ký. |
 | `updated_at` | `timestamptz` | NOT NULL / `now()` | Trigger cập nhật khi sửa bản ghi | Thời điểm cập nhật gần nhất. |
 | `idempotency_key` | `uuid` | NULL / — | UNIQUE cùng `user_id`, `workshop_id` | Khóa chống xử lý lặp. Endpoint API đăng ký bắt buộc nhận khóa và chỉ lưu `NULL` cho bản ghi lịch sử nhập ngoài luồng API hoặc dữ liệu migration. |
+| `request_accept_waitlist` | `boolean` | NULL / — | NULL cho seed/legacy không có bằng chứng; có payload phải có key | Payload consent chuẩn hóa; API mới phải ghi cùng key, legacy unknown replay 409. |
 | `confirmed_at` | `timestamptz` | NULL / — | Tính nhất quán theo trạng thái do service/RPC duy trì | Thời điểm được xác nhận; có thể được thiết lập khi đăng ký thẳng hoặc khi được thăng hạng. |
 | `cancelled_at` | `timestamptz` | NULL / — | Tính nhất quán theo trạng thái do service/RPC duy trì | Thời điểm hủy. |
 | `cancellation_reason` | `text` | NULL / — | CHECK: `student_cancelled` hoặc `workshop_cancelled` | Lý do hủy. |
@@ -676,3 +680,11 @@ RLS được bật trên cả bốn bảng. Thiết kế không cấp quyền tr
 - **Điều phối thăng hạng FIFO:** Các trigger hiện tại chỉ đồng bộ trạng thái hàng chờ và bộ đếm chỗ, **không tự thực thi thuật toán chọn người thăng hạng**. Backend/RPC phải thực hiện logic promotion theo thứ tự `(joined_at, id)` trong cùng giao dịch khi có lượt hủy xác nhận hoặc tăng `capacity`. Hệ thống chuyển lần lượt các lượt đủ điều kiện cho đến khi hết suất trống hoặc hết người chờ đủ điều kiện; các lượt chưa đủ điều kiện được bỏ qua trong lần xét hiện tại và vẫn giữ trạng thái `waiting`. Không thực hiện promotion nếu workshop đã bị hủy hoặc đã bắt đầu.
 
 ---
+
+## Baseline quyền và trạng thái kiểm chứng ngày 14/12/2026
+
+Người dùng đã chốt phương án, chờ nhóm review. phần quyết định triển khai trong API Contract là nơi ghi bằng chứng/chi tiết chưa xác minh; [API Contract](API_CONTRACT.md) là nguồn HTTP. Backend mutation cốt lõi kể cả create workshop chỉ qua RPC-only với caller runtime riêng; Controller xác thực/map lỗi, routine kiểm tra lại actor/owner, khóa workshop hiện hữu trước decision_at và giữ transaction nguyên tử. Không RETURN lỗi sau DML rồi commit; AS-26 cần rollback thật. Trigger chỉ đồng bộ counter/queue. Transport custom role và RLS/read/EXECUTE chưa chứng minh, không fallback direct DML/service_role, giữ grants chuyển tiếp đến khi replacement routine đã test.
+
+Auth demo Email/Password cho public signup student, OAuth sau demo; email từ Auth server và trạng thái verified dựa cấu hình confirmation thực tế. V1 roster/CSV, không API check-in. Eligibility dùng parser chung và fixture quản trị; snapshot khi promotion đọc hồ sơ/cập nhật đồng thời cần xác định ở issue triển khai, không thêm job. New API registration lưu key/payload, legacy thiếu payload giữ NULL/replay 409. Bigint phải giữ chính xác trước parse JSON number ở biên transport.
+
+Timestamp/history CHECK chưa bổ sung khi chưa inventory/review clock regression policy. Schema mới bổ sung payload, không reset DB hoặc đổi grants. Các mô tả module/RPC là nghĩa vụ triển khai tương lai, chưa có bằng chứng runtime.
