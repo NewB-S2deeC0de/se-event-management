@@ -16,7 +16,7 @@ Tại các trường đại học, thông tin workshop thường bị phân mả
 Hệ thống cung cấp một giải pháp phần mềm tập trung giải quyết triệt để các vấn đề trên:
 - **Nền tảng tra cứu tập trung:** Cung cấp cổng thông tin workshop thống nhất, cho phép tìm kiếm, lọc theo chuyên mục, thời gian và trạng thái tiếp nhận.
 - **Cơ chế Danh sách chờ tự động (Automated FIFO Waiting List):** Khi một workshop đạt giới hạn sức chứa, sinh viên vẫn có thể đăng ký vào danh sách chờ.
-- **Tự động thăng hạng suất tham dự (Auto-promotion):** Khi có sinh viên trong danh sách chính thức hủy tham gia hợp lệ, hệ thống sẽ tự động kích hoạt chuyển suất cho sinh viên đứng đầu danh sách chờ theo thứ tự thời gian (FIFO), bảo đảm tối đa hóa số người tham dự và không bao giờ vượt quá sức chứa quy định.
+- **Tự động thăng hạng suất tham dự (Auto-promotion):** Khi sinh viên chính thức hủy hợp lệ hoặc Ban tổ chức tăng sức chứa trước giờ bắt đầu, hệ thống sẽ tự động kích hoạt chuyển suất cho sinh viên đứng đầu danh sách chờ theo thứ tự thời gian (FIFO), bảo đảm tối đa hóa số người tham dự và không bao giờ vượt quá sức chứa quy định.
 
 ---
 
@@ -27,7 +27,7 @@ Hệ thống cung cấp một giải pháp phần mềm tập trung giải quy�
 * **Xem thông tin chi tiết:** Xem nội dung chương trình, diễn giả, thời gian, địa điểm, sức chứa và số lượng suất còn lại.
 * **Đăng ký linh hoạt:**
   * Đăng ký nhận vé chính thức khi workshop còn chỗ trống.
-  * Tự động đăng ký vào danh sách chờ (Waiting List) khi workshop đã đủ sức chứa.
+  * Xác nhận đồng ý vào danh sách chờ khi đã hết suất (`accept_waitlist=true`); sau đó tự động được đôn lên khi có suất hợp lệ, không xác nhận lại.
 * **Theo dõi trạng thái cá nhân (My Workshops):**
   * Xem trạng thái vé của mình (Chính thức, Danh sách chờ, Đã hủy).
   * Hiển thị trực quan số thứ tự hiện tại trong hàng chờ (ví dụ: *Bạn đang ở vị trí #2*).
@@ -51,3 +51,15 @@ Hệ thống cung cấp một giải pháp phần mềm tập trung giải quy�
 ## 3. Kiến trúc & Công nghệ
 
 > **Ghi chú:** Thông tin chi tiết về các framework, ngôn ngữ lập trình, kiến trúc triển khai và hướng dẫn cài đặt môi trường phát triển sẽ được cập nhật đầy đủ sau khi nhóm hoàn tất giai đoạn thiết kế kỹ thuật.
+
+## Baseline v1 và trạng thái triển khai
+
+Quyết định người dùng đã chốt ngày 14/12/2026; contract đã được xác nhận thông qua. [API Contract](docs/API_CONTRACT.md) quy định HTTP; các quy tắc trong API Contract ghi bằng chứng và phần cấu hình còn thiếu. Schema đã khởi tạo trên Supabase test; Backend chưa nghiệm thu runtime.
+
+- Demo cho sinh viên tự signup/login Email/Password, role student mặc định; organizer và khoa/MSSV được quản trị provision tin cậy. Microsoft OAuth tích hợp ở giai đoạn sau, không là gate demo.
+- V1 có roster và CSV, API điểm danh trực tuyến chuyển sang giai đoạn sau; cột check-in chỉ dự phòng.
+- Backend là cổng dữ liệu nghiệp vụ; mutation cốt lõi kể cả tạo workshop qua RPC-only với caller runtime riêng. Giữ grants chuyển tiếp đến khi routine thay thế đã test.
+- FIFO `(joined_at,id)`; đóng cổng/hết hạn chỉ chặn người mới, không chặn promotion trước start. Eligibility dùng parser chung; admission thất bại rollback cả tentative promotion. Legacy key thiếu payload được bảo toàn, replay trả 409.
+- Workshop tạo qua API published/open, category bắt buộc, speaker nullable. ID workshop/registration dùng chuỗi bigint chính xác.
+
+Database được bàn giao ở PR #17 (schema/ERD/seed/migrations và harness local). Supabase project readiness, runtime role, Auth, FIFO/concurrency cần bằng chứng riêng; expected scenario không phải kết quả chạy.

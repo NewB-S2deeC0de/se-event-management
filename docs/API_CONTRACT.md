@@ -2,15 +2,10 @@
 
 ## 1. Phạm vi, trạng thái và nguồn
 
-**Draft / Proposed — Needs team review, 27/11/2026.** Chưa được nhóm phê duyệt.
-Nhánh: `feat/api-contract-specs`; base đã kiểm tra: `main` tại
-`222d312343c6d817e272c3f95fecdc987dab7252`. Chỉ đặc tả API; không triển khai
-backend, UI, SQL, deploy hay kiểm thử runtime. Mọi lựa chọn thiết kế dưới đây là
-proposed default cho đến khi nhóm review. Model API không ép tên cột SQL.
-
-Nguồn nội bộ: [README](../README.md), [LLM usage](../LLM_USAGE.md),
-[PR template](../.github/PULL_REQUEST_TEMPLATE.md). Đã đọc các issue liên kết ngày
-27/11/2026; remote chỉ có `main`, chưa có `docs/` hoặc `database/schema.sql`.
+**Baseline đã được người dùng xác nhận thông qua, 14/12/2026.**
+Nhánh thực hiện: `feat/api-contract-alignment`, base main `42d1a44`.
+PR #16 đã merge; bản này cập nhật theo các quyết định đã được thông qua, [yêu cầu](PHAN_TICH_YEU_CAU.md), [Proposal](PROPOSAL.md) và database của PR #17 tại `79a4ab4` cùng migration payload bổ sung. Schema đã áp trên Supabase test; runtime ứng dụng chưa được nghiệm thu.
+Model HTTP ánh xạ tên cột SQL theo §4/§7; implementation, quyền runtime và cấu hình môi trường theo phần quyết định triển khai trong API Contract.
 
 | Yêu cầu đã xác định | Phạm vi contract / nguồn |
 |---|---|
@@ -24,14 +19,18 @@ Nguồn nội bộ: [README](../README.md), [LLM usage](../LLM_USAGE.md),
 | E2E, NFR-04 concurrency, edge cases | [#12](https://github.com/NewB-S2deeC0de/se-event-management/issues/12), [#13](https://github.com/NewB-S2deeC0de/se-event-management/issues/13), [#14](https://github.com/NewB-S2deeC0de/se-event-management/issues/14) |
 | Schema và deliverable cần review chéo | [#1](https://github.com/NewB-S2deeC0de/se-event-management/issues/1), [#2](https://github.com/NewB-S2deeC0de/se-event-management/issues/2) |
 
-Chưa có SRS đầy đủ 12 FR / 6 NFR: FR-09 và NFR ngoài NFR-04 chưa xác định;
-không tuyên bố coverage đầy đủ. #1 và #2 cần thống nhất trước khi #3–#6 triển khai.
+Đã đối chiếu 12 FR / 6 NFR trong tài liệu yêu cầu của repo; FR-09 là Auth/RBAC.
+Các scenario bên dưới là expected, không chứng nhận runtime coverage. #1 và #2 cần thống nhất trước khi #3–#6 triển khai.
 
 ## 2. Quy ước chung
 
 - App REST: `/api/v1`, JSON UTF-8, `Content-Type: application/json`;
   `/health` ngoài prefix. CSV và multipart là ngoại lệ.
-- Field `snake_case`; ID là string opaque không rỗng, ví dụ `w1`, không suy ra UUID.
+- Field `snake_case`; workshop/registration ID là chuỗi số nguyên thập phân dương
+  1–9223372036854775807; user/organizer ID là UUID hợp lệ. Path ID workshop/registration
+  sai dạng/ngoài bigint/không tồn tại trả 404 theo precedence; không để lỗi cast thành 500.
+  Không parse bigint qua JavaScript number rồi String(): giữ text/BigInt hoặc parser lossless
+  ngay biên transport, cast text tại RPC/projection nếu PostgREST serialize bigint thành number.
   Timestamp ISO 8601 UTC dạng `2026-12-10T02:00:00Z`; FE đổi múi giờ hiển thị.
   Server quyết định thời gian, gate và FIFO.
 - Thành công: `{"data": ...}`. List thêm `pagination` với `page`, `limit`, `total`
@@ -65,6 +64,8 @@ Ví dụ empty list:
 
 ## 3. Auth và phân quyền
 
+Demo v1 cho sinh viên tự đăng ký Email/Password, role cố định student. Microsoft OAuth
+(Azure) thuộc giai đoạn sau khi có cấu hình trường, không là gate nghiệm thu demo #3.
 Chọn **Supabase Auth SDK trực tiếp**, không thêm `/auth/login`, `/auth/register`,
 `/auth/refresh`, `/auth/logout` vào app API. Đây là flow provider, không áp dụng
 JSON envelope/status/error matrix của app cho response SDK.
@@ -98,6 +99,21 @@ thiếu/sai/hết hạn token 401; sai role hoặc owner 403. Không trả email
 thông tin vé trong public workshop. Student chỉ đọc/hủy registration của mình;
 organizer chỉ quản lý/roster/export workshop có `organizer_id` của mình.
 
+Nguồn email là Supabase Auth phía server theo UUID đã xác minh, không lấy từ body hoặc
+metadata tự sửa. Cấu hình email confirmation thực tế chưa được kiểm chứng: khi bật,
+signup có thể trả session=null, UI yêu cầu xác nhận email rồi login; user object không
+thay access token và không tự cho truy cập API protected. Chỉ đánh dấu email verified
+khi có trạng thái xác nhận Auth tin cậy. Nếu tắt confirmation ở demo phải ghi cấu hình,
+không coi email tự nhập là đã xác minh hay chứng cứ tư cách sinh viên.
+
+Profile provision idempotent qua trigger/quy trình tin cậy: role student cố định,
+map display_name sang full_name, fallback tên an toàn 1–100 khi cần; không lấy
+role/khoa/MSSV từ metadata tự sửa. Fixture khoa/MSSV do nhóm quản trị cấp cho demo.
+Trigger provisioning lỗi trong cùng giao dịch thì signup rollback; profile cũ thiếu
+có backfill quản trị, GET /auth/me vẫn read-only và trả 403 khi chưa sẵn sàng.
+OAuth sau demo dùng signInWithOAuth provider azure; tenant/redirect/email scope và
+profile/email thiếu cần cấu hình và kiểm thử riêng trước nghiệm thu OAuth.
+
 ### GET /auth/me
 
 Path đầy đủ: `/api/v1/auth/me`.
@@ -105,7 +121,7 @@ Path đầy đủ: `/api/v1/auth/me`.
 Student/Organizer; không query/body; không side effect. 200:
 
 ```json
-{"data":{"id":"u1","email":"an@example.org","display_name":"An","role":"student"}}
+{"data":{"id":"11111111-1111-4111-8111-111111111111","email":"an@example.org","display_name":"An","role":"student"}}
 ```
 
 Lỗi: 401 `UNAUTHENTICATED`; 403 `FORBIDDEN` nếu thiếu profile; 500 chung.
@@ -135,7 +151,8 @@ số Unicode code point, cần đối chiếu SRS. Mọi object con dùng schema
 | display_name | string R, non-null | Signup bắt buộc, 1–100 ký tự |
 | role | enum R, non-null | `student`, `organizer`; server quản lý |
 
-Không yêu cầu MSSV khi SRS/schema chưa xác nhận. `StudentSummary` chỉ gồm
+MSSV/khoa nullable trong schema, không bắt buộc để đăng nhập; workshop có giới hạn
+thiếu dữ liệu cần thiết thì chưa đủ điều kiện. Student không tự sửa các trường này. `StudentSummary` chỉ gồm
 `id`, `display_name`, `email` cùng kiểu trên, không có role.
 
 ### Workshop (detail, create/update/status/cancel response)
@@ -145,7 +162,9 @@ Không yêu cầu MSSV khi SRS/schema chưa xác nhận. `StudentSummary` chỉ 
 | id, organizer_id | string R, non-null | Owner lấy từ auth |
 | title | string R/C/U, non-null | 1–200 ký tự |
 | description | string R/C/U, non-null | 1–10000, plain text |
-| speaker, location | string R/C/U, non-null | Mỗi field 1–200 |
+| location | string R/C/U, non-null | 1–200 |
+| speaker | string R/U, nullable; optional create | Bỏ qua/null khi POST lưu NULL; PATCH bỏ qua giữ nguyên, null xóa; chuỗi trim dài 1–200, rỗng trả 400 |
+| eligibility_notes | string R/U, nullable; optional create | Tối đa 1000 code point sau trim; POST bỏ qua/null/rỗng lưu NULL, PATCH bỏ qua giữ nguyên, null/rỗng xóa |
 | category | string R/C/U, non-null | 1–100; free-text, filter exact không phân biệt hoa thường |
 | banner_url | string R, nullable | URL do server cấp; ban đầu null, chỉ upload thay đổi |
 | start_at, end_at, registration_deadline | timestamp R/C/U, non-null | `end_at > start_at`, `registration_deadline <= start_at` |
@@ -153,17 +172,38 @@ Không yêu cầu MSSV khi SRS/schema chưa xác nhận. `StudentSummary` chỉ 
 | confirmed_count, remaining_slots, waitlist_count | integer R, non-null | >=0; remaining_slots = capacity − confirmed_count |
 | registration_status | enum R, non-null | Manual `open`, `closed`; create mặc định open |
 | event_status | enum R, non-null | `active`, `cancelled`; create active |
-| is_registration_available | boolean R, non-null | active AND manual open AND now < deadline AND now < start |
+| is_registration_available | boolean R, non-null | published AND manual open AND opens_at <= now < deadline AND now < start |
 | created_at, updated_at | timestamp R, non-null | Server-generated |
 
-Create yêu cầu deadline và start còn tương lai. PATCH validate toàn bộ merged
+Create yêu cầu deadline và start còn tương lai. Backend/RPC (kể cả create workshop)
+ghi status=published, registration_enabled=true, registration_opens_at bằng giờ DB;
+DB default draft/false không phải kết quả API. registration_deadline map sang
+registration_closes_at, start_at/end_at map starts_at/ends_at. Kiểm tra
+registration_opens_at < registration_closes_at <= starts_at < ends_at.
+Draft không xuất hiện ở list public/organizer; path draft trả 404. Không có API draft v1.
+organizing_unit giữ nội bộ nullable, không tự map từ tên organizer. PATCH validate toàn bộ merged
 resource; deadline/start mới phải còn tương lai. Chỉ sửa event active chưa bắt đầu.
 Full vẫn có thể available để nhận waitlist. Filter `registration_status=open|closed`
 là **effective**: open khi is_registration_available=true, closed khi false; field
 response registration_status luôn là manual. Không đồng nhất full với closed.
 
 `WorkshopSummary` dùng mọi field Workshop trừ `description`, `speaker`,
-`organizer_id`, `created_at`, `updated_at`; giữ `location`, counts và hai status.
+`organizer_id`, `created_at`, `updated_at`, `eligibility_notes`; giữ `location`, counts và hai status.
+
+### Eligibility và PATCH điều kiện
+
+NULL/rỗng/ALL là không giới hạn; ALL chỉ đứng một mình. Quy tắc FACULTY=<tên khoa>
+và STUDENT_PREFIX=<tiền tố MSSV> phân tách bằng `;`, kết hợp AND, mỗi khóa tối đa
+một lần; tên khóa chính xác, value trim không rỗng. Khóa lạ/lặp/cú pháp sai trả
+400 VALIDATION_ERROR khi tạo/sửa. FACULTY trim/NFC/case-insensitive; prefix MSSV
+so sánh chuỗi sau trim, không tự case-fold. Một parser/evaluator dùng chung cho
+validation, admission và promotion. So sánh eligibility theo ngữ nghĩa, thứ tự
+khóa không ảnh hưởng; NULL/rỗng/ALL tương đương. Khi còn waiting/confirmed, đổi
+ngữ nghĩa trả 409 ELIGIBILITY_CHANGE_NOT_ALLOWED; đổi biểu diễn tương đương được phép.
+Hồ sơ tin cậy thiếu dữ liệu hoặc không thỏa điều kiện: đăng ký mới trả
+403 ELIGIBILITY_NOT_MET, không tạo lượt; promotion bỏ qua và giữ nguyên queue/rank.
+Rank tính trên toàn queue, không bảo đảm người thứ nhất đủ điều kiện cấp suất.
+Snapshot đọc hồ sơ và cập nhật đồng thời theo quy tắc triển khai trong contract, còn cần kiểm chứng ở issue FIFO.
 
 ### Registration
 
@@ -183,15 +223,17 @@ Roster bổ sung `student: StudentSummary` bắt buộc non-null, không thêm w
 Mutation chỉ trả Registration, không identity người được promote.
 Một registration cancelled giữ lịch sử; đăng ký lại sau student cancel tạo ID mới,
 timestamp mới, xếp cuối. Sau event cancel không được đăng ký lại.
-#1 cần xác nhận cách map hai bảng registrations/waiting_list thành ID ổn định,
-lịch sử, unique active và FIFO tie-breaker; tài liệu này không thiết kế lại SQL.
+Registration ID luôn là registrations.id; waiting_list chỉ là mục queue tham chiếu
+registration qua FK ghép. API waitlisted map DB waiting; registered_at map created_at.
+queue_position là rank (joined_at ASC,id ASC) 1-based, không lưu thành cột. Trigger
+đồng bộ queue/counter; Backend/RPC quyết định eligibility/promotion trong giao dịch.
 
 ## 5. Workshop endpoints
 
 Tất cả path phần này có prefix `/api/v1`. Không body cho GET. Mọi endpoint có
 thể trả 500 `INTERNAL_ERROR`; protected có 401/403; path ID thiếu resource có 404.
 Lỗi 400 áp dụng query/body sai; ngoài các lỗi chung đó, lỗi nghiệp vụ ghi từng route.
-Các ví dụ cùng `w1` là snapshot độc lập, không phải dữ liệu cố định qua mọi request.
+Các ví dụ cùng `1` là snapshot độc lập, không phải dữ liệu cố định qua mọi request.
 
 ### GET /workshops
 
@@ -203,7 +245,7 @@ Pagination chung; sort `start_at ASC, id ASC`. Mặc định mọi trạng thái
 cancelled; FE có thể chọn effective open. Không side effect. 200:
 
 ```json
-{"data":[{"id":"w1","title":"Workshop API","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"open","event_status":"active","is_registration_available":true}],"pagination":{"page":1,"limit":20,"total":1}}
+{"data":[{"id":"1","title":"Workshop API","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"open","event_status":"active","is_registration_available":true}],"pagination":{"page":1,"limit":20,"total":1}}
 ```
 
 Ví dụ query: `?q=API&category=Software&registration_status=open&from=2026-12-01T00%3A00%3A00Z&to=2027-01-01T00%3A00%3A00Z&page=1&limit=20`.
@@ -215,7 +257,7 @@ Public; không query; 200 Workshop, không side effect. 404 nếu không tồn t
 optional token sai 401. Không có dữ liệu cá nhân khi gửi token.
 
 ```json
-{"data":{"id":"w1","organizer_id":"o1","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":"Bình","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"open","event_status":"active","is_registration_available":true,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-12-01T03:01:00Z"}}
+{"data":{"id":"1","organizer_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":null,"location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"open","event_status":"active","is_registration_available":true,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-12-01T03:01:00Z","eligibility_notes":null}}
 ```
 
 ### GET /organizer/workshops
@@ -230,18 +272,18 @@ ví dụ empty hợp lệ:
 
 ### POST /workshops
 
-Organizer; không query; body chỉ các field C trong model. Tạo owner từ token,
+Organizer; không query; body chỉ các field C trong model và speaker/eligibility_notes optional. Tạo owner từ token,
 counts=0, remaining_slots=capacity, banner=null, active/open. 201 Workshop;
 400 nếu validation, không nhận owner/status/counts. Request:
 
 ```json
-{"title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":"Bình","location":"Phòng A","category":"Software","start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1}
+{"title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":null,"location":"Phòng A","category":"Software","start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1}
 ```
 
 Response:
 
 ```json
-{"data":{"id":"w1","organizer_id":"o1","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":"Bình","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":0,"remaining_slots":1,"waitlist_count":0,"registration_status":"open","event_status":"active","is_registration_available":true,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-11-27T03:00:00Z"}}
+{"data":{"id":"1","organizer_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":null,"location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":0,"remaining_slots":1,"waitlist_count":0,"registration_status":"open","event_status":"active","is_registration_available":true,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-11-27T03:00:00Z","eligibility_notes":null}}
 ```
 
 ### PATCH /workshops/{id}
@@ -252,7 +294,7 @@ transaction nếu đủ điều kiện; 409 `CAPACITY_BELOW_CONFIRMED`, `WORKSHO
 `WORKSHOP_STARTED`; 400 merged model sai. 200 Workshop:
 
 ```json
-{"data":{"id":"w1","organizer_id":"o1","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":"Bình","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":2,"confirmed_count":2,"remaining_slots":0,"waitlist_count":0,"registration_status":"open","event_status":"active","is_registration_available":true,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-12-02T03:00:00Z"}}
+{"data":{"id":"1","organizer_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":null,"location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":2,"confirmed_count":2,"remaining_slots":0,"waitlist_count":0,"registration_status":"open","event_status":"active","is_registration_available":true,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-12-02T03:00:00Z","eligibility_notes":null}}
 ```
 
 ### PATCH /workshops/{id}/registration-status
@@ -265,7 +307,7 @@ Không mở khi now >= deadline; cả close/reopen bị chặn nếu cancelled/s
 (khi open). 200 Workshop (ví dụ closed; reopen giữ manual open và tính lại gate):
 
 ```json
-{"data":{"id":"w1","organizer_id":"o1","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":"Bình","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"closed","event_status":"active","is_registration_available":false,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-12-02T03:00:00Z"}}
+{"data":{"id":"1","organizer_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":null,"location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"closed","event_status":"active","is_registration_available":false,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-12-02T03:00:00Z","eligibility_notes":null}}
 ```
 
 ### POST /workshops/{id}/cancel
@@ -278,7 +320,7 @@ Repeat cancel 200 không side effect (kể cả đã qua start); active đã sta
 200 Workshop:
 
 ```json
-{"data":{"id":"w1","organizer_id":"o1","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":"Bình","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":0,"remaining_slots":1,"waitlist_count":0,"registration_status":"closed","event_status":"cancelled","is_registration_available":false,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-12-02T03:00:00Z"}}
+{"data":{"id":"1","organizer_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","title":"Workshop API","description":"Thiết kế API và FIFO.","speaker":null,"location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":0,"remaining_slots":1,"waitlist_count":0,"registration_status":"closed","event_status":"cancelled","is_registration_available":false,"created_at":"2026-11-27T03:00:00Z","updated_at":"2026-12-02T03:00:00Z","eligibility_notes":null}}
 ```
 
 ### POST /workshops/{id}/banner
@@ -305,7 +347,7 @@ Storage cụ thể cần nhóm chốt. Trả `400 VALIDATION_ERROR` khi thiếu 
 định dạng. Multipart minh họa:
 
 ```http
-POST /api/v1/workshops/w1/banner
+POST /api/v1/workshops/1/banner
 Authorization: Bearer <access_token>
 Content-Type: multipart/form-data; boundary=example
 
@@ -320,12 +362,13 @@ Content-Type: image/png
 201 (projection riêng của upload, banner_url và workshop_id string non-null):
 
 ```json
-{"data":{"workshop_id":"w1","banner_url":"https://example.org/banners/w1.png"}}
+{"data":{"workshop_id":"1","banner_url":"https://example.org/banners/1.png"}}
 ```
 
 ## 6. Registration, My Workshops và roster
 
-Prefix `/api/v1`; lỗi chung như phần 5. Mutation không có query/body, không nhận
+Prefix `/api/v1`; lỗi chung như phần 5. Mutation không có query; chỉ POST đăng ký nhận body accept_waitlist mô tả dưới đây.
+Cancel không có body. Không nhận
 student/status/position/timestamp; server quyết định kết quả.
 
 ### POST /workshops/{id}/registrations
@@ -336,37 +379,55 @@ dùng chủ động đăng ký và dùng lại đúng khóa đó khi gửi lại
 hoặc mất kết nối. Nếu frontend và backend khác origin, cấu hình CORS phải cho
 phép header `Idempotency-Key`.
 
-- Nếu khóa đã được dùng thành công cho cùng sinh viên và workshop, trả `200`
-  với Registration hiện tại của lần đăng ký đó. Nếu sinh viên đã hủy, trả bản ghi
-  `cancelled` với cùng ID và `ticket: null`.
-- Nếu khóa chưa được dùng thành công, áp dụng các kiểm tra tại §8. Khi đủ điều
-  kiện, tạo bản ghi `confirmed` nếu còn chỗ sau khi phục vụ hàng chờ hiện có,
-  hoặc `waitlisted` ở cuối hàng. Cả hai trường hợp trả `201`.
-- Sinh viên chủ động đăng ký lại sau khi hủy thì dùng khóa mới. Nếu đã có đăng ký
-  hoạt động, request dùng khóa mới trả `409 ALREADY_REGISTERED` theo thứ tự tại §8.
+Request không có HTTP body (0 byte, không bắt buộc Content-Type) chuẩn hóa false.
+Có body phải là application/json UTF-8; media sai trả 415. `{}` hoặc
+`{"accept_waitlist":false}` chuẩn hóa false, `{"accept_waitlist":true}` là đồng ý
+vào chờ nếu hết chỗ. JSON null/array/scalar, field lạ, null hoặc sai kiểu boolean
+trả 400 VALIDATION_ERROR. Whitespace-only/malformed JSON trả 400; transport có thể
+parse lỗi trước auth, không lộ resource. Validate media/body/header trước lookup key.
 
-Các lỗi nghiệp vụ khác gồm `WORKSHOP_CANCELLED`, `WORKSHOP_STARTED`,
-`REGISTRATION_DEADLINE_PASSED` và `REGISTRATION_CLOSED`, đều trả `409`.
+- Khóa đã thành công với payload chuẩn hóa đã biết và khớp: 200 Registration hiện tại,
+  kể cả cancelled cùng ID/ticket:null, trước khi xét lại gate/eligibility.
+- Payload khác, hoặc legacy key thiếu payload không xác minh được: 409
+  IDEMPOTENCY_KEY_REUSED, không mutate/tạo lượt mới. Không suy diễn false/true cho legacy.
+- Khóa mới: sau lifecycle/duplicate/gate/eligibility, phục vụ queue cũ đủ điều kiện;
+  còn suất tạo confirmed 201. Hết suất và accept_waitlist=true tạo cuối queue 201;
+  false trả 409 WORKSHOP_FULL và rollback cả promotion thử trong request.
+- Timeout retry cùng key và cùng payload. Lỗi/rollback không lưu key nên có thể retry.
+  Sau FULL sinh viên xác nhận vào chờ là thao tác mới, dùng key mới/true; nếu lúc đó
+  còn suất sau queue có thể nhận confirmed theo lời xác nhận. Sau hủy chủ động đăng
+  ký lại dùng key mới, không vượt unique active (409 ALREADY_REGISTERED).
+- Chỉ xác nhận khi vào chờ; đã ở queue thì tự động đôn khi hủy confirmed hợp lệ hoặc
+  tăng capacity, không xác nhận lại. Không có lời mời/promotion endpoint.
+
+Lỗi lifecycle/gate gồm WORKSHOP_CANCELLED, WORKSHOP_STARTED, REGISTRATION_NOT_OPEN,
+REGISTRATION_DEADLINE_PASSED, REGISTRATION_CLOSED (409); eligibility 403 như §8.
+
+Ví dụ request đồng ý nhận suất hoặc vào chờ:
+
+```json
+{"accept_waitlist":true}
+```
 
 Ví dụ response `201` cho hai trường hợp:
 
 ```json
-{"data":{"id":"r1","workshop_id":"w1","status":"confirmed","registered_at":"2026-12-01T03:00:00Z","confirmed_at":"2026-12-01T03:00:00Z","cancelled_at":null,"cancellation_reason":null,"queue_position":null,"ticket":{"registration_id":"r1"}}}
+{"data":{"id":"101","workshop_id":"1","status":"confirmed","registered_at":"2026-12-01T03:00:00Z","confirmed_at":"2026-12-01T03:00:00Z","cancelled_at":null,"cancellation_reason":null,"queue_position":null,"ticket":{"registration_id":"101"}}}
 ```
 
 ```json
-{"data":{"id":"r2","workshop_id":"w1","status":"waitlisted","registered_at":"2026-12-01T03:01:00Z","confirmed_at":null,"cancelled_at":null,"cancellation_reason":null,"queue_position":1,"ticket":null}}
+{"data":{"id":"102","workshop_id":"1","status":"waitlisted","registered_at":"2026-12-01T03:01:00Z","confirmed_at":null,"cancelled_at":null,"cancellation_reason":null,"queue_position":1,"ticket":null}}
 ```
 
 ### GET /me/registrations
 
 Student; optional `status=confirmed|waitlisted|cancelled`, page/limit; chỉ của mình,
 bao gồm lịch sử đăng ký lại. Sort registered_at DESC, id DESC. Không side effect.
-200 Registration + workshop summary, ví dụ đủ ba trạng thái (snapshot w1 có 1
+200 Registration + workshop summary, ví dụ đủ ba trạng thái (snapshot 1 có 1
 confirmed của người khác, 1 waitlisted và 1 cancelled):
 
 ```json
-{"data":[{"id":"r3","workshop_id":"w1","status":"waitlisted","registered_at":"2026-12-01T03:02:00Z","confirmed_at":null,"cancelled_at":null,"cancellation_reason":null,"queue_position":1,"ticket":null,"workshop":{"id":"w1","title":"Workshop API","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"open","event_status":"active","is_registration_available":true}},{"id":"r2","workshop_id":"w2","status":"confirmed","registered_at":"2026-12-01T03:01:00Z","confirmed_at":"2026-12-01T03:01:00Z","cancelled_at":null,"cancellation_reason":null,"queue_position":null,"ticket":{"registration_id":"r2"},"workshop":{"id":"w2","title":"Workshop DB","location":"Phòng B","category":"Software","banner_url":null,"start_at":"2026-12-11T02:00:00Z","end_at":"2026-12-11T04:00:00Z","registration_deadline":"2026-12-10T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":0,"registration_status":"open","event_status":"active","is_registration_available":true}},{"id":"r1","workshop_id":"w1","status":"cancelled","registered_at":"2026-12-01T03:00:00Z","confirmed_at":"2026-12-01T03:00:00Z","cancelled_at":"2026-12-01T03:01:30Z","cancellation_reason":"student_cancelled","queue_position":null,"ticket":null,"workshop":{"id":"w1","title":"Workshop API","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"open","event_status":"active","is_registration_available":true}}],"pagination":{"page":1,"limit":20,"total":3}}
+{"data":[{"id":"103","workshop_id":"1","status":"waitlisted","registered_at":"2026-12-01T03:02:00Z","confirmed_at":null,"cancelled_at":null,"cancellation_reason":null,"queue_position":1,"ticket":null,"workshop":{"id":"1","title":"Workshop API","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"open","event_status":"active","is_registration_available":true}},{"id":"102","workshop_id":"2","status":"confirmed","registered_at":"2026-12-01T03:01:00Z","confirmed_at":"2026-12-01T03:01:00Z","cancelled_at":null,"cancellation_reason":null,"queue_position":null,"ticket":{"registration_id":"102"},"workshop":{"id":"2","title":"Workshop DB","location":"Phòng B","category":"Software","banner_url":null,"start_at":"2026-12-11T02:00:00Z","end_at":"2026-12-11T04:00:00Z","registration_deadline":"2026-12-10T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":0,"registration_status":"open","event_status":"active","is_registration_available":true}},{"id":"101","workshop_id":"1","status":"cancelled","registered_at":"2026-12-01T03:00:00Z","confirmed_at":"2026-12-01T03:00:00Z","cancelled_at":"2026-12-01T03:01:30Z","cancellation_reason":"student_cancelled","queue_position":null,"ticket":null,"workshop":{"id":"1","title":"Workshop API","location":"Phòng A","category":"Software","banner_url":null,"start_at":"2026-12-10T02:00:00Z","end_at":"2026-12-10T04:00:00Z","registration_deadline":"2026-12-09T17:00:00Z","capacity":1,"confirmed_count":1,"remaining_slots":0,"waitlist_count":1,"registration_status":"open","event_status":"active","is_registration_available":true}}],"pagination":{"page":1,"limit":20,"total":3}}
 ```
 
 ### POST /registrations/{id}/cancel
@@ -378,7 +439,7 @@ FIFO trong cùng transaction; rút waitlisted chỉ cập nhật rank, không t�
 200 chỉ Registration của người gọi, không lộ identity người được promote:
 
 ```json
-{"data":{"id":"r1","workshop_id":"w1","status":"cancelled","registered_at":"2026-12-01T03:00:00Z","confirmed_at":"2026-12-01T03:00:00Z","cancelled_at":"2026-12-02T03:00:00Z","cancellation_reason":"student_cancelled","queue_position":null,"ticket":null}}
+{"data":{"id":"101","workshop_id":"1","status":"cancelled","registered_at":"2026-12-01T03:00:00Z","confirmed_at":"2026-12-01T03:00:00Z","cancelled_at":"2026-12-02T03:00:00Z","cancellation_reason":"student_cancelled","queue_position":null,"ticket":null}}
 ```
 
 Withdrawal có cùng shape, confirmed_at=null nếu chưa từng confirmed; repeat trả
@@ -393,7 +454,7 @@ Filter trước phân trang; queue_position vẫn là rank toàn bộ queue, kh�
 filter. Không trả cancelled; không side effect. 200:
 
 ```json
-{"data":[{"id":"r1","workshop_id":"w1","status":"confirmed","registered_at":"2026-12-01T03:00:00Z","confirmed_at":"2026-12-01T03:00:00Z","cancelled_at":null,"cancellation_reason":null,"queue_position":null,"ticket":{"registration_id":"r1"},"student":{"id":"u1","display_name":"An","email":"an@example.org"}},{"id":"r2","workshop_id":"w1","status":"waitlisted","registered_at":"2026-12-01T03:01:00Z","confirmed_at":null,"cancelled_at":null,"cancellation_reason":null,"queue_position":1,"ticket":null,"student":{"id":"u2","display_name":"Bình","email":"binh@example.org"}}],"pagination":{"page":1,"limit":20,"total":2}}
+{"data":[{"id":"101","workshop_id":"1","status":"confirmed","registered_at":"2026-12-01T03:00:00Z","confirmed_at":"2026-12-01T03:00:00Z","cancelled_at":null,"cancellation_reason":null,"queue_position":null,"ticket":{"registration_id":"101"},"student":{"id":"11111111-1111-4111-8111-111111111111","display_name":"An","email":"an@example.org"}},{"id":"102","workshop_id":"1","status":"waitlisted","registered_at":"2026-12-01T03:01:00Z","confirmed_at":null,"cancelled_at":null,"cancellation_reason":null,"queue_position":1,"ticket":null,"student":{"id":"22222222-2222-4222-8222-222222222222","display_name":"Bình","email":"binh@example.org"}}],"pagination":{"page":1,"limit":20,"total":2}}
 ```
 
 ### GET /workshops/{id}/registrations/export
@@ -409,7 +470,7 @@ Content-Disposition: attachment; filename="attendance.csv"
 Cache-Control: private, no-store
 
 registration_id,display_name,email,registered_at
-r1,"An, Nguyễn",an@example.org,2026-12-01T03:00:00Z
+101,"An, Nguyễn",an@example.org,2026-12-01T03:00:00Z
 ```
 
 CRLF rows; quote field có dấu phẩy, quote hoặc newline; escape quote bằng `""`.
@@ -422,9 +483,12 @@ Không xuất token, password, dữ liệu waitlisted hoặc thông tin không c
 ## 7. FIFO, lifecycle và tính nguyên tử
 
 Các quy tắc sau là nghĩa vụ implementation tương lai, chưa được triển khai.
-Mỗi mutation cùng workshop (register, cancel, capacity, manual status, event cancel,
-edit time, ghi URL banner) phải serialize bằng DB transaction + lock hoặc atomic
-RPC thích hợp. Việc tải ảnh lên storage diễn ra trước khi lấy khóa để ghi URL.
+Mọi mutation cốt lõi, kể cả create workshop, chỉ qua atomic RPC với caller runtime
+riêng quyền tối thiểu. Backend xác minh JWT, routine kiểm tra lại actor/role/owner;
+không tin actor từ body. Với workshop hiện hữu, lấy lock workshop trước registration/
+queue và decision_at; create chưa có hàng để lock dùng giờ DB trong routine tạo.
+Role transport/read/RLS/EXECUTE phải chứng minh theo quy tắc triển khai trong contract, không fallback DML trực tiếp.
+Giữ grants chuyển tiếp cho đến khi routine thay thế đã test, không tự đổi trong #2. Việc tải ảnh lên storage diễn ra trước khi lấy khóa để ghi URL.
 Check quyền/lifecycle/gate, deduplicate, allocate, promote, counts và cập nhật trạng
 thái commit/rollback nguyên tử; không read-then-write rời rạc dựa vào counts ở FE.
 
@@ -440,15 +504,14 @@ Request đến trước hạn nhưng chỉ lấy được khóa đúng hạn ho�
 
 - Invariant: confirmed_count <= capacity; remaining_slots không âm; nhiều nhất
   một active registration mỗi (student, workshop), không đồng thời confirmed và
-  waitlisted kể cả khi dùng hai bảng. Unique/locking strategy cần #1/#11 xác nhận.
-- FIFO theo queue-entry timestamp server-generated, tie-breaker bất biến
-  server-generated sequence được #1 xác nhận. Không dùng client timestamp hoặc
+  waitlisted kể cả khi dùng hai bảng. Partial unique index DB bảo vệ unique active; routine #11 phải giữ giao thức khóa.
+- FIFO theo waiting_list.joined_at ASC, id ASC do DB cấp. Không dùng client timestamp hoặc
   timestamp không tie-breaker. API ID không mặc nhiên là thứ tự FIFO.
 - Rank dynamic 1-based trong active queue; không phải identity. Khi promote giữ
   registration id/registered_at, set confirmed_at, ticket và clear queue_position.
   Khi hủy clear ticket/position, giữ lịch sử confirmed_at nếu có.
-- Phục vụ queue cũ trước người mới. Capacity increase promote theo FIFO đến khi
-  hết chỗ/queue; decrease dưới confirmed_count trả 409 và không đổi dữ liệu.
+- Phục vụ các lượt queue cũ đủ điều kiện trước người mới. Capacity increase promote theo FIFO đến khi
+  hết chỗ hoặc hết người chờ đủ điều kiện; decrease dưới confirmed_count trả 409 và không đổi dữ liệu.
 - Gate admission tách promotion: manual closed hoặc qua deadline chỉ chặn người
   mới; vẫn promote queue khi có hủy hợp lệ/capacity increase trước start. Cancelled
   hoặc now >= start không promote. Full không đóng gate.
@@ -464,6 +527,19 @@ Request đến trước hạn nhưng chỉ lấy được khóa đúng hạn ho�
 - Số lượng, danh sách và vị trí hàng chờ trong cùng một response phải phản ánh
   cùng một snapshot. Sau khi giao dịch commit, frontend tải lại dữ liệu theo §2
   và dùng kết quả mới từ API để cập nhật giao diện.
+
+Routine lỗi nghiệp vụ sau tentative promotion phải rollback thật (raise/exception
+và map HTTP ngoài transaction), không RETURN error rồi commit DML. AS-26: capacity=2,
+A confirmed, B waiting vừa đủ điều kiện, C accept_waitlist=false; thử promote B rồi
+C gặp FULL thì rollback cả B/counter/queue, B vẫn waiting và còn một suất. Đây là
+giới hạn v1 đã chốt, không thêm job hoặc transaction promotion độc lập.
+
+New API registration lưu idempotency_key và request_accept_waitlist chuẩn hóa
+cùng giao dịch; key legacy thiếu payload giữ NULL và replay 409. Schema cho phép
+legacy nên routine phải bắt buộc đủ hai field cho API mới. Không backfill consent.
+Timestamp chi tiết/clock regression và CHECK lịch sử theo quy tắc triển khai trong contract: một decision_at
+sau khóa cho mốc registration mới/promotion/cancel; policy chi tiết chờ review trước
+constraint. joined_at vẫn do trigger, không đổi FIFO hoặc cam kết lock order khi giờ lùi.
 
 Ví dụ trước: capacity=1; A confirmed, B queue #1, C queue #2. A hủy -> A cancelled,
 B confirmed (cùng ID, ticket xuất hiện), C #1, confirmed_count=1. Nếu B/C có cùng
@@ -481,7 +557,12 @@ không áp dụng trực tiếp cho Supabase SDK.
 | 400 VALIDATION_ERROR | Query/body/date/number/enum sai, field lạ/read-only, file thiếu, `Idempotency-Key` của request đăng ký thiếu hoặc sai định dạng |
 | 401 UNAUTHENTICATED | Protected thiếu token; mọi request gửi token sai/hết hạn |
 | 403 FORBIDDEN | Protected sai role/owner hoặc profile chưa sẵn sàng |
-| 404 NOT_FOUND | Workshop/registration path không tồn tại |
+| 404 NOT_FOUND | Path ID sai dạng/ngoài bigint, resource thiếu hoặc draft |
+| 403 ELIGIBILITY_NOT_MET | Đăng ký mới không đủ điều kiện hoặc thiếu hồ sơ cần thiết |
+| 409 WORKSHOP_FULL | Hết suất sau queue và accept_waitlist=false |
+| 409 IDEMPOTENCY_KEY_REUSED | Key đã thành công nhưng payload khác hoặc legacy không xác minh được |
+| 409 REGISTRATION_NOT_OPEN | Đăng ký trước registration_opens_at |
+| 409 ELIGIBILITY_CHANGE_NOT_ALLOWED | Đổi ngữ nghĩa eligibility khi còn active registration |
 | 409 ALREADY_REGISTERED | POST registrations dùng khóa mới khi đã có đăng ký hoạt động của student |
 | 409 WORKSHOP_CANCELLED | Register, workshop PATCH/status/banner trên event cancelled |
 | 409 WORKSHOP_STARTED | Register, workshop PATCH/status/banner, cancel active event khi now >= start |
@@ -496,9 +577,10 @@ không áp dụng trực tiếp cho Supabase SDK.
 Precedence: authenticate -> role -> lookup (404) -> ownership (403) -> media/size ->
 input validation -> business rules trong transaction. Không tiết lộ PII qua lỗi.
 Đăng ký: sau xác thực, kiểm tra role, workshop và định dạng header, server lấy
-khóa workshop rồi tra `Idempotency-Key`. Nếu tìm thấy lần đăng ký đã thành công,
-trả `200` theo §6. Với khóa mới, thứ tự kiểm tra là workshop đã hủy → đã bắt đầu
-→ đã có đăng ký hoạt động → quá hạn → đóng thủ công → cấp chỗ hoặc đưa vào hàng chờ.
+khóa workshop, lấy decision_at rồi tra Idempotency-Key sau validate media/body/header.
+Key thành công trả 200 chỉ khi known payload khớp; khác/unknown legacy trả 409 theo §6.
+Với khóa mới: đã hủy → đã bắt đầu → đã có đăng ký hoạt động → chưa đến giờ mở
+→ quá hạn → đóng thủ công → eligibility → phục vụ queue/cấp suất hoặc xét consent/FULL.
 
 Mở đăng ký: kiểm tra workshop đã hủy → đã bắt đầu → quá hạn. Sửa workshop: kiểm
 tra đã hủy → đã bắt đầu → sức chứa thấp hơn số người chính thức. Khi hủy đăng ký
@@ -524,16 +606,16 @@ Ví dụ validation (400; cùng shape cho date/query/enum, details dùng tên fi
 |---|---|
 | Empty list; page ngoài range; filter kết hợp | 200 []; total đúng filter; from inclusive/to exclusive; query enum/date/page sai 400 |
 | Guest, student, organizer khác owner | Guest browse 200; protected thiếu token 401; student create 403; organizer khác owner roster/edit/export 403; ID thiếu 404 |
-| Còn chỗ / full nhưng gate open | 201 confirmed + ticket / 201 waitlisted + rank; full không 409 |
+| Còn chỗ / full nhưng gate open | 201 confirmed + ticket; full true: 201 waitlisted + rank; full false: 409 WORKSHOP_FULL |
 | Một sinh viên gửi đồng thời hai request với hai khóa khác nhau | Khi các điều kiện đăng ký đều hợp lệ, chỉ tạo một đăng ký hoạt động. Request còn lại trả 409 ALREADY_REGISTERED |
-| Gửi lại cùng khóa sau timeout hoặc gửi đồng thời, kể cả khi đã hủy | Chỉ tạo một bản ghi. Nếu lần đầu đã thành công, request lặp trả 200 với cùng ID. Sau khi hủy, trả status=cancelled và ticket=null. Chỉ thao tác chủ động với khóa mới mới có thể tạo đăng ký mới |
-| 20–50 user khác nhau tranh 1 chỗ, queue ban đầu rỗng (#13) | Đúng 1 confirmed; còn lại 201 waitlisted nếu tất cả hợp lệ, không gate change/cancel; không overbooking |
-| Full -> queue -> confirmed cancel -> promote -> roster (#12) | Người chờ đầu lên confirmed cùng ID, ticket xuất hiện; roster/counts/My Workshops mới khớp |
+| Gửi lại cùng khóa sau timeout hoặc gửi đồng thời, kể cả khi đã hủy | Chỉ tạo một bản ghi. Nếu lần đầu thành công và known payload khớp, request lặp trả 200 cùng ID; mismatch/unknown legacy trả 409. Sau khi hủy, trả status=cancelled và ticket=null. Chỉ thao tác chủ động với khóa mới mới có thể tạo đăng ký mới |
+| 20–50 user khác nhau tranh 1 chỗ, queue ban đầu rỗng (#13) | Đúng 1 confirmed; còn lại 201 waitlisted khi tất cả accept_waitlist=true và hợp lệ; false còn lại 409 FULL, không gate change/cancel; không overbooking |
+| Full + consent -> queue -> confirmed cancel -> promote -> roster (#12) | Người chờ đầu lên confirmed cùng ID, ticket xuất hiện; roster/counts/My Workshops mới khớp |
 | Queue empty; withdrawal; repeat cancel | Hủy confirmed tăng slot; rút chờ chỉ đổi rank; retry 200, không promotion lần hai |
 | Timestamp tie và new arrival tranh với cancellation | Sequence quyết định FIFO; người mới không vượt queue |
 | Manual closed / deadline / event cancel / đúng start | Admission bị chặn với mã ưu tiên đã định; close/deadline vẫn promote trước start; event cancel/started không promote |
 | Capacity tăng/giảm; edit time/status | Tăng phục vụ queue; dưới confirmed_count 409; merged dates sai 400; event cancelled/started chặn edit |
-| Re-register sau student cancel / event cancel | Student cancel + gate open tạo ID mới cuối queue; event cancel 409 |
+| Re-register sau student cancel / event cancel | Student cancel + gate open/đủ điều kiện tạo ID mới, confirmed nếu còn suất hoặc cuối queue nếu full và consent; event cancel 409 |
 | My Workshops ba trạng thái | Có workshop summary; confirmed ticket, waitlisted rank, cancelled reason; refetch thấy thay đổi sau commit |
 | Banner boundary / media / quyền | Đúng 5 MiB hợp lệ; lớn hơn 413; MIME sai 415; khác owner 403; không thay banner khi fail |
 | Export filtered/full dataset, Unicode/quotes/newlines/formula | Owner-only; chỉ confirmed; không giới hạn trang; CSV escape và chống formula injection; empty có header |
@@ -545,15 +627,81 @@ Ví dụ validation (400; cùng shape cho date/query/enum, details dùng tên fi
 Các scenario là tiêu chí cho #12–#14; tài liệu docs-only không chứng minh runtime,
 concurrency hoặc bảo mật đã hoạt động.
 
-## 10. Open decisions trước merge
+### 9.1. Scenario từ baseline freeze
 
-| Needs team review | Proposed default / lý do | Owner / reviewer |
-|---|---|---|
-| SRS đầy đủ, field/FR-09/NFR, framework/base/naming | REST /api/v1 snake_case; không chọn framework; xác nhận field/length với SRS để tránh ép schema | Các assignee #2 / @chaengnchang |
-| Auth và guest browse | SDK trực tiếp, email confirmation bật, profile server idempotent; public browse không PII; organizer provision tin cậy để tránh tự nâng quyền | @NewB-S2deeC0de (#3), @chaengnchang (#1) / @DatBui1826 |
-| Identity/schema hai bảng | Opaque ID ổn định qua promotion; history và unique active xuyên bảng; queue timestamp + immutable sequence; cần map users/Auth | @chaengnchang (#1/#11) / @NewB-S2deeC0de, @Lowen-here |
-| Thời gian/lifecycle/gate | UTC, cutoff start; close/deadline chặn mới nhưng vẫn promote; terminal cancel; capacity tăng promote; retry cancel 200; re-register ID mới | #2/#8/#11 / @chaengnchang |
-| Upload, ticket, export, refresh | 5 MiB JPEG/PNG/WebP; đề xuất Supabase Storage; ticket reference; CSV UTF-8 không BOM; tải lại sau thao tác và khi quay lại màn hình, đề xuất tải lại mỗi 5 giây khi tab đang hiển thị theo §2 | #3/#9/#10 / @DatBui1826, @Lowen-here |
+Các dòng dưới đây là tiêu chí cho triển khai, tất cả expected/chưa chạy. AS-26–AS-33 giữ nguyên ID do file hướng dẫn review trước cung cấp, không ngụ ý có bộ lịch sử AS-01–AS-25. Các scenario cũ không có ID giữ nguyên tên để đối chiếu diff; không đánh lại số hoặc xóa scenario. Dùng tiền tố FR-F01/FR-F02/FR-F03/FR-F05 cho scenario mới của final review, duy nhất trong tài liệu. Nhãn Demo #3 và OAuth giai đoạn sau tách mốc nghiệm thu. Kết quả chạy thực tế phải được ghi riêng khi thực hiện các Issue tương ứng.
+
+| Tình huống | Kết quả mong đợi |
+| :--- | :--- |
+| Speaker bị bỏ qua/null khi POST, bỏ qua/null/rỗng khi PATCH | Kết quả đúng mục 3.1, giữ hoặc xóa diễn giả đúng ý định. |
+| Tạo workshop qua API | Lưu đủ thời điểm mở, `published/true`, phản hồi `active/open`, không lỗi NOT NULL hoặc CHECK. |
+| Request xử lý trùng mốc hết hạn | Từ chối theo `decision_at`, không ghi dữ liệu một phần. |
+| Workshop chưa đến giờ mở hoặc đang draft | Chưa mở trả lỗi theo mục 3.2. Draft không xuất hiện ở API v1. |
+| Category bị bỏ qua/null/rỗng khi POST/PATCH | Theo mục 3.3 đã được người dùng chốt: POST thiếu/null/rỗng trả 400; PATCH bỏ qua giữ nguyên, null/rỗng trả 400. Chờ nhóm review và implementation. |
+| Suất cuối vừa hết, người dùng chưa đồng ý vào chờ | `WORKSHOP_FULL`, không tạo lượt chờ. Sinh viên có thể từ chối. |
+| Đồng ý vào chờ và gửi lại vì timeout | Chỉ một lượt đăng ký, giữ nguyên ID. |
+| Đã ở hàng chờ, có suất do hủy hợp lệ hoặc tăng capacity | Tự động chuyển lượt đủ điều kiện theo `(joined_at, id)` lên confirmed, giữ ID, không cần xác nhận lại; vẫn áp dụng khi đóng cổng hoặc quá hạn đăng ký, không áp dụng khi workshop đã hủy hoặc bắt đầu. |
+| Gửi lại khóa của lượt đã hủy | Chỉ trả 200 cùng ID, cancelled và ticket:null khi payload đã biết khớp; payload khác hoặc legacy thiếu payload không xác minh được trả 409 IDEMPOTENCY_KEY_REUSED, không tạo lượt mới. |
+| Người đầu hàng chờ thiếu điều kiện | Bỏ qua trong lần xét và giữ thứ tự. Xét người đủ điều kiện tiếp theo, không vượt capacity. |
+| Eligibility sai cấu trúc hoặc hồ sơ thiếu thông tin | Sai cấu trúc trả `400`. Đăng ký mới thiếu điều kiện trả `403 ELIGIBILITY_NOT_MET`. |
+| ID lớn hơn giới hạn số nguyên an toàn của JavaScript nhưng còn trong bigint | Vẫn đọc đúng tài nguyên và serialize đúng ID. Ngoài bigint trả `404`, không lỗi cast `500`. |
+| [OAuth giai đoạn sau, không thuộc demo #3] Thiếu tên hiển thị, đăng nhập lại | Hồ sơ vẫn đáp ứng `full_name`, role mặc định student và không bị tạo trùng hoặc đổi tên ngoài ý muốn. |
+| CSV theo phạm vi v1 | Chỉ owner xuất toàn bộ confirmed phù hợp filter, escape CSV và xử lý formula injection theo contract. |
+
+Các tình huống bổ sung có ID theo review (tất cả **expected, chưa chạy**, không đánh dấu Passed):
+
+| ID đề xuất | Tình huống | Kết quả mong đợi |
+| :--- | :--- | :--- |
+| AS-26 | Promotion thử rồi admission FULL: capacity=2, A confirmed, B waiting vừa đủ điều kiện, C accept_waitlist=false | Rollback cả promotion và admission theo giới hạn v1 đã chốt tại mục 6.2; B vẫn waiting, còn một suất, không lưu key của C. |
+| AS-27 | Replay key legacy thiếu payload | Theo phương án bảo toàn đã chốt tại mục 6.3; không suy diễn payload. Nếu không xác minh được, 409 IDEMPOTENCY_KEY_REUSED là ngoại lệ replay 200. |
+| AS-28 | PATCH eligibility tương đương khi còn active registration | Không bị chặn chỉ vì khác biểu diễn; parser so sánh ngữ nghĩa theo mục 4.3/6.4. Thay đổi thực sự mới trả 409 theo mục 6.4 đã được người dùng chọn, chờ review nhóm và triển khai. |
+| AS-29 | PATCH deadline vi phạm opens_at | 400 VALIDATION_ERROR trên merged resource, không đổi dữ liệu. |
+| AS-30 | Reopen đúng hoặc sau deadline | 409 REGISTRATION_DEADLINE_PASSED nếu không có lỗi ưu tiên cao hơn (cancelled/started). |
+| AS-31 | Client giả mạo actor/role | Không vượt quyền; field lạ/read-only bị xử lý theo contract; quyền dựa trên identity đã xác minh và kiểm tra role/owner. |
+| AS-32 | Hai request cùng key khác payload đồng thời | Nếu một request thành công, request còn lại 409 IDEMPOTENCY_KEY_REUSED; tối đa một registration cho key. Nếu chưa có request nào thành công, không giả định đã lưu key. |
+| AS-33 | Auth provisioning lỗi | Với trigger đồng giao dịch, signup rollback, không tạo identity/profile một phần; hồ sơ cũ thiếu có quy trình backfill tin cậy, không tự cấp organizer. |
+
+Các tình huống bổ sung khác (expected, chưa chạy):
+
+| Tình huống | Kết quả mong đợi |
+| :--- | :--- |
+| Cùng key, payload khác sau thành công | 409 IDEMPOTENCY_KEY_REUSED; không tạo lượt mới |
+| Body bỏ qua và false dùng cùng key | 200 cùng ID sau lần thành công có payload xác minh được; legacy thiếu payload theo mục 6.3/AS-27 |
+| Hủy confirmed đồng thời register/capacity edit | Không vượt capacity; queue đủ điều kiện được ưu tiên |
+| Promotion lỗi giữa giao dịch | Rollback cả hủy, counter và queue |
+| Thay eligibility khi có active registration | Thay đổi ngữ nghĩa mới trả 409 theo mục 6.4 đã chốt; biểu diễn tương đương theo AS-28 không bị chặn |
+| Queue chỉ có người không đủ điều kiện | Không cấp suất sai; có thể còn suất trống |
+| [Demo #3] Auth user cũ, signup Email/Password mới | Profile idempotent, role student mặc định, không tự cấp organizer; backfill tin cậy cho hồ sơ cũ thiếu. Trường hợp OAuth thiếu tên giữ ở scenario giai đoạn sau phía trên. |
+| Anon/authenticated truy cập bảng hoặc RPC ghi trực tiếp | Bị từ chối; Backend role thực hiện đúng quyền |
+| Migration sạch và nâng cấp (nếu có) | Schema, constraints, grants và triggers khớp snapshot |
+| Upload lỗi hoặc commit không rõ | Không xóa banner đang được tham chiếu |
+| Đọc roster trong lúc promotion | Count, rank, total và list nhất quán trong response |
+
+Các scenario final review bổ sung, **expected, chưa chạy**:
+
+| ID | Mốc / tình huống | Expected |
+| :--- | :--- | :--- |
+| FR-F01-AUTH | Demo #3: public signup/login Email/Password, JWT, role và profile | Student tự đăng ký, profile idempotent, role student; JWT sai/hết hạn bị từ chối; không tự cấp organizer; thiếu profile trả 403 và sửa bằng backfill tin cậy. Giữ test lỗi trigger AS-33. |
+| FR-F01-EMAIL | Demo #3: email confirmation và nguồn email | Khi bật confirmation, chưa xác nhận không có quyền app/session hợp lệ, UI hướng dẫn xác nhận rồi login; link hợp lệ/hết hạn xử lý đúng. Email lấy từ Auth server; nếu cấu hình tắt confirmation không tự coi email là verified. |
+| FR-F02-ROLE | Runtime role RPC-only positive/negative | Kết nối đúng role, EXECUTE authorized RPC thành công; actor không đủ quyền bị từ chối; DML trực tiếp, SET ROLE owner/admin và sửa function/schema bị từ chối. |
+| FR-F02-RLS | Read/RLS dưới caller và function owner thực tế | SELECT/read routine đúng quyền và không lộ owner khác; non-BYPASSRLS owner có policy/cơ chế đọc ghi được giải trình, thiếu policy bị chặn; DEFINER không tự bypass RLS. Kiểm thử đúng transport cấu hình được kiểm chứng ở issue triển khai. |
+| FR-F03-TIME | Registration mới, promotion, cancel | created_at/confirmed_at khi nhận chính thức dùng cùng decision_at; promote/cancel giữ lịch sử và thỏa thứ tự timestamp cho dữ liệu hợp lệ. joined_at vẫn do trigger, FIFO không đổi. |
+| FR-F03-CLOCK | Clock regression được mô phỏng trên DB test nếu khả thi | Theo policy đề xuất: decision_at thấp hơn mốc registration cần bảo toàn thì rollback toàn bộ, không fabricate timestamp; nếu chưa mô phỏng được ghi chưa kiểm chứng, không Passed. Không chỉnh giờ DB thật. |
+| FR-F05-LEGACY | Replay key đã cancelled với payload khác hoặc legacy thiếu payload | 409 IDEMPOTENCY_KEY_REUSED cho cả hai; known payload khớp mới 200 cùng registration cancelled. |
+| FR-F05-BODY | Omitted body, {}, object accept_waitlist=false, JSON null, media sai và malformed JSON | Omitted/{}/object accept_waitlist=false chuẩn hóa false; JSON literal false là scalar không hợp lệ trả 400; JSON null và sai cấu trúc trả 400; media sai khi có body trả 415; JSON lỗi/whitespace-only trả 400. Không mutation/lưu key khi thất bại. |
+
+Mốc refresh 5 giây/hiển thị thay đổi trong 10 giây, giới hạn banner, snapshot và rollback tiếp tục là nội dung cần nhóm duyệt trong contract. Các kiểm thử concurrency và end-to-end chạy ở #12–#14. Bằng chứng database test sẵn sàng cho #1 cần có trước khi đóng Issue #1.
+
+
+## 10. Review và bằng chứng môi trường còn thiếu
+
+Các quyết định trong contract đã được người dùng xác nhận thông qua; không mở lại phạm vi.
+Review và merge thực hiện theo quy trình repository ở commit cuối. Các issue triển khai theo dõi các chi tiết
+triển khai chưa có bằng chứng: framework, transport runtime role/EXECUTE/read/RLS,
+email confirmation thực tế, inventory DB/migration và timestamp/clock regression.
+RPC-only, category bắt buộc, legacy preservation, FIFO/rollback, CSV v1 và
+Email/Password public signup student là baseline. OAuth/check-in không thuộc v1.
+Không có bằng chứng DB Supabase readiness hoặc runtime ở lượt tài liệu này.
 
 Reviewer chính issue #2: **@chaengnchang**; assignees **@NewB-S2deeC0de,
 @DatBui1826, @Lowen-here**. Cần review chéo #1/#2 và đồng thuận nhóm trước merge;
