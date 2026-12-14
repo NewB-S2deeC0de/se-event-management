@@ -1,0 +1,278 @@
+# NHẬP MÔN CÔNG NGHỆ PHẦN MỀM
+
+**TÀI LIỆU KIỂM THỬ: Workshop Management System**
+
+## MỤC LỤC
+
+- [1. Bảng đánh giá thành viên](#bảng-đánh-giá-thành-viên)
+- [2. Kế hoạch kiểm thử](#kế-hoạch-kiểm-thử)
+  - [2.1. Mục tiêu và phạm vi kiểm thử](#21-mục-tiêu-và-phạm-vi-kiểm-thử)
+  - [2.2. Chiến lược và cấp độ kiểm thử](#22-chiến-lược-và-cấp-độ-kiểm-thử)
+  - [2.3. Môi trường và dữ liệu kiểm thử](#23-môi-trường-và-dữ-liệu-kiểm-thử)
+  - [2.4. Tiêu chí bắt đầu và nghiệm thu](#24-tiêu-chí-bắt-đầu-và-nghiệm-thu)
+- [3. Danh sách và đặc tả Test Case](#test-case)
+  - [3.1. Danh sách các test case](#danh-sách-các-test-case)
+  - [3.2. Đặc tả các test case trọng tâm](#đặc-tả-các-test-case)
+    - [3.2.1. Test case 1: Kiểm soát phân quyền RBAC và quyền sở hữu dữ liệu](#test-case-1)
+    - [3.2.2. Test case 2: Chống gửi trùng giao dịch đăng ký bằng Idempotency-Key](#test-case-2)
+    - [3.2.3. Test case 3: Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng](#test-case-3)
+    - [3.2.4. Test case 4: Tìm kiếm, lọc workshop và đăng ký thành công khi còn suất](#test-case-4)
+      - [3.2.4.1. Dữ liệu kiểm thử tìm kiếm và lọc](#3241-dữ-liệu-kiểm-thử-tìm-kiếm-và-lọc)
+    - [3.2.5. Test case 5: Tự động ghi nhận vào danh sách chờ khi workshop hết suất](#test-case-5)
+    - [3.2.6. Test case 6: Sinh viên hủy đăng ký chính thức và tự động chuyển suất FIFO](#test-case-6)
+    - [3.2.7. Test case 7: Cập nhật tăng sức chứa workshop và tự động đôn danh sách chờ](#test-case-7)
+    - [3.2.8. Test case 8: Kiểm tra điều kiện tham gia khi đăng ký và chuyển suất](#test-case-8)
+    - [3.2.9. Test case 9: Ban tổ chức hủy workshop và hủy hàng loạt lượt đăng ký hiệu lực](#test-case-9)
+    - [3.2.10. Test case 10: Điểm danh sinh viên tham dự và xuất báo cáo danh sách CSV](#test-case-10)
+
+<a id="bảng-đánh-giá-thành-viên"></a>
+
+## 1. Bảng đánh giá thành viên
+
+| MSSV | Họ Tên | % đóng góp (tối đa 100%) | 
+| :--- | :--- | :--- |
+| 24120164 | Nguyễn Thế Anh | 25% | 
+| 24120172 | Bùi Quốc Đạt | 25% | 
+| 24120469 | Chế Nguyễn Thùy Trang | 25% | 
+| 24120370 | Trần Thị Lợi | 25% | 
+
+<a id="kế-hoạch-kiểm-thử"></a>
+
+## 2. Kế hoạch kiểm thử
+
+### 2.1. Mục tiêu và phạm vi kiểm thử
+
+Kiểm thử hệ thống Workshop Management System (WMS) theo các yêu cầu chức năng (`FR-01`–`FR-12`), yêu cầu phi chức năng (`NFR-01`–`NFR-06`), quy định nghiệp vụ (`BR-01`–`BR-08`) trong tài liệu *Phân tích yêu cầu* và kiến trúc trong *Tài liệu Thiết kế*.
+
+* **Phạm vi kiểm thử (In-Scope):**
+  * Xác thực phiên qua Supabase Auth (OAuth Microsoft / Email) và kiểm soát phân quyền RBAC (`student`, `organizer`, khách vãng lai).
+  * Khám phá, tìm kiếm, lọc và xem chi tiết workshop (`UC-01`–`UC-03`).
+  * Luồng đăng ký chính thức, tự động vào danh sách chờ (`UC-05`, `UC-06`), chống trùng giao dịch (`Idempotency-Key`), kiểm tra điều kiện tham gia (`eligibility_notes`) và hủy đăng ký (`UC-08`).
+  * Cơ chế chuyển suất tự động theo nguyên tắc FIFO khi có lượt hủy hợp lệ hoặc khi Ban tổ chức tăng sức chứa (`FR-06`, `BR-04`, `BR-05`).
+  * Quản lý vòng đời workshop của Ban tổ chức: tạo, sửa, upload banner, đóng/mở đăng ký, hủy sự kiện hàng loạt, điểm danh và xuất báo cáo CSV (`UC-09`–`UC-13`, `FR-11`).
+  * Kiểm thử chịu tải tranh chấp đồng thời (Concurrency) tại điểm giới hạn sức chứa (`NFR-04`).
+* **Ngoài phạm vi kiểm thử (Out-of-Scope):**
+  * Các tính năng chưa thuộc phạm vi phiên bản hiện tại như thông báo qua email/push notification tự động, quét mã QR check-in và kết nối WebSocket thời gian thực.
+
+### 2.2. Chiến lược và cấp độ kiểm thử
+
+| Cấp độ / Loại kiểm thử | Phương pháp & Nội dung thực hiện | Công cụ hỗ trợ |
+| :--- | :--- | :--- |
+| **Kiểm thử API & Tích hợp (Integration Testing)** | Kiểm thử các endpoint nghiệp vụ `/api/v1` theo hợp đồng API Contract: kiểm tra mã trạng thái HTTP (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `413`, `415`), cấu trúc JSON envelope `data`/`error`, quy tắc ánh xạ dữ liệu và giao dịch PostgreSQL/RPC. | Postman / Newman, cURL |
+| **Kiểm thử Toàn vẹn CSDL (Database Testing)** | Kiểm tra hoạt động của các trigger (`wms_update_confirmed_count`, `wms_sync_waiting_list`), ràng buộc `CHECK (0 <= confirmed_count <= capacity)`, partial unique index chống đăng ký trùng và chính sách bảo mật RLS. | Supabase SQL Editor |
+| **Kiểm thử Tranh chấp Đồng thời (Concurrency Testing)** | Mô phỏng 20–50 request gửi đồng thời vào 1 workshop chỉ còn 1 suất trống (và kịch bản hủy vé song song với đăng ký mới) để xác minh khóa dòng `FOR UPDATE` và thứ tự FIFO `(joined_at, id)`. | K6 / Apache JMeter / Script bất đồng bộ |
+| **Kiểm thử Hệ thống Đầu–Cuối (End-to-End UI Testing)** | Kiểm thử luồng thao tác thực tế của Sinh viên và Ban tổ chức trên giao diện web responsive (máy tính và thiết bị di động), bao gồm cơ chế polling cập nhật dữ liệu mỗi 5 giây. | Trình duyệt Chrome / Edge (DevTools Responsive) |
+
+### 2.3. Môi trường và dữ liệu kiểm thử
+
+* **Môi trường triển khai:**
+  * Frontend: Render Static Site (hoặc môi trường staging cục bộ kết nối HTTPS).
+  * Backend: Render Web Service (REST API `/api/v1`).
+  * Database & Auth & Storage: Supabase PostgreSQL, Supabase Auth và Supabase Storage (Public Bucket).
+* **Dữ liệu kiểm thử chuẩn (Fixture từ `database/seed.sql`):**
+  * `wms-organizer@example.com` (vai trò `organizer`): Tài khoản Ban tổ chức sở hữu các workshop mẫu.
+  * `wms-student-a@example.com` (`WMS-TEST-A`, `Khoa Kiem Thu`, vai trò `student`): Sinh viên đã có suất `confirmed` trong workshop mẫu `[WMS Seed] FIFO`.
+  * `wms-student-b@example.com` (`WMS-TEST-B`, `Khoa Kiem Thu`, vai trò `student`): Sinh viên đứng vị trí số 1 trong `waiting_list`.
+  * `wms-student-c@example.com` (`WMS-TEST-C`, `Khoa Kiem Thu`, vai trò `student`): Sinh viên đứng vị trí số 2 trong `waiting_list`.
+  * Hai workshop mẫu: `[WMS Seed] FIFO` (sức chứa 1, đã đầy, có 2 người chờ) và `[WMS Seed] Last Seat` (sức chứa 1, còn trống 1 chỗ để kiểm thử tranh chấp).
+
+### 2.4. Tiêu chí bắt đầu và nghiệm thu
+
+* **Tiêu chí bắt đầu (Entry Criteria):** Đã hoàn tất hợp nhất PR #16 (API Contract) và PR #17 (Database Schema) lên nhánh `main`; migration CSDL và dữ liệu mẫu `seed.sql` đã được nạp thành công trên môi trường kiểm thử.
+* **Tiêu chí nghiệm thu (Exit Criteria):** 100% test case trọng tâm (`TC-01` đến `TC-10`) đạt trạng thái **Passed**; không tồn tại lỗi nghiêm trọng (Critical/High) liên quan đến vượt sức chứa (overbooking), sai thứ tự FIFO, lộ thông tin cá nhân (PII) hoặc vượt quyền truy cập.
+
+<a id="test-case"></a>
+
+## 3. Danh sách và đặc tả Test Case
+
+<a id="danh-sách-các-test-case"></a>
+
+### 3.1. Danh sách các test case
+
+| STT | Mã TC | Tên test case | Đối tượng test | Người review | Ý nghĩa |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | `TC-01` | Kiểm soát phân quyền RBAC và quyền sở hữu dữ liệu | Backend Auth / RBAC & RLS (`FR-09`, `BR-08`, `NFR-05`) | Bùi Quốc Đạt | Đảm bảo khách vãng lai, sinh viên và ban tổ chức khác không thể truy cập hoặc chỉnh sửa trái phép dữ liệu ngoài phạm vi quyền hạn. |
+| 2 | `TC-02` | Chống gửi trùng giao dịch đăng ký bằng `Idempotency-Key` | API `POST /workshops/{id}/registrations` (`BR-01`, `NFR-04`) | Chế Nguyễn Thùy Trang | Xác minh hệ thống không tạo nhiều bản ghi đăng ký khi người dùng nhấn đúp hoặc gửi lại yêu cầu do rớt mạng. |
+| 3 | `TC-03` | Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng | Transaction Lock & Trigger (`FR-05`, `NFR-04`, `NFR-06`) | Chế Nguyễn Thùy Trang | Đảm bảo khi 30 sinh viên đăng ký cùng lúc vào 1 suất trống, chỉ có đúng 1 người được `confirmed` và 29 người vào `waiting_list`, không vượt sức chứa. |
+| 4 | `TC-04` | Tìm kiếm, lọc workshop và đăng ký thành công khi còn suất | UI & API `GET /workshops`, `POST /workshops/{id}/registrations` (`UC-02`, `UC-05`) | Bùi Quốc Đạt | Xác minh sinh viên tìm được workshop phù hợp và nhận vé chính thức kèm `confirmed_at` khi còn chỗ. |
+| 5 | `TC-05` | Tự động ghi nhận vào danh sách chờ khi workshop hết suất | UI & API `POST /workshops/{id}/registrations` (`UC-06`, `FR-05`) | Bùi Quốc Đạt | Xác minh khi workshop đã đầy nhưng cổng đăng ký vẫn mở, sinh viên được xếp vào cuối hàng chờ kèm thứ tự chính xác. |
+| 6 | `TC-06` | Sinh viên hủy đăng ký chính thức và tự động chuyển suất FIFO | API `POST /registrations/{id}/cancel` (`UC-08`, `FR-06`, `BR-05`) | Bùi Quốc Đạt | Xác minh khi người đã xác nhận hủy trước giờ bắt đầu, người đứng đầu hàng chờ `(joined_at, id)` tự động được đôn lên `confirmed` và giữ nguyên mã đăng ký. |
+| 7 | `TC-07` | Cập nhật tăng sức chứa workshop và tự động đôn danh sách chờ | API `PATCH /workshops/{id}` (`UC-10`, `FR-10`, `BR-05`) | Chế Nguyễn Thùy Trang | Xác minh khi Ban tổ chức tăng `capacity`, hệ thống tự động chuyển các lượt chờ đủ điều kiện lên `confirmed` cho đến khi hết chỗ trống. |
+| 8 | `TC-08` | Kiểm tra điều kiện tham gia (`eligibility_notes`) khi đăng ký & chuyển suất | Service Validation & FIFO Engine (`FR-03`, `BR-02`) | Chế Nguyễn Thùy Trang | Xác minh hệ thống từ chối (`403 ELIGIBILITY_NOT_MET`) sinh viên không thỏa quy tắc `FACULTY` / `STUDENT_PREFIX` và bỏ qua lượt không đủ điều kiện khi xét FIFO. |
+| 9 | `TC-09` | Ban tổ chức hủy workshop và hủy hàng loạt lượt đăng ký hiệu lực | API `POST /workshops/{id}/cancel` (`UC-11`, `BR-07`) | Trần Thị Lợi | Xác minh khi workshop bị hủy, toàn bộ vé `confirmed` và `waiting` chuyển sang `cancelled` với lý do `workshop_cancelled` và không kích hoạt chuyển suất FIFO. |
+| 10 | `TC-10` | Điểm danh sinh viên tham dự và xuất báo cáo danh sách CSV | API Check-in & `GET .../export` (`FR-11`) | Trần Thị Lợi | Xác minh Ban tổ chức điểm danh được sinh viên đã xác nhận và xuất file CSV đúng định dạng UTF-8, không chứa người chờ và chống lỗi CSV Formula Injection. |
+
+<a id="đặc-tả-các-test-case"></a>
+
+### 3.2. Đặc tả các test case trọng tâm
+
+Người soạn thảo TC-01–TC-10: Nguyễn Thế Anh (24120164). Mỗi test case chạy trên fixture độc lập hoặc được khôi phục trước khi chạy; ID trong đường dẫn là ID thực tế. Mỗi đăng ký mới sử dụng UUID v4 riêng. Các tài khoản bổ sung và dữ liệu biến thể phải được tạo trên môi trường kiểm thử. Kết quả thực tế chưa được xác nhận.
+
+<a id="test-case-1"></a>
+
+#### 3.2.1. Test case 1: Kiểm soát phân quyền RBAC và quyền sở hữu dữ liệu
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-01`: Kiểm soát phân quyền RBAC và quyền sở hữu dữ liệu |
+| **Related Use case** | `UC-04` (Đăng nhập), `UC-10` (Chỉnh sửa workshop), `UC-13` (Quản lý danh sách tham gia) — Đáp ứng `FR-09`, `BR-08`, `NFR-05` |
+| **Context** | Hệ thống đã có tài khoản `wms-organizer@example.com` (sở hữu workshop `[WMS Seed] FIFO` có ID thực tế `{fifo_id}`), một tài khoản tổ chức khác `wms-organizer-2@example.com` (không sở hữu `{fifo_id}`), và tài khoản sinh viên `wms-student-a@example.com`. |
+| **Input Data** | 1. Request không gửi token gọi `GET /api/v1/me/registrations`.<br>2. Token của `wms-student-a@example.com` gọi `POST /api/v1/workshops` với payload tạo workshop hợp lệ.<br>3. Token của `wms-organizer-2@example.com` gọi `GET /api/v1/workshops/{fifo_id}/registrations` và `PATCH /api/v1/workshops/{fifo_id}`.<br>4. Truy vấn trực tiếp bảng `public.registrations` bằng `anon` key của Supabase. |
+| **Expected Output** | 1. Request thiếu token trả về HTTP `401 UNAUTHENTICATED`.<br>2. Sinh viên gọi API tạo workshop trả về HTTP `403 FORBIDDEN`.<br>3. Ban tổ chức khác không phải chủ sở hữu `{fifo_id}` gọi xem roster hoặc chỉnh sửa `{fifo_id}` trả về HTTP `403 FORBIDDEN`.<br>4. Truy vấn trực tiếp bằng `anon` key bị từ chối bởi chính sách Row Level Security (RLS) của PostgreSQL. |
+| **Test steps** | 1. Gửi request `GET /api/v1/me/registrations` không kèm header `Authorization`.<br>2. Đăng nhập bằng `wms-student-a@example.com`, lấy `access_token` và gửi `POST /api/v1/workshops`.<br>3. Dùng tài khoản chủ sở hữu xác minh workshop FIFO tồn tại (GET chi tiết trả 200), lưu ID thực tế `{fifo_id}` và đối chiếu quyền sở hữu trong CSDL. Xác minh organizer thứ hai không sở hữu workshop. Đăng nhập bằng `wms-organizer-2@example.com`, lấy `access_token` và lần lượt gọi `GET /api/v1/workshops/{fifo_id}/registrations` cùng `PATCH /api/v1/workshops/{fifo_id}` với payload chỉnh sửa hợp lệ; đối chiếu dữ liệu trước/sau để bảo đảm không thay đổi.<br>4. Gọi REST API trực tiếp của Supabase (`/rest/v1/registrations`) bằng `anon` key để kiểm tra RLS.<br>5. Đối chiếu mã trạng thái HTTP và nội dung JSON lỗi trả về. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+<a id="test-case-2"></a>
+
+#### 3.2.2. Test case 2: Chống gửi trùng giao dịch đăng ký bằng `Idempotency-Key`
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-02`: Chống gửi trùng giao dịch đăng ký bằng `Idempotency-Key` |
+| **Related Use case** | `UC-05` (Đăng ký tham gia workshop) — Đáp ứng `BR-01`, `NFR-04`, `NFR-06` |
+| **Context** | Workshop `[WMS Seed] Last Seat` đang mở đăng ký, có `capacity = 1`, `confirmed_count = 0`. Sinh viên `wms-student-a@example.com` chưa có lượt đăng ký nào cho workshop này. |
+| **Input Data** | - Tài khoản: `wms-student-a@example.com` (Bearer JWT hợp lệ).<br>- Endpoint: `POST /api/v1/workshops/{last_seat_id}/registrations`.<br>- Header `Idempotency-Key`: `550e8400-e29b-41d4-a716-446655440000` (UUID v4 cố định cho cả 2 lần gửi).<br>- Một request thứ 3 gửi với `Idempotency-Key` mới: `660e8400-e29b-41d4-a716-446655440111`. |
+| **Expected Output** | - **Lần 1:** Trả về HTTP `201 Created`, tạo 1 bản ghi trong `registrations` với `status = 'confirmed'`, `confirmed_count` của workshop tăng lên `1`.<br>- **Lần 2 (gửi lại cùng khóa):** Trả về HTTP `200 OK` với đúng `id` bản ghi đã tạo ở lần 1, không tạo thêm dòng mới trong `registrations` hay `waiting_list`.<br>- **Lần 3 (gửi khóa mới khi đã có vé hiệu lực):** Trả về HTTP `409 ALREADY_REGISTERED`. |
+| **Test steps** | 1. Gửi request `POST /api/v1/workshops/{last_seat_id}/registrations` kèm header `Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000`.<br>2. Ngay lập tức gửi lại chính xác request trên (cùng token và cùng `Idempotency-Key`) để mô phỏng trình duyệt tự động retry khi mất kết nối.<br>3. Gửi tiếp request thứ 3 với một `Idempotency-Key` mới.<br>4. Kiểm tra phản hồi HTTP của cả 3 lần gọi và truy vấn bảng `registrations` cùng `workshops` trong PostgreSQL. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+<a id="test-case-3"></a>
+
+#### 3.2.3. Test case 3: Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-03`: Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng |
+| **Related Use case** | `UC-05` (Đăng ký workshop), `UC-06` (Đăng ký danh sách chờ) — Đáp ứng `FR-04`, `FR-05`, `FR-12`, `NFR-04` |
+| **Context** | Workshop `[WMS Seed] Last Seat` đang ở trạng thái `published`, `registration_enabled = true`, chưa tới hạn đăng ký, có `capacity = 1` và `confirmed_count = 0` (còn duy nhất 1 chỗ trống). |
+| **Input Data** | - 30 tài khoản sinh viên hợp lệ khác nhau (`student_01` đến `student_30`), mỗi tài khoản sở hữu Bearer JWT riêng và một `Idempotency-Key` UUID v4 duy nhất.<br>- 30 request `POST /api/v1/workshops/{last_seat_id}/registrations` được gửi đồng thời (concurrent burst). |
+| **Expected Output** | - Tất cả 30 request đều trả về HTTP `201 Created` (không có lỗi `500` hay deadlock).<br>- Có 1 sinh viên nhận phản hồi `status = 'confirmed'` kèm thông tin vé (`ticket`).<br>- 29 sinh viên còn lại nhận phản hồi `status = 'waitlisted'` với `queue_position` là các số nguyên liên tiếp từ `1` đến `29` không trùng lặp.<br>- Trong CSDL: `workshops.confirmed_count = 1` (thỏa `confirmed_count <= capacity`), bảng `registrations` có 1 dòng `confirmed` và 29 dòng `waiting`, bảng `waiting_list` có đúng 29 dòng xếp theo thứ tự `(joined_at ASC, id ASC)`. |
+| **Test steps** | 1. Chuẩn bị 30 token đăng nhập của 30 tài khoản sinh viên hợp lệ trên môi trường kiểm thử.<br>2. Sử dụng công cụ kiểm thử đồng thời (K6 hoặc script bất đồng bộ) gửi đồng loạt 30 request `POST /api/v1/workshops/{last_seat_id}/registrations` tại cùng một mili-giây.<br>3. Thu thập toàn bộ 30 JSON response để thống kê số lượng trạng thái `confirmed`, `waitlisted` và kiểm tra tính duy nhất của `queue_position`.<br>4. Truy vấn bảng `workshops`, `registrations` và `waiting_list` trên Supabase PostgreSQL để xác minh không xảy ra overbooking. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+<a id="test-case-4"></a>
+
+#### 3.2.4. Test case 4: Tìm kiếm, lọc workshop và đăng ký thành công khi còn suất
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-04`: Tìm kiếm, lọc workshop và đăng ký thành công khi còn suất |
+| **Related Use case** | `UC-02`, `UC-05` — `FR-01`–`FR-04` |
+| **Context** | Tạo fixture riêng tại mục 3.2.4.1; W-A đang công bố, mở đăng ký, còn 1 suất, không giới hạn đối tượng; A chưa đăng ký. Tất cả ID được lấy từ dữ liệu thực tế. |
+| **Input Data** | Từ khóa `Python`; chuyên mục `Công nghệ`; khoảng ngày tổ chức 19/12/2026–25/12/2026 (UTC+07:00); trạng thái mở đăng ký; JWT của A; UUID v4 mới; ID thực tế W-A. |
+| **Expected Output** | Khi kết hợp tất cả bộ lọc, chỉ W-A và W-B xuất hiện; W-C đến W-G bị loại theo bảng fixture. Từ khóa `ZZZ-NO-MATCH` trả danh sách rỗng và giao diện thông báo không có kết quả. Chi tiết W-A đúng dữ liệu. POST trả `201 Created`, `status = confirmed`, có `ticket`; CSDL có một lượt `confirmed`, `confirmed_at` có giá trị, `confirmed_count = 1`, không có mục chờ của A. Giao diện Workshop của tôi hiển thị vé. |
+| **Test steps** | Mở danh sách, tìm theo từ khóa và áp dụng lần lượt các bộ lọc, sau đó kiểm tra kết quả kết hợp; thử từ khóa không khớp và khôi phục bộ lọc ban đầu; đối chiếu `GET /api/v1/workshops` và `GET /api/v1/workshops/{id}`. Mở chi tiết W-A, đăng nhập A, bấm đăng ký một lần; kiểm tra `POST /api/v1/workshops/{id}/registrations`, `GET /api/v1/me/registrations` và CSDL. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+##### 3.2.4.1. Dữ liệu kiểm thử tìm kiếm và lọc
+
+Dữ liệu đề xuất, không phải seed đã xác minh. Chạy trên môi trường cô lập với thời điểm kiểm thử 18/12/2026, múi giờ UTC+07:00; nếu chạy ngày khác, dịch đồng thời các mốc ngày theo cùng độ lệch. Các workshop đều có dữ liệu bắt buộc hợp lệ, chưa bắt đầu, hạn đăng ký trước giờ bắt đầu và sau thời điểm kiểm thử. W-A có capacity = 1, confirmed_count = 0. Các mã W-A–W-G là nhãn fixture, không phải ID API.
+
+| Nhãn | Tên workshop | Chuyên mục | Ngày bắt đầu | Trạng thái | Kết quả khi lọc kết hợp |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| W-A | Python cơ bản | Công nghệ | 20/12/2026 | published, mở | Xuất hiện |
+| W-B | Python nâng cao | Công nghệ | 22/12/2026 | published, mở | Xuất hiện |
+| W-C | Python ứng dụng | Công nghệ | 05/01/2027 | published, mở | Loại: ngoài khoảng ngày |
+| W-D | Python trong kinh doanh | Kinh doanh | 21/12/2026 | published, mở | Loại: sai chuyên mục |
+| W-E | Kỹ năng giao tiếp | Công nghệ | 21/12/2026 | published, mở | Loại: không khớp từ khóa |
+| W-F | Python thực hành | Công nghệ | 23/12/2026 | draft | Loại: chưa công bố |
+| W-G | Python dữ liệu | Công nghệ | 24/12/2026 | published, đóng | Loại: đóng đăng ký |
+
+Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 ngày 26/12 theo UTC+07:00. Tên tham số lọc API cần đối chiếu hợp đồng triển khai; không tự đặt tên tham số trong test case.
+
+<a id="test-case-5"></a>
+
+#### 3.2.5. Test case 5: Tự động ghi nhận vào danh sách chờ khi workshop hết suất
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-05`: Tự động ghi nhận vào danh sách chờ khi workshop hết suất |
+| **Related Use case** | `UC-06` — `FR-05` |
+| **Context** | Fixture FIFO: A confirmed, B và C đang chờ theo thứ tự, sức chứa 1; cổng đăng ký mở; sinh viên D đủ điều kiện chưa đăng ký. |
+| **Input Data** | JWT D, UUID v4 mới, ID workshop FIFO. |
+| **Expected Output** | HTTP `201 Created`, API `status = waitlisted`, `queue_position = 3`; CSDL `status = waiting`, đúng một mục chờ mới sau B và C, `confirmed_count = 1`. Không yêu cầu xác nhận lần hai; giao diện hiển thị trạng thái chờ. |
+| **Test steps** | Ghi nhận thứ tự `(joined_at, id)` trước khi chạy. D mở chi tiết và bấm đăng ký một lần. Kiểm tra phản hồi POST, giao diện và `GET /api/v1/me/registrations`; truy vấn `registrations`, `waiting_list`, `workshops`. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+<a id="test-case-6"></a>
+
+#### 3.2.6. Test case 6: Sinh viên hủy đăng ký chính thức và tự động chuyển suất FIFO
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-06`: Sinh viên hủy đăng ký chính thức và tự động chuyển suất FIFO |
+| **Related Use case** | `UC-08` — `FR-06`, `BR-04`, `BR-05` |
+| **Context** | Fixture FIFO độc lập, chưa bắt đầu; A confirmed, B và C đủ điều kiện đang chờ. |
+| **Input Data** | `access_token_A`, `registration_id_A`; `access_token_C`, `registration_id_C` lấy từ fixture FIFO và xác minh thuộc C, trạng thái waiting; token B/C để quan sát UI; biến thể cổng đăng ký đóng hoặc đã qua hạn nhưng chưa bắt đầu; biến thể C rút khỏi hàng chờ; biến thể tại giờ bắt đầu. |
+| **Expected Output** | Hủy A trả `200 OK`, A cancelled với `student_cancelled` và `cancelled_at`; B confirmed giữ nguyên ID, có `confirmed_at`, mục chờ B bị xóa; C còn chờ vị trí 1; bộ đếm vẫn 1. Đóng cổng hoặc hết hạn không ngăn chuyển suất. Rút C trả 200, C cancelled với `student_cancelled`, mục chờ C bị xóa; A vẫn confirmed, B vẫn waiting vị trí 1, confirmed_count = 1, không chuyển suất. Hủy lượt còn hiệu lực tại giờ bắt đầu bị từ chối `409 CANCELLATION_NOT_ALLOWED`. |
+| **Test steps** | Lưu ID và thứ tự ban đầu; mở phiên trình duyệt độc lập của B và C, giữ màn hình quan sát hiển thị (không để tab bị ẩn). Gọi `POST /api/v1/registrations/{registration_id_A}/cancel` bằng token A. Ghi t0 tại thời điểm giao dịch commit từ log/trace Backend hoặc CSDL; ghi tB và tC khi UI tự hiển thị B confirmed và C ở vị trí 1, không reload thủ công. Kiểm tra tB − t0 và tC − t0 đều ≤ 10 giây; dùng đồng hồ đồng bộ. Nếu không đo được commit, ghi rõ giới hạn đo và chưa kết luận đạt tiêu chí thời gian. Khôi phục fixture trước từng biến thể; riêng biến thể rút C gọi `POST /api/v1/registrations/{registration_id_C}/cancel` bằng token C; đối chiếu trạng thái, bộ đếm, lịch sử. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+<a id="test-case-7"></a>
+
+#### 3.2.7. Test case 7: Cập nhật tăng sức chứa workshop và tự động đôn danh sách chờ
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-07`: Cập nhật tăng sức chứa workshop và tự động đôn danh sách chờ |
+| **Related Use case** | `UC-10` — `FR-06`, `FR-10`, `BR-05` |
+| **Context** | Fixture FIFO; chủ sở hữu có JWT organizer; B/C đủ điều kiện; workshop chưa bắt đầu. |
+| **Input Data** | `PATCH /api/v1/workshops/{id}` với `{"capacity": 3}`; biến thể tăng lên 4, giảm dưới số confirmed, đóng cổng trước khi tăng. |
+| **Expected Output** | Tăng lên 3: B/C confirmed theo FIFO, giữ ID, có `confirmed_at`, hàng chờ rỗng, bộ đếm 3. Tăng lên 4 trên fixture ban đầu: bộ đếm 3, còn 1 suất. Giảm dưới số confirmed bị từ chối, dữ liệu không đổi. Đóng cổng không ngăn chuyển suất. |
+| **Test steps** | Ghi nhận ID và thứ tự hàng chờ; gửi PATCH bằng chủ sở hữu; kiểm tra phản hồi thành công, capacity, bộ đếm, trạng thái và mục chờ. Khôi phục fixture cho từng biến thể; đối chiếu dữ liệu trước/sau và xác minh không vượt sức chứa. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+<a id="test-case-8"></a>
+
+#### 3.2.8. Test case 8: Kiểm tra điều kiện tham gia khi đăng ký và chuyển suất
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-08`: Kiểm tra điều kiện tham gia khi đăng ký và chuyển suất |
+| **Related Use case** | `FR-03`, `BR-02`, `FR-06` |
+| **Context** | Workshop còn mở, quy tắc `FACULTY=Khoa Kiem Thu;STUDENT_PREFIX=WMS-TEST-`. Chuẩn bị sinh viên đủ cả hai điều kiện, sai khoa, sai tiền tố và thiếu dữ liệu. Fixture FIFO biến thể có B không còn đủ điều kiện, C đủ điều kiện. |
+| **Input Data** | JWT riêng từng sinh viên, UUID v4 mới; quy tắc hợp lệ trên; biến thể `ALL`, NULL, chuỗi rỗng và quy tắc sai `ALL;FACULTY=Khoa Kiem Thu`. |
+| **Expected Output** | Sinh viên đủ cả hai điều kiện được đăng ký theo sức chứa; sai hoặc thiếu một điều kiện trả `403 ELIGIBILITY_NOT_MET`, không tạo lượt/mục chờ. Khi A hủy, B vẫn waiting với ID và joined_at cũ; C confirmed giữ ID; bộ đếm 1. ALL/NULL/rỗng không giới hạn; quy tắc sai bị từ chối. |
+| **Test steps** | Thử POST đăng ký từng tài khoản trên fixture phù hợp; kiểm tra HTTP và CSDL. Chuẩn bị B không đủ điều kiện sau khi vào hàng chờ bằng fixture kiểm thử; A hủy; đối chiếu B/C và thứ tự. Thử các biến thể quy tắc bằng chủ sở hữu và kiểm tra kết quả. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+<a id="test-case-9"></a>
+
+#### 3.2.9. Test case 9: Ban tổ chức hủy workshop và hủy hàng loạt lượt đăng ký hiệu lực
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-09`: Ban tổ chức hủy workshop và hủy hàng loạt lượt đăng ký hiệu lực |
+| **Related Use case** | `UC-11` — `BR-07` |
+| **Context** | Fixture FIFO chưa bắt đầu, có A confirmed, B/C waiting và một lượt cancelled lịch sử (nếu cần tạo thêm). |
+| **Input Data** | JWT chủ sở hữu; `POST /api/v1/workshops/{id}/cancel`; biến thể organizer khác và workshop đã bắt đầu. |
+| **Expected Output** | Workshop `cancelled`, `registration_enabled = false`, `confirmed_count = 0`; A/B/C cancelled với `workshop_cancelled`, có `cancelled_at`, giữ ID; hàng chờ rỗng, không có promotion; lượt lịch sử không đổi. Đăng ký mới bị từ chối. Organizer khác và hủy sau khi bắt đầu bị từ chối, không thay đổi dữ liệu. |
+| **Test steps** | Lưu snapshot các bảng; gọi API hủy bằng chủ sở hữu; kiểm tra phản hồi và toàn bộ bản ghi, thử đăng ký mới bằng D. Khôi phục fixture để thử hai biến thể bị từ chối; đối chiếu snapshot trước/sau. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+<a id="test-case-10"></a>
+
+#### 3.2.10. Test case 10: Điểm danh sinh viên tham dự và xuất báo cáo danh sách CSV
+
+| Trường đặc tả | Nội dung chi tiết |
+| :--- | :--- |
+| **Test case** | `TC-10`: Điểm danh sinh viên tham dự và xuất báo cáo danh sách CSV |
+| **Related Use case** | `UC-13` — `FR-11`, `BR-08` |
+| **Context** | Workshop đang diễn ra; A confirmed, B waiting, có một lượt cancelled; chủ sở hữu và organizer khác. Tạo thêm sinh viên confirmed có tên bắt đầu bằng ký tự công thức, đủ sức chứa. |
+| **Input Data** | `POST /api/v1/registrations/{id}/check-in`; `GET /api/v1/workshops/{id}/registrations/export`; JWT organizer; bộ lọc từ khóa hiện hành; tên mẫu `=TEST`, `+TEST`, `-TEST`, `@TEST`. |
+| **Expected Output** | Chủ sở hữu điểm danh A thành công; `checked_in_at` và `checked_in_by` có giá trị đúng. Không điểm danh được B hoặc lượt cancelled; organizer khác bị từ chối. CSV UTF-8 chỉ chứa confirmed khớp bộ lọc, không giới hạn theo trang, các ô bắt đầu bằng ký tự công thức được thêm dấu nháy đơn. Không điểm danh ngoài thời gian diễn ra. |
+| **Test steps** | Gọi check-in A trong thời gian diễn ra; kiểm tra CSDL; thử B, lượt cancelled, organizer khác và ngoài khung giờ trên fixture riêng. Xuất CSV có/không lọc, mở bằng trình đọc CSV UTF-8, đối chiếu toàn bộ roster và kiểm tra ký tự đầu ô ở dạng văn bản thô; thử xuất bằng organizer khác. |
+| **Actual Output** | *Chưa thực hiện kiểm thử.* |
+| **Result** | *Not Run (chưa kiểm thử)* |
+
+
+
