@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Pagination } from '../components/Pagination';
 import { WorkshopCard } from '../components/WorkshopCard';
@@ -29,10 +29,15 @@ export function WorkshopListPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const loadWorkshops = useCallback(
-    async (opts: { background?: boolean; signal?: AbortSignal } = {}) => {
-      const { background = false, signal } = opts;
+    async (opts: { background?: boolean } = {}) => {
+      const { background = false } = opts;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       if (background) {
         setRefreshing(true);
       } else {
@@ -41,12 +46,13 @@ export function WorkshopListPage() {
       }
 
       try {
-        const res = await listWorkshops({ page, limit: PAGE_SIZE }, signal);
+        const res = await listWorkshops({ page, limit: PAGE_SIZE }, controller.signal);
+        if (controller.signal.aborted) return;
         setWorkshops(res.data);
         setPagination(res.pagination);
         setError(null);
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
           return;
         }
         const message =
@@ -57,7 +63,8 @@ export function WorkshopListPage() {
           setError(message);
         }
       } finally {
-        if (!signal?.aborted) {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
           setLoading(false);
           setRefreshing(false);
         }
@@ -67,9 +74,11 @@ export function WorkshopListPage() {
   );
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadWorkshops({ signal: controller.signal });
-    return () => controller.abort();
+    void loadWorkshops();
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
   }, [loadWorkshops]);
 
   const pollRefresh = useCallback(() => {

@@ -1,7 +1,13 @@
 import { Link } from 'react-router-dom';
-import { formatDateTime, formatTimeRange, getWorkshopBadge } from '../lib/workshops';
+import { formatDateTime, formatTimeRange, getWorkshopBadge, getWorkshopSlotText, type SlotTextTone } from '../lib/workshops';
 import type { WorkshopSummary } from '../types/api';
 import { StatusBadge } from './StatusBadge';
+
+const SLOT_TONE_CLASSES: Record<SlotTextTone, string> = {
+  open: 'text-teal',
+  full: 'text-badge-full-text',
+  muted: 'text-muted',
+};
 
 export interface WorkshopCardProps {
   workshop: WorkshopSummary;
@@ -9,6 +15,7 @@ export interface WorkshopCardProps {
 
 export function WorkshopCard({ workshop }: WorkshopCardProps) {
   const badge = getWorkshopBadge(workshop);
+  const slotStatus = getWorkshopSlotText(workshop);
   const fillPercent =
     workshop.capacity > 0
       ? Math.min(100, Math.round((workshop.confirmed_count / workshop.capacity) * 100))
@@ -81,20 +88,18 @@ export function WorkshopCard({ workshop }: WorkshopCardProps) {
               <span className="font-medium text-ink">
                 Đã đăng ký: {workshop.confirmed_count}/{workshop.capacity}
               </span>
-              {workshop.remaining_slots > 0 ? (
-                <span className="font-semibold text-teal">
-                  Còn {workshop.remaining_slots} suất
-                </span>
-              ) : (
-                <span className="font-semibold text-badge-full-text">
-                  Hàng chờ: {workshop.waitlist_count}
-                </span>
-              )}
+              <span className={`font-semibold ${SLOT_TONE_CLASSES[slotStatus.tone]}`}>
+                {slotStatus.text}
+              </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-bg">
               <div
                 className={`h-full rounded-full transition-all ${
-                  workshop.remaining_slots === 0 ? 'bg-badge-full-text' : 'bg-teal'
+                  slotStatus.tone === 'muted'
+                    ? 'bg-muted/40'
+                    : workshop.remaining_slots === 0
+                      ? 'bg-badge-full-text'
+                      : 'bg-teal'
                 }`}
                 style={{ width: `${fillPercent}%` }}
               />

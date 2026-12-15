@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 export interface ModalProps {
   open: boolean;
@@ -11,6 +11,11 @@ export interface ModalProps {
 /** Accessible reusable modal dialog for confirmation and detail actions. */
 export function Modal({ open, onClose, title, children, footer }: ModalProps) {
   const titleId = useId();
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -20,7 +25,7 @@ export function Modal({ open, onClose, title, children, footer }: ModalProps) {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        onCloseRef.current();
       }
     };
 
@@ -29,7 +34,7 @@ export function Modal({ open, onClose, title, children, footer }: ModalProps) {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

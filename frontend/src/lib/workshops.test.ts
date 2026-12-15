@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiFetch, buildUrl } from './api';
 import { fetchMockWorkshops } from './mockWorkshops';
-import { getWorkshopBadge } from './workshops';
+import { getWorkshopBadge, getWorkshopSlotText } from './workshops';
 import type { WorkshopSummary } from '../types/api';
 
 const baseWorkshop: WorkshopSummary = {
@@ -94,6 +94,12 @@ describe('apiFetch', () => {
       expect((err as ApiError).code).toBe('INTERNAL_ERROR');
     }
   });
+
+  it('returns undefined on 204 No Content without parsing JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+    const result = await apiFetch<void>('/noop', { skipAuth: true });
+    expect(result).toBeUndefined();
+  });
 });
 
 describe('getWorkshopBadge', () => {
@@ -120,6 +126,33 @@ describe('getWorkshopBadge', () => {
       label: 'Đang mở đăng ký',
       tone: 'open',
     });
+  });
+});
+
+describe('getWorkshopSlotText', () => {
+  it('returns muted Đã hủy for cancelled workshops even if remaining_slots > 0', () => {
+    expect(
+      getWorkshopSlotText({ ...baseWorkshop, event_status: 'cancelled', is_registration_available: false }),
+    ).toEqual({ text: 'Đã hủy', tone: 'muted' });
+  });
+
+  it('returns muted Ngừng tiếp nhận when registration is closed even if remaining_slots > 0', () => {
+    expect(
+      getWorkshopSlotText({ ...baseWorkshop, is_registration_available: false, remaining_slots: 6 }),
+    ).toEqual({ text: 'Ngừng tiếp nhận', tone: 'muted' });
+  });
+
+  it('returns open remaining slot text when available with slots', () => {
+    expect(getWorkshopSlotText(baseWorkshop)).toEqual({
+      text: 'Còn 6 suất',
+      tone: 'open',
+    });
+  });
+
+  it('returns waitlist count when available with 0 slots remaining', () => {
+    expect(
+      getWorkshopSlotText({ ...baseWorkshop, confirmed_count: 10, remaining_slots: 0, waitlist_count: 4 }),
+    ).toEqual({ text: 'Hàng chờ: 4', tone: 'full' });
   });
 });
 

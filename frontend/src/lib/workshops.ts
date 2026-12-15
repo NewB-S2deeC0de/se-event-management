@@ -37,6 +37,27 @@ export function getWorkshopBadge(workshop: WorkshopSummary): WorkshopBadge {
   return { label: 'Đang mở đăng ký', tone: 'open' };
 }
 
+export type SlotTextTone = 'open' | 'full' | 'muted';
+
+export interface WorkshopSlotText {
+  text: string;
+  tone: SlotTextTone;
+}
+
+/** Formats slot/waitlist status text, avoiding misleading open counts when closed or cancelled. */
+export function getWorkshopSlotText(workshop: WorkshopSummary): WorkshopSlotText {
+  if (workshop.event_status === 'cancelled') {
+    return { text: 'Đã hủy', tone: 'muted' };
+  }
+  if (!workshop.is_registration_available) {
+    return { text: 'Ngừng tiếp nhận', tone: 'muted' };
+  }
+  if (workshop.remaining_slots > 0) {
+    return { text: `Còn ${workshop.remaining_slots} suất`, tone: 'open' };
+  }
+  return { text: `Hàng chờ: ${workshop.waitlist_count}`, tone: 'full' };
+}
+
 const dateTimeFormatter = new Intl.DateTimeFormat('vi-VN', {
   day: '2-digit',
   month: '2-digit',
