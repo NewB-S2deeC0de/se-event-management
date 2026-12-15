@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+
+  --color-navy: #153547;
+  --color-navy-hover: #0F2735;
+  --color-teal: #116B60;
+  --color-teal-hover: #0D564D;
+
+  --color-bg: #F5F7F8;
+  --color-surface: #FFFFFF;
+  --color-border: #DCE4E8;
+  --color-ink: #1C3442;
+  --color-muted: #536775;
+
+  --color-badge-open-bg: #E9F3F0;
+  --color-badge-open-text: #116B60;
+  --color-badge-full-bg: #FFF2CE;
+  --color-badge-full-text: #775509;
+  --color-badge-closed-bg: #FBECEE;
+  --color-badge-closed-text: #AC3035;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-bg);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
