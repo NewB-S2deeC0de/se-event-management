@@ -23,7 +23,7 @@ function toApiError(error: unknown): ApiError {
       case "entity.parse.failed":
         return new ApiError(400, "VALIDATION_ERROR", "Dữ liệu JSON không hợp lệ.");
       case "entity.too.large":
-        return new ApiError(400, "VALIDATION_ERROR", "Dữ liệu yêu cầu vượt giới hạn.");
+        return new ApiError(413, "PAYLOAD_TOO_LARGE", "Dữ liệu yêu cầu vượt giới hạn.");
       case "charset.unsupported":
       case "encoding.unsupported":
         return new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Mã hóa không được hỗ trợ.");

@@ -2,11 +2,16 @@
   "name": "backend",
   "version": "1.0.0",
   "description": "",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "dev": "npm run build && npm start",
-    "check:db": "node --env-file=.env dist/check-db.js"
+    "test": "npm run build && node --test test/core.test.mjs",
+    "check:db": "node --env-file=.env dist/check-db.js",
+    "check:supabase": "node --env-file=.env dist/check-supabase.js"
   },
   "keywords": [],
   "author": "",

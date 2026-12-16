@@ -17,7 +17,11 @@ export function createSupabaseServices(config: SupabaseConfig = readSupabaseConf
   });
 
     return {
-        auth: client.auth,
+        auth: {
+            getUser(accessToken: string) {
+                return client.auth.getUser(accessToken);
+            },
+        },
 
         get banners() {
             if (!config.bannerBucket) {
