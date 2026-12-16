@@ -1,6 +1,12 @@
-import type { ApiListResponse, ListWorkshopsQuery, WorkshopSummary } from '../types/api';
+import type {
+  ApiListResponse,
+  ApiSuccess,
+  ListWorkshopsQuery,
+  Workshop,
+  WorkshopSummary,
+} from '../types/api';
 import { apiFetch, USE_MOCK, type QueryParams } from './api';
-import { fetchMockWorkshops } from './mockWorkshops';
+import { fetchMockWorkshopById, fetchMockWorkshops } from './mockWorkshops';
 
 export type BadgeTone = 'open' | 'full' | 'closed';
 
@@ -19,6 +25,19 @@ export async function listWorkshops(
   }
   return apiFetch<ApiListResponse<WorkshopSummary>>('/workshops', {
     query: query as QueryParams,
+    signal,
+  });
+}
+
+/** Fetches a single workshop detail from the API or local mock fixtures when VITE_USE_MOCK=true. */
+export async function getWorkshopById(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ApiSuccess<Workshop>> {
+  if (USE_MOCK) {
+    return fetchMockWorkshopById(id);
+  }
+  return apiFetch<ApiSuccess<Workshop>>(`/workshops/${encodeURIComponent(id)}`, {
     signal,
   });
 }
