@@ -1,5 +1,26 @@
 # WMS Backend — Issue #6
 
+## MỤC LỤC
+
+- [1. Cài đặt và chạy backend](#1-cài-đặt-và-chạy-backend)
+- [2. JSON và thứ tự middleware](#2-json-và-thứ-tự-middleware)
+- [3. Kết nối PostgreSQL runtime trên Supabase test](#3-kết-nối-postgresql-runtime-trên-supabase-test)
+  - [3.1. Dùng chung pool](#31-dùng-chung-pool)
+- [4. Smoke test Supabase Auth và Storage](#4-smoke-test-supabase-auth-và-storage)
+- [5. WMS implementation interfaces — Proposed signatures](#5-wms-implementation-interfaces--proposed-signatures)
+  - [5.1. Source tree và module boundaries](#51-source-tree-và-module-boundaries)
+  - [5.2. TypeScript shared types](#52-typescript-shared-types)
+  - [5.3. Auth / route composition contract](#53-auth--route-composition-contract)
+  - [5.4. HTTP-to-RPC inventory (Proposed signatures)](#54-http-to-rpc-inventory-proposed-signatures)
+  - [5.5. Internal SQL helper contracts cần đóng băng](#55-internal-sql-helper-contracts-cần-đóng-băng)
+  - [5.6. Error mapping registry (Proposed allocation)](#56-error-mapping-registry-proposed-allocation)
+
+
+<a id="backend-setup"></a>
+<a id="1-cài-đặt-và-chạy-backend"></a>
+
+## 1. Cài đặt và chạy backend
+
 Dùng Node.js 24.x. Các lệnh dưới đây chạy từ thư mục `backend/`.
 
 ```powershell
@@ -24,7 +45,10 @@ npm run dev
 Kết quả là HTTP 200 với `{"data":{"status":"ok"}}`. Chạy `npm test` để build và kiểm tra
 HTTP trên loopback, gồm JSON, preflight, thứ tự xử lý lỗi và các ngoại lệ multipart/CSV.
 
-## JSON và thứ tự middleware
+<a id="json-và-thứ-tự-middleware"></a>
+<a id="2-json-và-thứ-tự-middleware"></a>
+
+## 2. JSON và thứ tự middleware
 
 `createApp(apiRouter, prepareApiRequest)` gắn CORS trước bước chuẩn bị request và gắn
 router xử lý API sau bộ đọc JSON. Khi tích hợp endpoint được bảo vệ, truyền middleware
@@ -40,7 +64,10 @@ media sai trả `415 UNSUPPORTED_MEDIA_TYPE`. Các route cho phép bỏ body nh�
 giới hạn 5 MiB với `413 FILE_TOO_LARGE` theo API Contract. Route export giữ
 `text/csv` cho response thành công.
 
-## Kết nối PostgreSQL runtime trên Supabase test
+<a id="kết-nối-postgresql-runtime-trên-supabase-test"></a>
+<a id="3-kết-nối-postgresql-runtime-trên-supabase-test"></a>
+
+## 3. Kết nối PostgreSQL runtime trên Supabase test
 
 `DATABASE_URL` dùng tài khoản PostgreSQL riêng `wms_app_runtime`. Quản trị viên
 cơ sở dữ liệu tạo role trên dự án test, đặt mật khẩu qua kênh quản trị và cung cấp
@@ -69,7 +96,10 @@ trên bốn bảng WMS. Đây là phạm vi kiểm tra quyền của skeleton. V
 nghiệp vụ theo RLS và `EXECUTE` RPC nghiệp vụ sẽ được kiểm tra khi các policy và
 RPC tương ứng có mặt. Lệnh chỉ in kết quả tổng quát hoặc mã lỗi.
 
-### Dùng chung pool
+<a id="dùng-chung-pool"></a>
+<a id="31-dùng-chung-pool"></a>
+
+### 3.1. Dùng chung pool
 
 Tạo pool **một lần mỗi tiến trình** ở nơi khởi tạo ứng dụng khi có module dùng DB.
 Truyền đối tượng `db` cho các module dùng chung. Gọi `db.close()` khi tắt ứng dụng
@@ -88,7 +118,10 @@ const result = await db.query<{ id: string }>(
 Khi triển khai ghi nghiệp vụ, dùng routine được cấp `EXECUTE` và giữ cùng nguyên tắc
 truyền tham số.
 
-## Smoke test Supabase Auth và Storage
+<a id="smoke-test-supabase-auth-và-storage"></a>
+<a id="4-smoke-test-supabase-auth-và-storage"></a>
+
+## 4. Smoke test Supabase Auth và Storage
 
 Điền `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BANNER_BUCKET` và
 `SUPABASE_SMOKE_ACCESS_TOKEN` trong `.env` cục bộ. Token là access token còn hạn
@@ -104,11 +137,17 @@ Smoke test xác minh token qua Auth và kiểm tra quyền liệt kê bucket. Ch
 chỉ in bước đạt hoặc bước lỗi và giữ nguyên dữ liệu dự án test.
 
 <a id="wms-interfaces"></a>
-## WMS implementation interfaces — Proposed signatures
+<a id="wms-implementation-interfaces--proposed-signatures"></a>
+<a id="5-wms-implementation-interfaces--proposed-signatures"></a>
+
+## 5. WMS implementation interfaces — Proposed signatures
 
 Architecture decisions belong to [thiết kế](../docs/TAI_LIEU_THIET_KE.md#architecture-decisions); HTTP/business semantics belong to [API Contract](../docs/API_CONTRACT.md). This catalog owns proposed TS/SQL interfaces only. All names/signatures/outcomes/SQLSTATE allocations below require IC freeze; they are not implemented by this documentation change. Existing core exports `createApp(apiRouter, prepareApiRequest)`, `createDatabase` with `query/close`, and `createSupabaseServices` remain the integration starting points.
 
-### 4.1. Source tree và module boundaries
+<a id="41-source-tree-và-module-boundaries"></a>
+<a id="51-source-tree-và-module-boundaries"></a>
+
+### 5.1. Source tree và module boundaries
 
 ```text
 backend/src/
@@ -134,7 +173,10 @@ database/schema.sql               # synchronized schema snapshot (review drift)
 
 Module có routes/controller/service/repository/schemas/types khi cần. Không ép mọi endpoint phải có sáu file rỗng. Controller chỉ biết HTTP; service điều phối use case; repository gọi SQL function có tham số; DB routine thực hiện invariant. Service không chạy FIFO bằng nhiều lần `db.query` riêng. `server.ts` khởi tạo một pool mỗi process, inject dependencies, đóng server và pool khi shutdown. `/health` liveness không query DB, không biến thành readiness endpoint; không lộ config.
 
-### 4.2. TypeScript shared types
+<a id="42-typescript-shared-types"></a>
+<a id="52-typescript-shared-types"></a>
+
+### 5.2. TypeScript shared types
 
 ```ts
 export type AppRole = 'student' | 'organizer';
@@ -156,7 +198,10 @@ Email non-null theo HTTP UserProfile; xác nhận policy provider cho trường 
 
 Shared validators: UUID, UUIDv4 idempotency key, decimal bigint 1–9223372036854775807 (validate bằng string/BigInt, không qua JS Number), query page >=1 mặc định 1; limit 1–100 mặc định 20; UTC timestamp; Zod strict object, unknown/read-only fields 400. Path ID lỗi 404 đúng precedence. DB bigint cast text trước JSON/JSONB serialization; không chỉ dựa vào parser `pg` cho JSONB chứa số lớn. Total/count integer phải không mất precision ở HTTP boundary.
 
-### 4.3. Auth / route composition contract
+<a id="43-auth--route-composition-contract"></a>
+<a id="53-auth--route-composition-contract"></a>
+
+### 5.3. Auth / route composition contract
 
 Interface đề xuất:
 
@@ -177,7 +222,10 @@ Luồng: CORS/preflight -> auth (required/optional) -> role -> validate path ID/
 
 **Auth profile provisioning (R-D04/R-D05):** Foundation triển khai migration trigger `on_auth_user_created` trên `auth.users`; #3 tích hợp signup/login, kiểm thử AS-33 và trusted backfill. Không tự tạo organizer hoặc nâng role qua metadata. Xem [Database Foundation](../docs/TAI_LIEU_THIET_KE.md#database-foundation). Logout/account switch hủy request protected và reset identity/state theo [Frontend/Storage](../docs/TAI_LIEU_THIET_KE.md#frontend-storage).
 
-### 4.4. HTTP-to-RPC inventory (Proposed signatures)
+<a id="44-http-to-rpc-inventory-proposed-signatures"></a>
+<a id="54-http-to-rpc-inventory-proposed-signatures"></a>
+
+### 5.4. HTTP-to-RPC inventory (Proposed signatures)
 
 Tất cả HTTP paths bên dưới có prefix `/api/v1` trừ `/health`. Đây là catalog logical signatures, cần freeze SQL argument/return types, nullability, sorting, error IDs, grants, versioning trước code. Mọi tên nằm trong schema `wms` (trừ helper có thể dùng schema nội bộ riêng nếu team duyệt). `uuid` actor chỉ từ VerifiedIdentity/ActorContext; `bigint` ở SQL, string ở HTTP/JSON. `jsonb` payload phải được kiểm tra schema, unknown keys, nullable PATCH semantics; không dùng làm dynamic SQL. R-D10: ưu tiên JSONB cho business RPC (list: `{data,pagination}` kể cả empty page; detail: object; mutation: data + outcome nội bộ để phân biệt 200/201 khi cần); CSV export trả typed SQL rows, internal helpers giữ native SQL types. Chữ ký/shape cụ thể vẫn cần freeze. Cast mọi bigint ID sang `text` ngay trong SQL trước JSONB serialization, kể cả nested `ticket.registration_id` và `workshop.id`; không trông chờ pg bigint parser cho JSONB. Validate output shape và thử ID > 2^53, max bigint. Repository/mapper chuyển trusted `banner_path` thành `banner_url` theo [Frontend/Storage](../docs/TAI_LIEU_THIET_KE.md#frontend-storage), không expose internal path/outcome vào HTTP response.
 
@@ -201,7 +249,10 @@ Tất cả HTTP paths bên dưới có prefix `/api/v1` trừ `/health`. Đây l
 
 Chữ ký `?` chỉ biểu thị optional/nullable logic, không phải syntax PostgreSQL. Không overload mơ hồ hoặc đổi signature sau khi consumer đã triển khai mà không có migration/coordination. Public list loại draft, gồm cancelled mặc định; filter status là effective, response manual status tách biệt. Filter from inclusive/to exclusive; sort start_at ASC, id ASC. Organizer list gồm closed/cancelled, không draft, chỉ page/limit. Roster chỉ active, confirmed trước (confirmed_at ASC,id ASC), waiting sau theo FIFO; q match display_name/email; export không nhận page/limit/status, chỉ confirmed, CSV header khi rỗng; My Workshops sort registered_at DESC,id DESC. Tất cả phải bám [API Contract](../docs/API_CONTRACT.md). Banner trả shape chính xác theo contract; `banner_path` là trusted server-generated object key, không lấy từ client; shared URL resolver tại [Frontend/Storage](../docs/TAI_LIEU_THIET_KE.md#frontend-storage). DB `registrations.user_id` là actor FK (không có cột student_id vật lý); API waitlisted ↔ DB waiting, registered_at ↔ created_at; giữ logical idempotency scope theo user_id/workshop_id/key.
 
-### 4.5. Internal SQL helper contracts cần đóng băng
+<a id="45-internal-sql-helper-contracts-cần-đóng-băng"></a>
+<a id="55-internal-sql-helper-contracts-cần-đóng-băng"></a>
+
+### 5.5. Internal SQL helper contracts cần đóng băng
 
 | Helper (logical) | Precondition / output / owner |
 |---|---|
@@ -216,7 +267,10 @@ Chữ ký `?` chỉ biểu thị optional/nullable logic, không phải syntax P
 
 Eligibility parser: NULL/rỗng/ALL tương đương; FACULTY trim/NFC/case-insensitive, STUDENT_PREFIX trim không tự case-fold; AND, mỗi key một lần, ALL đứng một mình; thiếu dữ liệu cần thiết không đủ điều kiện. Không đổi ngữ nghĩa khi có active registration; khác biểu diễn tương đương được phép. Parser/evaluator authoritative tại DB; FE validation chỉ UX, BE có thể validate syntax sớm nhưng không tự định nghĩa semantics khác. Profile locking đề xuất: workshop lock trước, sau đó profile row locks theo thứ tự UUID xác định khi cần khóa nhiều hồ sơ, tiếp theo registration/queue locks theo protocol đã review; admin/profile update không giữ profile lock rồi đòi workshop lock ngược thứ tự. Cần kiểm chứng lock mode chính xác với trigger/FK, tránh deadlock và bảo đảm role/eligibility không đổi giữa check và use. Chốt chi tiết trước #11, không thay thế test bằng giả định.
 
-### 4.6. Error mapping registry (Proposed allocation)
+<a id="46-error-mapping-registry-proposed-allocation"></a>
+<a id="56-error-mapping-registry-proposed-allocation"></a>
+
+### 5.6. Error mapping registry (Proposed allocation)
 
 Một registry duy nhất ở backend/shared/errors và SQL documentation; các SQLSTATE dưới đây là đề xuất có thể freeze trong alignment, chưa phải implementation. Mã custom 5 ký tự, không kết thúc 000. Chỉ map mã được allowlist; không suy diễn mọi unique violation thành ALREADY_REGISTERED hoặc mọi check violation thành FULL.
 
