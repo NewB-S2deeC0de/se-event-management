@@ -47,7 +47,7 @@ cơ sở dữ liệu tạo role trên dự án test, đặt mật khẩu qua kê
 chuỗi kết nối qua cấu hình local. Giữ role tách biệt với owner, admin, service role
 và các login có `BYPASSRLS`. Kết nối qua driver phải đăng nhập bằng runtime role
 đó. Các migration hiện có giữ nguyên grants chuyển tiếp. Khi có read policy và RPC
-nghiệp vụ, cấp đúng quyền đọc và `EXECUTE` cần thiết trong issue triển khai.
+nghiệp vụ, cấp `EXECUTE` theo chữ ký; runtime không có direct SELECT trên bảng nghiệp vụ. Read owner có grants/policy theo thiết kế Foundation.
 
 Ví dụ tạo login mới trên dự án test từ `psql` bằng tài khoản quản trị:
 
@@ -102,3 +102,141 @@ npm run check:supabase
 
 Smoke test xác minh token qua Auth và kiểm tra quyền liệt kê bucket. Chương trình
 chỉ in bước đạt hoặc bước lỗi và giữ nguyên dữ liệu dự án test.
+
+<a id="wms-interfaces"></a>
+## WMS implementation interfaces — Proposed signatures
+
+Architecture decisions belong to [thiết kế](../docs/TAI_LIEU_THIET_KE.md#architecture-decisions); HTTP/business semantics belong to [API Contract](../docs/API_CONTRACT.md). This catalog owns proposed TS/SQL interfaces only. All names/signatures/outcomes/SQLSTATE allocations below require IC freeze; they are not implemented by this documentation change. Existing core exports `createApp(apiRouter, prepareApiRequest)`, `createDatabase` with `query/close`, and `createSupabaseServices` remain the integration starting points.
+
+### 4.1. Source tree và module boundaries
+
+```text
+backend/src/
+  app.ts                         # kế thừa PR #20
+  server.ts                      # composition root, lifecycle
+  config/{db,env,supabase}.ts     # shared factories
+  middleware/{authenticate,authorize,readJsonBody,validateInput,errorHandler}.ts
+  shared/auth/actor.types.ts
+  shared/types/api.ts
+  shared/validation/{ids,pagination}.ts
+  shared/errors/databaseErrors.ts
+  modules/
+    auth/
+    workshop-catalog/            # list, detail, search/filter
+    workshop-management/         # create/edit/status/cancel/banner, organizer list
+    registrations/               # register/cancel/my registrations
+    organizer-roster/            # roster + CSV
+  routes/index.ts                # compose route definitions
+backend/test/                    # unit, HTTP, integration
+supabase/migrations/              # migration history, ordered dependencies
+database/schema.sql               # synchronized schema snapshot (review drift)
+```
+
+Module có routes/controller/service/repository/schemas/types khi cần. Không ép mọi endpoint phải có sáu file rỗng. Controller chỉ biết HTTP; service điều phối use case; repository gọi SQL function có tham số; DB routine thực hiện invariant. Service không chạy FIFO bằng nhiều lần `db.query` riêng. `server.ts` khởi tạo một pool mỗi process, inject dependencies, đóng server và pool khi shutdown. `/health` liveness không query DB, không biến thành readiness endpoint; không lộ config.
+
+### 4.2. TypeScript shared types
+
+```ts
+export type AppRole = 'student' | 'organizer';
+export type VerifiedIdentity = Readonly<{ userId: string; email: string }>;
+export type ActorContext = Readonly<VerifiedIdentity & { role: AppRole }>;
+export type WorkshopId = string;
+export type RegistrationId = string;
+export type UserId = string;
+export type PaginationInput = { page: number; limit: number };
+export type Pagination = PaginationInput & { total: number };
+export type ApiResponse<T> = { data: T };
+export type PaginatedResponse<T> = { data: T[]; pagination: Pagination };
+export type ApiErrorResponse = { error: { code: string; message: string;
+  details?: Array<{ field: string; message: string }> } };
+export type Db = ReturnType<typeof createDatabase>; // import factory from config/db
+```
+
+Email non-null theo HTTP UserProfile; xác nhận policy provider cho trường hợp Auth user thiếu email, không tạo email giả. Chỉ tạo VerifiedIdentity từ server-side verified user; ActorContext từ profile lookup. Không copy token vào log hoặc SQL. `actor: null` biểu diễn guest; phân biệt guest với token sai. Profile thiếu -> 403 đối với protected; public browse không cần profile/actor (token gửi lên vẫn phải verify, public không phụ thuộc role). Đối chiếu optional auth behavior với [API Contract](../docs/API_CONTRACT.md).
+
+Shared validators: UUID, UUIDv4 idempotency key, decimal bigint 1–9223372036854775807 (validate bằng string/BigInt, không qua JS Number), query page >=1 mặc định 1; limit 1–100 mặc định 20; UTC timestamp; Zod strict object, unknown/read-only fields 400. Path ID lỗi 404 đúng precedence. DB bigint cast text trước JSON/JSONB serialization; không chỉ dựa vào parser `pg` cho JSONB chứa số lớn. Total/count integer phải không mất precision ở HTTP boundary.
+
+### 4.3. Auth / route composition contract
+
+Interface đề xuất:
+
+```ts
+interface RouteSpec {
+  method: 'GET' | 'POST' | 'PATCH';
+  path: string;
+  auth: 'optional' | 'required';
+  role?: AppRole;
+  resourceGuard?: RequestHandler;
+  handler: RequestHandler[];
+}
+```
+
+`RequestHandler` import từ Express. `RouteSpec` là đề xuất một nguồn khai báo cho cả prepare router và handler router, không thay đổi chữ ký `createApp(apiRouter, prepareApiRequest)` hiện tại. Builder sinh hai router cùng route/method; guard composition không phụ thuộc input body chưa parse. Banner multipart có parser riêng theo #20. Không dùng middleware auth/lookup cho OPTIONS preflight. `GET /health` ngoài `/api/v1` như PR #20. Cần review route matching, 404 unknown route, thiếu guard, public token sai và lỗi parser transport trước auth (ngoại lệ [API Contract](../docs/API_CONTRACT.md)). Protected route không được đăng ký mà thiếu guard; kiểm thử route manifest coverage.
+
+Luồng: CORS/preflight -> auth (required/optional) -> role -> validate path ID/lookup -> ownership -> media/size -> input (query/body/header) -> service/repository -> RPC recheck -> response/error handler. Read guard có thể gọi routine `assert_*` trả void hoặc scope tối thiểu; không dùng lookup trả nguyên profile/roster. Lookup không thay thế recheck trong final RPC; không dựa vào guard result để bỏ qua concurrency.
+
+**Auth profile provisioning (R-D04/R-D05):** Foundation triển khai migration trigger `on_auth_user_created` trên `auth.users`; #3 tích hợp signup/login, kiểm thử AS-33 và trusted backfill. Không tự tạo organizer hoặc nâng role qua metadata. Xem [Database Foundation](../docs/TAI_LIEU_THIET_KE.md#database-foundation). Logout/account switch hủy request protected và reset identity/state theo [Frontend/Storage](../docs/TAI_LIEU_THIET_KE.md#frontend-storage).
+
+### 4.4. HTTP-to-RPC inventory (Proposed signatures)
+
+Tất cả HTTP paths bên dưới có prefix `/api/v1` trừ `/health`. Đây là catalog logical signatures, cần freeze SQL argument/return types, nullability, sorting, error IDs, grants, versioning trước code. Mọi tên nằm trong schema `wms` (trừ helper có thể dùng schema nội bộ riêng nếu team duyệt). `uuid` actor chỉ từ VerifiedIdentity/ActorContext; `bigint` ở SQL, string ở HTTP/JSON. `jsonb` payload phải được kiểm tra schema, unknown keys, nullable PATCH semantics; không dùng làm dynamic SQL. R-D10: ưu tiên JSONB cho business RPC (list: `{data,pagination}` kể cả empty page; detail: object; mutation: data + outcome nội bộ để phân biệt 200/201 khi cần); CSV export trả typed SQL rows, internal helpers giữ native SQL types. Chữ ký/shape cụ thể vẫn cần freeze. Cast mọi bigint ID sang `text` ngay trong SQL trước JSONB serialization, kể cả nested `ticket.registration_id` và `workshop.id`; không trông chờ pg bigint parser cho JSONB. Validate output shape và thử ID > 2^53, max bigint. Repository/mapper chuyển trusted `banner_path` thành `banner_url` theo [Frontend/Storage](../docs/TAI_LIEU_THIET_KE.md#frontend-storage), không expose internal path/outcome vào HTTP response.
+
+| Endpoint | Routine / logical arguments | Output / owner issue |
+|---|---|---|
+| GET /auth/me | get_my_profile(actor uuid) | id, display_name, role; email từ verified Auth; #3 |
+| GET /workshops | list_workshops(q text?, category text?, effective_status text?, from timestamptz?, to timestamptz?, page int, limit int) | WorkshopSummary[] + pagination; #4 → #7 baseline, #9 mở rộng cùng signature |
+| GET /workshops/{id} | get_workshop(workshop bigint) | Workshop hoặc NOT_FOUND; #5 |
+| GET /organizer/workshops | list_organizer_workshops(actor uuid, page int, limit int) | owner-scoped WorkshopSummary[] + pagination; #8 |
+| POST /workshops | create_workshop(actor uuid, input jsonb) | Workshop; #3 |
+| PATCH /workshops/{id} | update_workshop(actor uuid, workshop bigint, patch jsonb) | Workshop; #8 |
+| PATCH /workshops/{id}/registration-status | set_registration_status(actor uuid, workshop bigint, status text) | Workshop; #8 |
+| POST /workshops/{id}/cancel | cancel_workshop(actor uuid, workshop bigint) | Workshop; #8 |
+| POST /workshops/{id}/banner | set_workshop_banner(actor uuid, workshop bigint, banner_path text) | committed Workshop/banner response theo [API Contract](../docs/API_CONTRACT.md); #3, #8 |
+| POST /workshops/{id}/registrations | register_workshop(actor uuid, workshop bigint, key uuid, accept_waitlist boolean) | Registration + created/replayed outcome; #10 |
+| GET /me/registrations | list_my_registrations(actor uuid, status text?, page int, limit int) | Registration + WorkshopSummary, pagination; #10 |
+| POST /registrations/{id}/cancel | cancel_registration(actor uuid, registration bigint) | Registration; SQL #11, HTTP #10 |
+| GET /workshops/{id}/registrations | list_workshop_registrations(actor uuid, workshop bigint, status text?, q text?, page int, limit int) | Registration + StudentSummary, pagination; #9 |
+| GET /workshops/{id}/registrations/export | export_workshop_registrations(actor uuid, workshop bigint, q text?) | matching confirmed rows; CSV serialization backend; #9 |
+| GET /health | none | liveness; #6 |
+
+Chữ ký `?` chỉ biểu thị optional/nullable logic, không phải syntax PostgreSQL. Không overload mơ hồ hoặc đổi signature sau khi consumer đã triển khai mà không có migration/coordination. Public list loại draft, gồm cancelled mặc định; filter status là effective, response manual status tách biệt. Filter from inclusive/to exclusive; sort start_at ASC, id ASC. Organizer list gồm closed/cancelled, không draft, chỉ page/limit. Roster chỉ active, confirmed trước (confirmed_at ASC,id ASC), waiting sau theo FIFO; q match display_name/email; export không nhận page/limit/status, chỉ confirmed, CSV header khi rỗng; My Workshops sort registered_at DESC,id DESC. Tất cả phải bám [API Contract](../docs/API_CONTRACT.md). Banner trả shape chính xác theo contract; `banner_path` là trusted server-generated object key, không lấy từ client; shared URL resolver tại [Frontend/Storage](../docs/TAI_LIEU_THIET_KE.md#frontend-storage). DB `registrations.user_id` là actor FK (không có cột student_id vật lý); API waitlisted ↔ DB waiting, registered_at ↔ created_at; giữ logical idempotency scope theo user_id/workshop_id/key.
+
+### 4.5. Internal SQL helper contracts cần đóng băng
+
+| Helper (logical) | Precondition / output / owner |
+|---|---|
+| assert_actor_role(actor, expected_role) | trusted profile lookup; missing/wrong role -> FORBIDDEN; shared, #3/foundation |
+| assert_workshop_owner(actor, workshop) | role, valid resource, owner theo precedence; read guard và mutation recheck không expose PII; #3/#8 |
+| assert_registration_owner(actor, registration) | student scope, existence trước owner; #10/#11 |
+| parse_eligibility / evaluate_eligibility | chung grammar, canonical representation, profile snapshot; #3/#8/#10/#11 dùng một implementation |
+| workshop_summary / workshop_detail | projection, status mappings, availability với cùng read_at, counts; #5/#7/#9/#10 dùng chung |
+| active_queue_rank | partition workshop, order waiting_list.joined_at ASC,id ASC, 1-based trên toàn queue, trước filter/page |
+| promote_waitlist(workshop bigint, decision_at timestamptz) | caller đã lock workshop, kiểm role/use case; không tự mở transaction; kiểm promotion gate + eligibility; promote đến hết chỗ hoặc hết người đủ điều kiện; giữ registration ID; không cấp EXECUTE cho runtime; #11 SQL owner |
+| lock_workshop(workshop bigint) | ưu tiên FOR NO KEY UPDATE sau kiểm chứng trigger/FK/permission; cùng lock mode và acquisition order trên mọi existing-workshop mutation; không expose runtime helper |
+
+Eligibility parser: NULL/rỗng/ALL tương đương; FACULTY trim/NFC/case-insensitive, STUDENT_PREFIX trim không tự case-fold; AND, mỗi key một lần, ALL đứng một mình; thiếu dữ liệu cần thiết không đủ điều kiện. Không đổi ngữ nghĩa khi có active registration; khác biểu diễn tương đương được phép. Parser/evaluator authoritative tại DB; FE validation chỉ UX, BE có thể validate syntax sớm nhưng không tự định nghĩa semantics khác. Profile locking đề xuất: workshop lock trước, sau đó profile row locks theo thứ tự UUID xác định khi cần khóa nhiều hồ sơ, tiếp theo registration/queue locks theo protocol đã review; admin/profile update không giữ profile lock rồi đòi workshop lock ngược thứ tự. Cần kiểm chứng lock mode chính xác với trigger/FK, tránh deadlock và bảo đảm role/eligibility không đổi giữa check và use. Chốt chi tiết trước #11, không thay thế test bằng giả định.
+
+### 4.6. Error mapping registry (Proposed allocation)
+
+Một registry duy nhất ở backend/shared/errors và SQL documentation; các SQLSTATE dưới đây là đề xuất có thể freeze trong alignment, chưa phải implementation. Mã custom 5 ký tự, không kết thúc 000. Chỉ map mã được allowlist; không suy diễn mọi unique violation thành ALREADY_REGISTERED hoặc mọi check violation thành FULL.
+
+| SQLSTATE proposed | HTTP | App code |
+|---|---:|---|
+| W1001 | 409 | WORKSHOP_FULL |
+| W1002 | 409 | WORKSHOP_STARTED |
+| W1003 | 409 | WORKSHOP_CANCELLED |
+| W1004 | 409 | ALREADY_REGISTERED |
+| W1005 | 403 | ELIGIBILITY_NOT_MET |
+| W1006 | 409 | IDEMPOTENCY_KEY_REUSED |
+| W1007 | 409 | REGISTRATION_NOT_OPEN |
+| W1008 | 409 | ELIGIBILITY_CHANGE_NOT_ALLOWED |
+| W1009 | 409 | REGISTRATION_DEADLINE_PASSED |
+| W1010 | 409 | REGISTRATION_CLOSED |
+| W1011 | 409 | CAPACITY_BELOW_CONFIRMED |
+| W1012 | 409 | CANCELLATION_NOT_ALLOWED |
+| W1013 | 403 | FORBIDDEN |
+| W1014 | 404 | NOT_FOUND |
+| W1015 | 400 | VALIDATION_ERROR |
+| unrecognized | 500 | INTERNAL_ERROR |
+
+HTTP-only: 401 UNAUTHENTICATED, 415 UNSUPPORTED_MEDIA_TYPE, 413 FILE_TOO_LARGE; 413 PAYLOAD_TOO_LARGE (JSON >256 KiB) đã có trong API Contract sau #20. R-D01: bổ sung literal `PAYLOAD_TOO_LARGE` vào `frontend/src/types/api.ts` (ApiErrorCode) trong shared alignment; không cần reopen #6. Preserve safe messages/details; no raw DB errors/SQL/PII to clients. Business failure after tentative writes must raise and escape transaction, not return error object; no caught exception followed by commit of partial changes. Retry handling explicitly follows operation semantics; no blind retry on unknown commit.

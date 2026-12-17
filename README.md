@@ -54,7 +54,7 @@ Hệ thống cung cấp một giải pháp phần mềm tập trung giải quy�
 
 ## Baseline v1 và trạng thái triển khai
 
-Quyết định người dùng đã chốt ngày 14/12/2026; contract đã được xác nhận thông qua. [API Contract](docs/API_CONTRACT.md) quy định HTTP; các quy tắc trong API Contract ghi bằng chứng và phần cấu hình còn thiếu. Schema đã khởi tạo trên Supabase test; Backend chưa nghiệm thu runtime.
+Quyết định người dùng đã chốt ngày 14/12/2026; contract đã được xác nhận thông qua. [API Contract](docs/API_CONTRACT.md) quy định HTTP; tài liệu thiết kế và kiểm thử ghi các yêu cầu triển khai và bằng chứng còn thiếu. Schema đã khởi tạo trên Supabase test; Backend chưa nghiệm thu runtime.
 
 - Demo cho sinh viên tự signup/login Email/Password, role student mặc định; organizer và khoa/MSSV được quản trị provision tin cậy. Microsoft OAuth tích hợp ở giai đoạn sau, không là gate demo.
 - V1 có roster và CSV, API điểm danh trực tuyến chuyển sang giai đoạn sau; cột check-in chỉ dự phòng.
@@ -63,3 +63,13 @@ Quyết định người dùng đã chốt ngày 14/12/2026; contract đã đư�
 - Workshop tạo qua API published/open, category bắt buộc, speaker nullable. ID workshop/registration dùng chuỗi bigint chính xác.
 
 Database được bàn giao ở PR #17 (schema/ERD/seed/migrations và harness local). Supabase project readiness, runtime role, Auth, FIFO/concurrency cần bằng chứng riêng; expected scenario không phải kết quả chạy.
+
+## Tài liệu WMS chuẩn theo phạm vi
+
+- [API Contract](docs/API_CONTRACT.md): HTTP, business semantics, precedence, AS IDs.
+- [Thiết kế](docs/TAI_LIEU_THIET_KE.md#architecture-decisions): architecture decisions, DB Foundation, consistency, FE/Storage.
+- [Backend interfaces](backend/README.md#wms-interfaces): proposed TS/SQL signatures và error registry.
+- [Delivery coordination](docs/PROPOSAL.md#wms-delivery): dependency DAG, ownership proposals, IC-01–IC-11.
+- [Kiểm thử](docs/TAI_LIEU_KIEM_THU.md#wms-verification): invariants, POC-01–POC-06, G0–G8 và evidence requirements.
+
+47 quyết định A1–A6 và 12 refinements đã được người phụ trách dự án duyệt. Exact interfaces còn Proposed; runtime/PoC chưa được chứng minh bởi đợt cập nhật tài liệu này. Baseline và phản hồi review local là input lịch sử, không phải specification thứ hai.

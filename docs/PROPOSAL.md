@@ -423,3 +423,80 @@ Các quyết định đã được người dùng xác nhận thông qua; chưa 
 Workshop API tạo published/open (mốc mở do DB cấp), category bắt buộc, speaker nullable; điều kiện tham gia được Backend/RPC kiểm tra trên fixture khoa/MSSV do quản trị cấp, student không tự sửa. Đăng ký full chỉ ghi chờ sau consent; đã chờ thì tự đôn khi cancel confirmed/tăng capacity hợp lệ. Giữ FIFO `(joined_at,id)`, unique active và rollback cả tentative promotion khi admission thất bại. Backend dùng RPC-only kể cả create workshop, không đổi grants trước khi routine đã test. Auth/FIFO runtime và nguồn hồ sơ production không được coi đã nghiệm thu.
 
 Các câu hỏi khảo sát ở trên là lịch sử thu thập yêu cầu; các lựa chọn đã được người dùng chốt không phải câu hỏi mở lại. [Contract](API_CONTRACT.md) ghi quy tắc triển khai/bằng chứng, team review còn cần theo phân công.
+
+<a id="wms-delivery"></a>
+## WMS delivery coordination và interface freeze
+
+Phần này sở hữu dependency DAG, đề xuất phân công và IC-01–IC-11; không thay đổi assignees/Issues. Kiến trúc ở [thiết kế](TAI_LIEU_THIET_KE.md#architecture-decisions), chữ ký ở [backend README](../backend/README.md#wms-interfaces), PoC/gates ở [kiểm thử](TAI_LIEU_KIEM_THU.md#wms-verification). Các phân công mới và signature vẫn Proposed; POC chưa chạy. Snapshot 17/12/2026: main `4c5c4e6`, #1/#2/#4/#6 closed; #3/#5/#7–#15 open, PR #21 open. Không coi UI/mock là backend runtime completion.
+
+### 8.1. Dependency gates (Proposed; parallel development approved)
+
+```mermaid
+flowchart TD
+  A[Docs alignment and freeze required interfaces] --> D[Shared backend contracts / composition]
+  B[PR 20 merged / Issue 6 closed]
+  C[Early DB Foundation migration / PoC 01-03]
+  B --> D[Shared backend contracts / composition]
+  C --> D
+  D --> E[#3 auth/create + #5 detail + list runtime #4 follow-up]
+  C --> E
+  E --> G[#7 Sprint 1 integration]
+  A --> F[Freeze FIFO / eligibility helper signatures]
+  C --> F
+  F --> H[#11 shared FIFO helper implementation]
+  G --> H
+  G --> I[#8 management]
+  G --> J[#9 search/roster]
+  G --> K[#10 registration]
+  H -->|helper implementation for final integration| I
+  H -->|helper implementation for final integration| K
+  I --> L[#12 E2E]
+  J --> L
+  K --> L
+  H --> L
+  L --> M[#13 concurrency / #14 cross-testing]
+  M --> N[#15 production readiness G8]
+```
+
+**Parallel development:** docs alignment, early PoC and independent FE/UI review proceed concurrently; do not wait for all comments/docs merges. DAG depicts integration/verification gates, not a prohibition on feature development before gates. #3/#5 may develop/review UI and typed wrappers against reviewed contracts; do not claim real runtime readiness until dependencies pass. POC-04 gates Auth; POC-05 gates #9 only; POC-06 gates affected subfeatures.
+
+**Important:** #11 full implementation currently blocked by #7. Do not make #7 wait for #11 full completion (cycle). Shared interface freeze / foundation can occur before #7. If #3 create needs eligibility parser from shared package, deliver parser in foundation or a small early subtask, not in post-#7 full FIFO issue. #8/#10 can develop HTTP, UI, typed wrappers and own SQL against frozen contracts before #11 helper implementation is ready, but final DB integration cannot pass until helper is merged. #7 owns validation/integration of list from closed #4; assign runtime list implementation owner explicitly, not assume completed mock/UI means backend delivered. No duplicate GET /workshops implementation in #9.
+
+### 8.2. Work ownership and update plan
+
+| Issue / PR | Current responsibility / proposed additions | Depends on / deliverable |
+|---|---|---|
+| #1 (schema) | Preserve schema baseline; reference future foundation migration and verify migration/schema drift; do not reopen automatically | DB inventory, no edits to applied migrations |
+| #2 (API contract) | Preserve HTTP/business semantics; docs-only alignment PR links canonical design and implementation interfaces; 413 PAYLOAD_TOO_LARGE / JSON 256 KiB already merged via #20; align FE error types | Team review, reconcile precedence/status/fields |
+| #6 / PR #20 (@chaengnchang) | Merged/closed; no reopen or full RPC expansion. Author reports 17 HTTP tests pass and build success; prior smoke evidence; shared follow-up in Foundation/#9 | G1 merged, independent runtime evidence limited; base for dependent branches |
+| Proposed Foundation Issue / PR | Single owner suggested @chaengnchang, reviewer suggested @NewB-S2deeC0de; schema wms, role/RLS/grants, POC-01–03, profile provisioning migration/POC-04, column grants, common parser/projection interfaces, migration order; coordinate other PoCs. Shared TS/error registry owner designated in team review | Early independent work package; assign actual issue number after approval |
+| #3 (@NewB-S2deeC0de) | Auth/profile lookup, role/actor middleware, create + initial banner integration; AS-33/backfill, logout/account state reset, shared types and route guard contract | Foundation, POC-04 and storage subcheck POC-06 for banner; runtime RPC + Auth verification |
+| #4 (closed, @DatBui1826) | No reopen by default; transfer real list backend follow-up to #7; reuse existing UI | #7 assign list RPC/repository, test FE–BE–DB |
+| #5 (@Lowen-here) | PR #21 open at review snapshot; detail public RPC/repository/UI, availability projection | Foundation; shared Workshop model; no dependency on full #11 |
+| #7 (whole team) | Integrate #3/#4/#5/#6 plus list runtime; compose router and shared dependencies; assign @DatBui1826 list baseline as proposed; verify Auth/permissions/public read | Sprint 1 integration gate, not full #11 |
+| #8 (@NewB-S2deeC0de) | Management RPC/HTTP, organizer list, reuse banner implementation, capacity-change promotion caller | #7, shared FIFO helper before final DB integration |
+| #9 (@DatBui1826) | Extend catalog filter signature, roster, CSV typed rows, queue rank and Auth email projection; CORS exposed Content-Disposition (or shared foundation), regression test | #7, POC-05; no duplicate list route |
+| #10 (@Lowen-here) | Registration intent/idempotency, My Workshops, cancellation HTTP wrapper and FE | #7, shared FIFO helper + #11 cancel routine before integration |
+| #11 (@chaengnchang) | SQL cancellation + promotion engine, eligibility reuse, lock protocol FOR NO KEY UPDATE candidate, column ACL/trigger tests, grants/negative tests/AS-26 | #7; early helper contract freeze to unblock #8/#10; helper implementation tested |
+| #12 (whole team) | E2E full admission/waitlist/cancel/promote; two sessions, counts/ranks, polling deadline and rollback | #8–#11 |
+| #13 (@chaengnchang) | 20–50 user concurrency, duplicate active/key conflict, deadline lock, no overbooking; report real results | #12 |
+| #14 (cross-testing team) | Edge cases, authorization/privacy regressions, responsive, stale response/logout, CSV/banner tests | #12; #13 findings coordinated |
+| #15 (whole team) | `release/v1.0-production-deployment`: Render Static Site/Web Service + Supabase Production, migrations/roles/secrets/TLS/CORS/bucket, safe smoke/permission inventory, sanitized demo seed | #13 and #14; G8 production readiness; no destructive probes |
+
+Assignees shown for existing issues follow prior repo inspection; suggested extra responsibilities and foundation assignment are not changes on GitHub. Keep original descriptions, feature branches and review ownership unless team approves a change. Comments previously posted on seven issues remain relevant; future authorized coordination may add a concise follow-up referencing canonical documents and exact new dependencies, rather than reposting entire architecture specification. If changes to AC conflict with old comments, explicitly supersede relevant text, retain history. For #1/#2/#4 closed issues, prefer cross-reference rather than reopening by default. Confirm statuses before acting.
+
+### 8.3. Interface freeze checklist (before dependent implementation/integration)
+
+| ID | Freeze item | Producer / consumers | Acceptance gate |
+|---|---|---|---|
+| IC-01 | ActorContext/VerifiedIdentity, optional auth, guard errors | #3 → all modules | shared type import, 401/403/404 tests, AS-33 and logout reset |
+| IC-02 | ApiResponse, pagination, ID/UTC validators, schema mapping | foundation/shared → FE/BE | bigint > 2^53, strict fields, empty page total |
+| IC-03 | RouteSpec/prepare+handler manifest and DI | #6/#3/#7 → all modules | no uncovered protected route; CORS and precedence tests |
+| IC-04 | SQL RPC signatures, output shapes, nullable args, outcome 200/201 | each owning issue + foundation → repositories | reviewed catalog, JSONB/typed CSV, nested bigint text, signature smoke tests |
+| IC-05 | SQLSTATE registry and exception semantics | foundation + #11 → all modules | all expected errors mapped, unknown generic, rollback proof |
+| IC-06 | Owner grants/RLS and runtime transport | foundation → DB modules | actual runtime role positive/negative tests POC-01–03, column ACL |
+| IC-07 | Projection/availability/rank and eligibility parser | foundation + #5/#7/#11 → #8/#9/#10 | same snapshot/time, rank before filter, eligibility equivalence |
+| IC-08 | promote_waitlist signature, pre/postconditions, lock mode/order, profile concurrency | #11 with #8/#10 | helper not executable by runtime, caller lock + AS-26 |
+| IC-09 | Trusted email projection | foundation/#9 | minimal exposure, exact q filtering and snapshot |
+| IC-10 | Storage ref/URL/compensation and frontend server-state adapter | #3/#8 and FE owners | getPublicUrl/public bucket PoC; unknown commit safe cleanup; stale-response, polling and logout tests |
+| IC-11 | Migration ownership/order and test fixtures | foundation + all DB owners | clean install + upgrade, no secret/drift |

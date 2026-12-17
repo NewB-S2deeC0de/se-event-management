@@ -709,3 +709,7 @@ Không có bằng chứng DB Supabase readiness hoặc runtime ở lượt tài 
 Reviewer chính issue #2: **@chaengnchang**; assignees **@NewB-S2deeC0de,
 @DatBui1826, @Lowen-here**. Cần review chéo #1/#2 và đồng thuận nhóm trước merge;
 chưa thể tự chứng nhận Definition of Done “được cả nhóm thông qua”.
+
+## 11. Tài liệu triển khai liên quan
+
+HTTP/business semantics và AS IDs tiếp tục được sở hữu duy nhất tại tài liệu này. Kiến trúc/quyền/consistency: [Thiết kế](TAI_LIEU_THIET_KE.md#architecture-decisions); proposed TS/SQL/error interfaces: [backend README](../backend/README.md#wms-interfaces); IC/dependencies: [Proposal](PROPOSAL.md#wms-delivery); PoC/release evidence: [Kiểm thử](TAI_LIEU_KIEM_THU.md#wms-verification). Approved architecture không chứng nhận runtime; không đổi HTTP contract dựa trên chữ ký Proposed.
