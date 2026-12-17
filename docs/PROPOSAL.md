@@ -50,6 +50,7 @@
   - [7.1. Dependency gates (Proposed; parallel development approved)](#71-dependency-gates-proposed-parallel-development-approved)
   - [7.2. Work ownership and update plan](#72-work-ownership-and-update-plan)
   - [7.3. Interface freeze checklist (before dependent implementation/integration)](#73-interface-freeze-checklist-before-dependent-implementationintegration)
+  - [7.4. Issue #3 implementation freeze and dependencies](#74-issue-3-implementation-freeze-and-dependencies)
 
 
 <a id="bảng-đánh-giá-thành-viên"></a>
@@ -613,3 +614,9 @@ Assignees shown for existing issues follow prior repo inspection; suggested extr
 | IC-09 | Trusted email projection | foundation/#9 | minimal exposure, exact q filtering and snapshot |
 | IC-10 | Storage ref/URL/compensation and frontend server-state adapter | #3/#8 and FE owners | getPublicUrl/public bucket PoC; unknown commit safe cleanup; stale-response, polling and logout tests |
 | IC-11 | Migration ownership/order and test fixtures | foundation + all DB owners | clean install + upgrade, no secret/drift |
+
+### 7.4. Issue #3 implementation freeze and dependencies
+
+On 17/12/2026 the project user approved the Issue #3 subset of IC-01/02/03/04/05/10: shared actor types and paired manifest; profile/create/banner RPC signatures; JSONB/text IDs; W1001–W1015; minimal ownership guard and internal banner-path projection. Exact adapter contracts and implementation handoff are maintained in [backend README §6](../backend/README.md#6-issue-3-integration-status). This approval does not freeze every consumer interface or mark G0 complete for the whole system.
+
+Foundation ownership, provisioning/backfill, shared eligibility/projection/locking implementation, IC-06/07/08/11 and their runtime evidence remain open. No Foundation migration is added by the independent #3 implementation. Continue POC-01–03 and independent UI/adapters in parallel; runtime integration remains BLOCKED on the relevant Foundation/POC dependencies. The #3 track does not take over #5/#7 catalog or #11 FIFO, and POC-05 remains owned by #9.

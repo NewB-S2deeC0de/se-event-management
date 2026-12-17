@@ -27,6 +27,7 @@
   - [5.1. Six early PoC groups (R-D12; all NOT RUN independently)](#51-six-early-poc-groups-r-d12-all-not-run-independently)
   - [5.2. Invariants / acceptance examples](#52-invariants--acceptance-examples)
   - [5.3. Verification matrix and release gates](#53-verification-matrix-and-release-gates)
+- [6. Issue #3 evidence boundary](#6-issue-3-evidence-boundary)
 
 
 **TÀI LIỆU KIỂM THỬ: Workshop Management System**
@@ -465,3 +466,13 @@ AS-26 regression: capacity=2, A confirmed, B waiting eligible, C accept_waitlist
 A mock test may prove HTTP mapping, not actual DB permissions. DB test must connect using wms_app_runtime, inspect actual function owners and exercise success + denied operations (including wrong actor/owner in allowed routine). Do not test by using service_role and assume runtime works. Run full negative permission tests only in test/staging DB with isolated fixtures and safe rollback. Production G8 uses read-only catalog/effective privilege checks and controlled smoke on isolated demo fixtures where approved; no destructive DML/DDL probes, stress test, clock changes or broad user operations on production. Verify deployment env secrets (not in FE bundle/repo), demo data free of real PII, record sanitized evidence and cleanup/rollback plan. Use at least two students, two organizers and guest, distinct ownership, fixture data and deterministic assertions. For actual runtime failure, report error ID and evidence without credentials. If environment missing, mark BLOCKED/NOT RUN. No approval of runtime merely from design, code inspection or author-provided smoke logs.
 
 Trạng thái consolidation: POC-01–POC-06 NOT RUN; G0 tài liệu đã tích hợp nhưng IC chưa freeze và còn cross-review; G1 merge confirmed, runtime chưa independently verified; G2–G8 NOT RUN/BLOCKED theo dependency. Không chạy database PoC hoặc production checks trong thay đổi docs này.
+
+## 6. Issue #3 evidence boundary
+
+Implementation baseline: `8b468c6`. The project user froze the #3 interfaces documented in [backend README §6](../backend/README.md#6-issue-3-integration-status); full G0 cross-review remains pending. Unit/HTTP tests with injected dependencies and browser tests with HTTP fixtures verify only application behavior, never actual PostgreSQL permissions, signup provisioning or Storage configuration.
+
+Read-only TEST catalog inventory on 17/12/2026: PostgreSQL 17.12; all four WMS tables have RLS enabled; named Foundation roles, `wms` routines and provisioning triggers on `auth.users` were absent. The inventory connection was not the runtime login. No schema/ACL/Auth/Storage changes or application-data queries were performed during inventory. G2/POC-01–03 and G3/POC-04/POC-06 remain BLOCKED pending the Foundation owner, roles/RPCs and test actors/configuration. POC-06 Storage and DB subchecks must have separate evidence; POC-05 is not a #3 blocker.
+
+`backend/test/issue3.test.mjs` covers token/profile/role/ownership errors, middleware precedence, create validation/Unicode/time/capacity, bigint limits, parameterized RPC calls, response projection, error mapping and banner compensation/uncertain commits. Existing core HTTP regression remains in `core.test.mjs`. Frontend tests cover auth generations/logout/account scope, create validation, double-submit and banner-only retry/unknown outcome. Browser fixtures exercise SDK login/signup, confirmation, guards, form, retry and responsive widths. See [verification commands](../backend/README.md#62-verification-commands); actual run results belong in the local implementation report/review evidence, not a new canonical report specification.
+
+The opt-in runtime scaffold must report BLOCKED for missing approved credentials/fixtures. A future PASS from that subset is insufficient for AS-33 rollback, all G2 privileges, full POC-06 compatibility or full G3 (#5/#7 list/detail are outside #3 scope). No production probes are part of this implementation.

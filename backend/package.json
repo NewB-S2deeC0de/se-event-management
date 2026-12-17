@@ -9,9 +9,11 @@
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "dev": "npm run build && npm start",
-    "test": "npm run build && node --test test/core.test.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
     "check:db": "node --env-file=.env dist/check-db.js",
-    "check:supabase": "node --env-file=.env dist/check-supabase.js"
+    "check:supabase": "node --env-file=.env dist/check-supabase.js",
+    "test:runtime:preflight": "node --env-file-if-exists=../.env.supabase-test.local test/runtime-preflight.mjs",
+    "test:runtime": "npm run build && node --env-file-if-exists=../.env.supabase-test.local test/runtime-issue3.mjs"
   },
   "keywords": [],
   "author": "",

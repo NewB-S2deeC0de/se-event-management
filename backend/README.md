@@ -14,6 +14,9 @@
   - [5.4. HTTP-to-RPC inventory (Proposed signatures)](#54-http-to-rpc-inventory-proposed-signatures)
   - [5.5. Internal SQL helper contracts cần đóng băng](#55-internal-sql-helper-contracts-cần-đóng-băng)
   - [5.6. Error mapping registry (Proposed allocation)](#56-error-mapping-registry-proposed-allocation)
+- [6. Issue #3 integration status](#6-issue-3-integration-status)
+  - [6.1. Dependency and migration handoff](#61-dependency-and-migration-handoff)
+  - [6.2. Verification commands](#62-verification-commands)
 
 
 <a id="backend-setup"></a>
@@ -294,3 +297,52 @@ Một registry duy nhất ở backend/shared/errors và SQL documentation; các 
 | unrecognized | 500 | INTERNAL_ERROR |
 
 HTTP-only: 401 UNAUTHENTICATED, 415 UNSUPPORTED_MEDIA_TYPE, 413 FILE_TOO_LARGE; 413 PAYLOAD_TOO_LARGE (JSON >256 KiB) đã có trong API Contract sau #20. R-D01: bổ sung literal `PAYLOAD_TOO_LARGE` vào `frontend/src/types/api.ts` (ApiErrorCode) trong shared alignment; không cần reopen #6. Preserve safe messages/details; no raw DB errors/SQL/PII to clients. Business failure after tentative writes must raise and escape transaction, not return error object; no caught exception followed by commit of partial changes. Retry handling explicitly follows operation semantics; no blind retry on unknown commit.
+
+## 6. Issue #3 integration status
+
+Baseline `8b468c606d571a587b975bbefa45d5b0e5d6a1de`. The project user approved an implementation freeze **for Issue #3 only** on 17/12/2026: VerifiedIdentity/ActorContext, paired route manifest, the three RPC signatures in §5.4, JSONB/text bigint IDs, and W1001–W1015 in §5.6. This does not certify all G0 interfaces, team cross-review or runtime readiness.
+
+The additional frozen adapter contract is:
+
+- `wms.get_my_profile(actor uuid)` returns a JSONB object `{id, display_name, role}` or SQL NULL when absent. The backend combines it with verified Auth email; NULL becomes 403, unexpected DB errors become generic 500. It never provisions a profile.
+- `wms.assert_workshop_owner(actor uuid, workshop bigint) RETURNS void` checks role → existence/non-draft → ownership. Wrong role/owner raises W1013; absent/draft raises W1014. It returns no business data or PII and performs no mutation.
+- `wms.create_workshop(actor uuid, input jsonb)` and `wms.set_workshop_banner(actor uuid, workshop bigint, banner_path text)` return the internal full Workshop JSONB, using nullable `banner_path` instead of `banner_url`. Every bigint ID must already be text. `WorkshopRow`/`workshopRowSchema` in `src/modules/workshop-management/repository.ts` define this internal projection; it is not a public API type.
+- Public create still returns the full Workshop; public banner returns only `{data: {workshop_id, banner_url}}`. Shared `resolveBannerUrl(path, supabase)` in `src/shared/storage/bannerUrl.ts`, reused by `createBannerStorage().publicUrl`, resolves nonempty paths through the SDK and short-circuits NULL/empty paths. No path/internal outcome is exposed.
+- The ownership guard never replaces the mutation's transactional recheck. Foundation must supply the shared lock protocol; no lock mode was frozen by this approval.
+
+`createIssue3App` composes the injected auth, repository and Storage adapters. `server.ts` keeps `/health` independent and creates one shared database pool only when `WMS_ISSUE3_ENABLED=true`, with shutdown handling. Leave the flag **false** until the approved Foundation routines, owners/grants/RLS, provisioning and relevant PoCs are available. Enabling it with absent RPCs fails closed; there is no direct-table/admin/service-role fallback. The server Supabase client is used for Auth verification and Storage only.
+
+### 6.1. Dependency and migration handoff
+
+No migrations or schema changes are delivered by this independent track. Test catalog inventory on 17/12/2026 found PostgreSQL 17.12, RLS enabled on all four business tables, no named Foundation roles, no `wms` routines and no user provisioning trigger on `auth.users`. The supplied inventory connection was not `wms_app_runtime`; this is catalog evidence, not a runtime-login PoC.
+
+Required order, to be coordinated with the Foundation owner:
+
+1. Inventory/review existing migrations and drift, then deliver one Foundation package: schema/NOLOGIN owners, runtime login provisioned outside migrations, minimal column ACL/RLS/default EXECUTE restrictions, trusted provisioning/backfill and shared helpers.
+2. Verify POC-01–03 under actual runtime/owner roles and POC-04 Auth provisioning/AS-33. Freeze the shared eligibility/projection/lock implementation and migration ordering with consumers. `FOR NO KEY UPDATE` remains conditional on POC-06 DB compatibility.
+3. The owning database implementation supplies the #3 read/guard/create/banner routines with the frozen signatures/output above, new ordered migration IDs and synchronized schema snapshot. Create must perform all validation and the insert atomically using DB time; banner must recheck role/owner/lifecycle after the shared lock, then use `decision_at`. No direct counter/queue writes. Do not edit the three already-applied migration files or retire transitional grants before replacement verification.
+4. Verify POC-06 **Storage** separately from its **DB lock/trigger/ACL** subcheck; only then enable integration and execute #3 runtime acceptance. POC-05/#9 and full FIFO/#11 are not prerequisites for the independent code track.
+
+Runtime receives only explicit EXECUTE on reviewed entry points, no direct business SELECT/DML/auth.users access or SET ROLE to owners. Passwords never belong in SQL/source. Provisioning remains Foundation-owned; public signup must create only student and rollback on provisioning failure. These requirements remain BLOCKED, not implemented by the TypeScript adapters.
+
+### 6.2. Verification commands
+
+Use Node 24 (the locked Supabase SDK requires Node >=22). From `backend/`:
+
+```bash
+npm ci
+npm run build
+npm test
+# Read-only TEST catalog only; requires local test env and explicit opt-in.
+WMS_ALLOW_TEST_INVENTORY=true npm run test:runtime:preflight
+# Opt-in isolated TEST mutations; blocked until all variables/prerequisites are supplied.
+npm run test:runtime
+```
+
+`test:runtime` requires `WMS_TEST_RUNTIME_DB_URL`, `WMS_TEST_PROJECT_REF`, `WMS_TEST_API_URL` (local backend), student/organizer TEST tokens and `WMS_ALLOW_TEST_MUTATIONS=true`. Do not paste them into reports or command lines; provide through a protected environment. The scaffold proves only its checked HTTP/runtime subset, leaves a named isolated fixture for authorized maintenance cleanup, and cannot establish AS-33, all ACL negatives or shared concurrency compatibility by itself.
+
+The unit/HTTP suite uses injected fakes. A known allowlisted business SQL exception confirms rollback for compensation; connection errors, lost responses or invalid output after the call do not. Unknown commit retains the uploaded object and emits a server-side reconciliation notice; do not delete it until a trusted owner verifies the database reference. Cleanup failures also emit a notice. This implementation does not add a background cleanup feature or a new read/idempotency API.
+
+Frontend commands: `npm ci`, `npm run typecheck`, `npm test`, `npm run build` from `frontend/`. `npm run test:browser` uses a dedicated local Chromium CDP port 9223 and a local Vite server configured with **fake** `VITE_SUPABASE_URL=https://auth.wms.test`, `VITE_SUPABASE_ANON_KEY=local-browser-fixture`, `VITE_USE_MOCK=true` on port 5174. It intercepts fake Auth/API HTTP and blocks unrelated origins; these tests do not use real Auth/DB. See `frontend/test/browser-auth.mjs`.
+
+Frontend protected consumers should use `useAuth()`'s verified API profile and current scoped signal. The provider immediately clears private state/aborts the old scope on logout or account change; profile generations reject late replies. Route guards are UI only. Create/banner do not use mock success, registration idempotency keys or automatic retries. A definite banner rejection preserves the created string ID for banner-only retry; uncertain create/banner outcomes block resubmission and require trusted/manual reconciliation. Reloading/navigating must not be used as a workaround for that warning.
