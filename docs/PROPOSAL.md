@@ -1,60 +1,61 @@
-
+# Workshop Management System — Project Proposal
 
 **NHẬP MÔN CÔNG NGHỆ PHẦN MỀM**
 
-**MỤC LỤC**
+## MỤC LỤC
 
-**[Các nội dung chính	1](#heading=h.169r8p75kfl2)**
+- [1. Bảng đánh giá thành viên](#1-bảng-đánh-giá-thành-viên)
+- [2. Phát biểu bài toán sơ lược](#2-phát-biểu-bài-toán-sơ-lược)
+- [3. Giải pháp đề xuất](#3-giải-pháp-đề-xuất)
+  - [3.1. Phần mềm](#31-phần-mềm)
+    - [3.1.1. Quy trình hoạt động tổng quát](#311-quy-trình-hoạt-động-tổng-quát)
+    - [3.1.2. Danh sách các chức năng phần mềm](#312-danh-sách-các-chức-năng-phần-mềm)
+    - [3.1.3. Kiến trúc tổng thể phần mềm](#313-kiến-trúc-tổng-thể-phần-mềm)
+  - [3.2. Phần cứng](#32-phần-cứng)
+- [4. Kế hoạch phát triển](#4-kế-hoạch-phát-triển)
+  - [4.1. Phân tích yêu cầu](#41-phân-tích-yêu-cầu)
+    - [4.1.1. Phạm vi](#411-phạm-vi)
+      - [4.1.1.1. Trong phạm vi](#4111-trong-phạm-vi)
+      - [4.1.1.2. Ngoài phạm vi](#4112-ngoài-phạm-vi)
+      - [4.1.1.3. Môi trường và phụ thuộc](#4113-môi-trường-và-phụ-thuộc)
+    - [4.1.2. Stakeholder](#412-stakeholder)
+    - [4.1.3. Thu thập yêu cầu](#413-thu-thập-yêu-cầu)
+      - [4.1.3.1. Kế hoạch](#4131-kế-hoạch)
+      - [4.1.3.2. Bộ câu hỏi](#4132-bộ-câu-hỏi)
+        - [4.1.3.2.1. Câu hỏi mở](#41321-câu-hỏi-mở)
+        - [4.1.3.2.2. Câu hỏi đóng](#41322-câu-hỏi-đóng)
+        - [4.1.3.2.3. Câu hỏi ngoại lệ và phi chức năng](#41323-câu-hỏi-ngoại-lệ-và-phi-chức-năng)
+    - [4.1.4. Giả định và vấn đề cần xác nhận](#414-giả-định-và-vấn-đề-cần-xác-nhận)
+      - [4.1.4.1. Giả định](#4141-giả-định)
+      - [4.1.4.2. Các vấn đề cần xác nhận](#4142-các-vấn-đề-cần-xác-nhận)
+    - [4.1.5. Catalogue yêu cầu](#415-catalogue-yêu-cầu)
+      - [4.1.5.1. Yêu cầu chức năng](#4151-yêu-cầu-chức-năng)
+      - [4.1.5.2. Yêu cầu phi chức năng](#4152-yêu-cầu-phi-chức-năng)
+      - [4.1.5.3. Quy định nghiệp vụ](#4153-quy-định-nghiệp-vụ)
+    - [4.1.6. Scenario và phương pháp kiểm thử dự kiến](#416-scenario-và-phương-pháp-kiểm-thử-dự-kiến)
+      - [4.1.6.1. Scenario tiêu biểu](#4161-scenario-tiêu-biểu)
+        - [4.1.6.1.1. Scenario 1: Sinh viên đăng ký workshop vào danh sách chờ](#41611-scenario-1-sinh-viên-đăng-ký-workshop-vào-danh-sách-chờ)
+        - [4.1.6.1.2. Scenario 2: Sinh viên hủy đăng ký và hệ thống tự động xử lý danh sách chờ](#41612-scenario-2-sinh-viên-hủy-đăng-ký-và-hệ-thống-tự-động-xử-lý-danh-sách-chờ)
+        - [4.1.6.1.3. Scenario 3: Người tổ chức tạo và mở đăng ký workshop](#41613-scenario-3-người-tổ-chức-tạo-và-mở-đăng-ký-workshop)
+      - [4.1.6.2. Phương pháp kiểm thử dự kiến](#4162-phương-pháp-kiểm-thử-dự-kiến)
+  - [4.2. Kế hoạch phát triển chi tiết](#42-kế-hoạch-phát-triển-chi-tiết)
+    - [4.2.1. Cách thức quản lý tiến độ](#421-cách-thức-quản-lý-tiến-độ)
+    - [4.2.2. Tiêu chí hoàn thành](#422-tiêu-chí-hoàn-thành)
+    - [4.2.3. Quản lý rủi ro và ưu tiên](#423-quản-lý-rủi-ro-và-ưu-tiên)
+- [5. Kế hoạch nhân sự & chi phí](#5-kế-hoạch-nhân-sự--chi-phí)
+  - [5.1. Kế hoạch nhân sự](#51-kế-hoạch-nhân-sự)
+  - [5.2. Dự toán chi phí](#52-dự-toán-chi-phí)
+- [6. Đồng bộ baseline v1 ngày 14/12/2026](#6-đồng-bộ-baseline-v1-ngày-14122026)
+- [7. WMS delivery coordination và interface freeze](#7-wms-delivery-coordination-và-interface-freeze)
+  - [7.1. Dependency gates (Proposed; parallel development approved)](#71-dependency-gates-proposed-parallel-development-approved)
+  - [7.2. Work ownership and update plan](#72-work-ownership-and-update-plan)
+  - [7.3. Interface freeze checklist (before dependent implementation/integration)](#73-interface-freeze-checklist-before-dependent-implementationintegration)
 
-[**1 Bảng đánh giá thành viên	2**](#bảng-đánh-giá-thành-viên)
 
-[**2 Phát biểu bài toán sơ lược	3**](#phát-biểu-bài-toán-sơ-lược)
+<a id="bảng-đánh-giá-thành-viên"></a>
+<a id="1-bảng-đánh-giá-thành-viên"></a>
 
-[**3 Giải pháp đề xuất	4**](#giải-pháp-đề-xuất)
-
-[3.1 Phần mềm	4](#phần-mềm)
-
-[3.1.1. Quy trình hoạt động tổng quát	4](#quy-trình-hoạt-động-tổng-quát)
-
-[3.1.2. Danh sách các chức năng phần mềm	5](#danh-sách-các-chức-năng-phần-mềm)
-
-[3.1.3. Kiến trúc tổng thể phần mềm	5](#kiến-trúc-tổng-thể-phần-mềm)
-
-[3.2 Phần cứng	6](#phần-cứng)
-
-[**4 Kế hoạch phát triển	6**](#kế-hoạch-phát-triển)
-
-[4.1 Phân tích yêu cầu	7](#phân-tích-yêu-cầu)
-
-[4.1.1. Phạm vi	7](#phạm-vi)
-
-[4.1.2. Stakeholder	8](#stakeholder)
-
-[4.1.3. Thu thập yêu cầu	8](#thu-thập-yêu-cầu)
-
-[4.1.4. Giả định và vấn đề cần xác nhận	10](#giả-định-và-vấn-đề-cần-xác-nhận)
-
-[4.1.5. Catalogue yêu cầu	11](#catalogue-yêu-cầu)
-
-[4.1.6. Scenario và phương pháp kiểm thử dự kiến	16](#scenario-và-phương-pháp-kiểm-thử-dự-kiến)
-
-[4.2 Kế hoạch phát triển chi tiết	18](#kế-hoạch-phát-triển-chi-tiết)
-
-[4.2.1. Cách thức quản lý tiến độ	20](#cách-thức-quản-lý-tiến-độ)
-
-[4.2.2. Tiêu chí hoàn thành	20](#tiêu-chí-hoàn-thành)
-
-[4.2.3. Quản lý rủi ro và ưu tiên	20](#quản-lý-rủi-ro-và-ưu-tiên)
-
-[**5 Kế hoạch nhân sự & chi phí	21**](#kế-hoạch-nhân-sự-&-chi-phí)
-
-[5.1 Kế hoạch nhân sự	21](#kế-hoạch-nhân-sự)
-
-[5.2 Dự toán chi phí	22](#dự-toán-chi-phí)
-
-**Workshop Management System**
-
-1. # **Bảng đánh giá thành viên** {#bảng-đánh-giá-thành-viên}
+## 1. Bảng đánh giá thành viên
 
 | MSSV | Họ Tên | % đóng góp (tối đa 100%) | Chữ ký |
 | :---- | :---- | :---- | :---- |
@@ -63,7 +64,10 @@
 | 24120469 | Chế Nguyễn Thùy Trang | 25% |  |
 | 24120370 | Trần Thị Lợi | 25% |  |
 
-2. # **Phát biểu bài toán sơ lược** {#phát-biểu-bài-toán-sơ-lược}
+<a id="phát-biểu-bài-toán-sơ-lược"></a>
+<a id="2-phát-biểu-bài-toán-sơ-lược"></a>
+
+## 2. Phát biểu bài toán sơ lược
 
 Hiện nay, các Khoa, Câu lạc bộ và các đơn vị trong trường đại học thường xuyên tổ chức các workshop, hội thảo và hoạt động ngoại khóa nhằm cung cấp kiến thức, kỹ năng và cơ hội giao lưu cho sinh viên. Tuy nhiên, thông tin về các hoạt động này thường được đăng tải trên nhiều kênh riêng biệt như Fanpage của Khoa, Câu lạc bộ, các nhóm mạng xã hội hoặc các biểu mẫu đăng ký khác nhau. Vì không có một nơi tập trung để tra cứu, sinh viên phải chủ động theo dõi nhiều nguồn thông tin, dẫn đến việc dễ bỏ sót một workshop hoặc chỉ biết đến workshop khi thời hạn đăng ký đã gần kết thúc và số lượng đăng ký đã đủ.
 
@@ -75,9 +79,15 @@ Từ những vấn đề trên, nhóm đề xuất xây dựng **Website đăng 
 
 Đối với sinh viên, việc thiếu một nền tảng tập trung để theo dõi workshop và thiếu cơ chế đăng ký chờ, hủy đăng ký thuận tiện làm hạn chế cơ hội tiếp cận và tham gia các hoạt động. Vì vậy, nhóm đề xuất xây dựng website đăng ký workshop và quản lý danh sách chờ, nhằm giúp sinh viên dễ dàng tìm kiếm thông tin, chủ động hủy đăng ký khi không thể tham dự và tạo điều kiện để những sinh viên khác có nhu cầu được tiếp nhận suất còn trống.
 
-3. # **Giải pháp đề xuất** {#giải-pháp-đề-xuất}
+<a id="giải-pháp-đề-xuất"></a>
+<a id="3-giải-pháp-đề-xuất"></a>
 
-   1. ## **Phần mềm** {#phần-mềm}
+## 3. Giải pháp đề xuất
+
+<a id="phần-mềm"></a>
+<a id="31-phần-mềm"></a>
+
+### 3.1. Phần mềm
 
 Nhóm đề xuất xây dựng **website đăng ký workshop và quản lý danh sách chờ**, cung cấp một nơi tập trung để sinh viên tra cứu, đăng ký và theo dõi trạng thái đăng ký; đồng thời hỗ trợ Ban tổ chức quản lý thông tin workshop và danh sách đăng ký.
 
@@ -92,7 +102,10 @@ Phiên bản đồ án phục vụ hai nhóm người dùng chính:
 
 Các thao tác kiểm tra sức chứa, sắp xếp danh sách chờ và chuyển trạng thái được hệ thống thực hiện tự động theo quy tắc nghiệp vụ. Đây là logic xử lý của phần mềm, không phải một vai trò người dùng riêng.
 
-1. ### **Quy trình hoạt động tổng quát** {#quy-trình-hoạt-động-tổng-quát}
+<a id="quy-trình-hoạt-động-tổng-quát"></a>
+<a id="311-quy-trình-hoạt-động-tổng-quát"></a>
+
+#### 3.1.1. Quy trình hoạt động tổng quát
 
 1. Ban tổ chức tạo workshop, nhập thông tin và xác định sức chứa, thời gian đăng ký, điều kiện tham gia.  
 2. Workshop được công bố và mở đăng ký.  
@@ -105,14 +118,20 @@ Các thao tác kiểm tra sức chứa, sắp xếp danh sách chờ và chuyể
 
 Cơ chế tự động bổ sung người chờ trước workshop hoạt động khi hủy suất chính thức hợp lệ hoặc tăng sức chứa. Chuyển các lượt đủ điều kiện theo FIFO đến hết suất hoặc hết người chờ đủ điều kiện, không đợi xác nhận lại; đóng cổng/hết hạn không chặn promotion trước start. Trường hợp sinh viên không đến tại thời điểm điểm danh cần có quy định riêng về thời điểm xác định vắng mặt và cách nhận người thay thế; chưa mặc định xử lý giống việc hủy đăng ký.
 
-2. ### **Danh sách các chức năng phần mềm** {#danh-sách-các-chức-năng-phần-mềm}
+<a id="danh-sách-các-chức-năng-phần-mềm"></a>
+<a id="312-danh-sách-các-chức-năng-phần-mềm"></a>
+
+#### 3.1.2. Danh sách các chức năng phần mềm
 
 | Nhu cầu | Yêu cầu |
 | :---- | :---- |
 | Thông tin về các workshop được đăng tải trên nhiều kênh khác nhau, khiến sinh viên khó tìm kiếm, theo dõi và cập nhật thông tin. | Hệ thống cung cấp một nền tảng tập trung để sinh viên tra cứu, tìm kiếm, lọc và xem thông tin các workshop; đồng thời hỗ trợ đăng ký và theo dõi trạng thái tham gia trên cùng một hệ thống. |
 | Sau khi workshop đạt giới hạn đăng ký, việc sinh viên hủy đăng ký có thể tạo ra chỗ trống nhưng không có cơ chế hiệu quả để bổ sung người tham gia. | Hệ thống quản lý sức chứa và danh sách chờ tự động, cho phép sinh viên tiếp tục tham gia danh sách chờ khi workshop đã đủ chỗ và tự động xử lý người tiếp theo theo thứ tự khi có vị trí phù hợp. |
 
-   3. ### **Kiến trúc tổng thể phần mềm** {#kiến-trúc-tổng-thể-phần-mềm}
+<a id="kiến-trúc-tổng-thể-phần-mềm"></a>
+<a id="313-kiến-trúc-tổng-thể-phần-mềm"></a>
+
+#### 3.1.3. Kiến trúc tổng thể phần mềm
 
 Kiến trúc **Client \<-\> Server** với mô hình **Frontend \<-\> Backend \-\> Database**. 
 
@@ -120,7 +139,10 @@ Kiến trúc **Client \<-\> Server** với mô hình **Frontend \<-\> Backend \-
 - **Backend \- Server:** Đóng vai trò là bộ não của hệ thống, xử lý toàn bộ logic nghiệp vụ. Chia công việc thành các module nhỏ để thực hiện bao gồm quản lý xác thực, quản lý sự kiện, quản lý đăng ký và hàng đợi. Giao tiếp bằng cách nhận API call từ Frontend, xử lý logic, và thực hiện các câu truy vấn an toàn đến Database.  
 - **Database:** Lưu trữ, quản lý và truy xuất toàn bộ dữ liệu của hệ thống một cách toàn vẹn và an toàn. Thực hiện việc quản lý các bảng dữ liệu về Người dùng (Sinh viên/Ban tổ chức), sự kiện, và các trạng thái đăng ký.
 
-  2. ## **Phần cứng** {#phần-cứng}
+<a id="phần-cứng"></a>
+<a id="32-phần-cứng"></a>
+
+### 3.2. Phần cứng
 
 | Mục đích | Thiết bị hoặc tài nguyên |
 | :---- | :---- |
@@ -129,7 +151,10 @@ Kiến trúc **Client \<-\> Server** với mô hình **Frontend \<-\> Backend \-
 | Chạy thử và demo | Một máy chủ thử nghiệm để triển khai ứng dụng web, cấu hình cơ sở dữ liệu quan hệ và chạy các test case về tính năng tự động đôn danh sách chờ. |
 | Triển khai qua Internet | Dịch vụ Hosting và Cloud Database phù hợp với bộ công nghệ được chọn để cung cấp môi trường vận hành thực tế đảm bảo đường dẫn truy cập ổn định cho sinh viên toàn trường. |
 
-4. # **Kế hoạch phát triển** {#kế-hoạch-phát-triển}
+<a id="kế-hoạch-phát-triển"></a>
+<a id="4-kế-hoạch-phát-triển"></a>
+
+## 4. Kế hoạch phát triển
 
 Nhóm quyết định sẽ phát triển web theo mô hình Scrum, vì: 
 
@@ -138,11 +163,19 @@ Nhóm quyết định sẽ phát triển web theo mô hình Scrum, vì:
 - Đảm bảo luôn có một phiên bản web hoàn thiện và chạy được ở cuối mỗi sprint.   
 - Thường xuyên tiếp nhận và thay đổi dựa trên những luồng ý kiến từ người dùng ở cuối mỗi sprint. 
 
-  1. ## **Phân tích yêu cầu** {#phân-tích-yêu-cầu}
+<a id="phân-tích-yêu-cầu"></a>
+<a id="41-phân-tích-yêu-cầu"></a>
 
-     1. ### **Phạm vi** {#phạm-vi}
+### 4.1. Phân tích yêu cầu
 
-        1. #### ***Trong phạm vi:*** 
+<a id="phạm-vi"></a>
+<a id="411-phạm-vi"></a>
+
+#### 4.1.1. Phạm vi
+
+<a id="4111-trong-phạm-vi"></a>
+
+##### 4.1.1.1. Trong phạm vi
 
 - Hệ thống cung cấp nền tảng web tập trung cho sinh viên tra cứu, tìm kiếm, lọc và xem thông tin chi tiết các workshop.  
 - Sinh viên có thể đăng ký tham gia, hủy đăng ký, và theo dõi trạng thái cá nhân (Đã xác nhận, Danh sách chờ, Đã hủy).  
@@ -152,7 +185,9 @@ Nhóm quyết định sẽ phát triển web theo mô hình Scrum, vì:
 - Xác thực người dùng thông qua cơ chế đăng nhập được thống nhất với nhà trường; phân quyền theo vai trò và giới hạn quyền quản lý workshop.  
 - Đảm bảo số lượng người được xác nhận không vượt quá sức chứa; duy trì tính nhất quán của dữ liệu trong các thao tác đăng ký, hủy đăng ký và xử lý danh sách chờ.
 
-  2. #### ***Ngoài phạm vi:***
+<a id="4112-ngoài-phạm-vi"></a>
+
+##### 4.1.1.2. Ngoài phạm vi
 
 - Cấp phát chứng nhận tham gia tự động cho sinh viên sau khi hoàn thành workshop.  
 - Quản lý cơ sở vật chất, đặt mượn phòng học hoặc xử lý thủ tục xin phép tổ chức sự kiện của nhà trường.  
@@ -160,7 +195,9 @@ Nhóm quyết định sẽ phát triển web theo mô hình Scrum, vì:
 - Tự động hủy suất hoặc chuyển người trong danh sách chờ chỉ vì sinh viên vắng mặt tại workshop.  
 - Phân tích dự đoán, đề xuất workshop bằng trí tuệ nhân tạo hoặc các dashboard phân tích nâng cao.
 
-  3. #### ***Môi trường và phụ thuộc:***
+<a id="4113-môi-trường-và-phụ-thuộc"></a>
+
+##### 4.1.1.3. Môi trường và phụ thuộc
 
 - Tích hợp các nền tảng hoặc hệ thống bên ngoài khác ngoài những tích hợp được nhóm thống nhất và phê duyệt trong phạm vi dự án.
 
@@ -168,7 +205,10 @@ Nhóm quyết định sẽ phát triển web theo mô hình Scrum, vì:
 - Nếu chưa thể tích hợp, nhóm sử dụng phương án xác thực thử nghiệm được thống nhất, bảo đảm vẫn kiểm thử được chức năng và phân quyền.  
 - Việc triển khai thực tế cho nhiều khoa, câu lạc bộ phụ thuộc vào sự hợp tác của các đơn vị và khả năng tiếp cận dữ liệu liên quan.
 
-  2. ###  **Stakeholder** {#stakeholder}
+<a id="stakeholder"></a>
+<a id="412-stakeholder"></a>
+
+#### 4.1.2. Stakeholder
 
 | ID | Stakeholder | Vai trò  | Nhu cầu | Ảnh hưởng |
 | :---- | :---- | :---- | :---- | :---- |
@@ -177,11 +217,15 @@ Nhóm quyết định sẽ phát triển web theo mô hình Scrum, vì:
 | STK-MGR | Ban Giám Hiệu / Quản lý trường | Client/Sponsor | Đảm bảo hệ thống hoạt động ổn định, minh bạch và tuân thủ các quy định bảo mật dữ liệu thông tin sinh viên của trường. | Quyết định phê duyệt dự án, cấp quyền tích hợp với hệ thống xác thực của trường. |
 | STK-IT | Đơn vị CNTT hoặc quản trị hệ thống tài khoản của trường | Related system | Cung cấp thông tin cấu hình, quyền truy cập và hỗ trợ tích hợp đăng nhập Microsoft của trường khi được phê duyệt. | Cao đối với việc triển khai xác thực; vai trò này cần được xác nhận với nhà trường. |
 
-### 
 
-3. ### **Thu thập yêu cầu** {#thu-thập-yêu-cầu}
+<a id="thu-thập-yêu-cầu"></a>
+<a id="413-thu-thập-yêu-cầu"></a>
 
-   1. #### ***Kế hoạch:***
+#### 4.1.3. Thu thập yêu cầu
+
+<a id="4131-kế-hoạch"></a>
+
+##### 4.1.3.1. Kế hoạch
 
 Nhóm dự kiến sử dụng hai kỹ thuật chính:
 
@@ -196,16 +240,22 @@ Nhóm dự kiến sử dụng hai kỹ thuật chính:
 
 Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiếp cận được người dùng thực tế, nhóm thực hiện mô phỏng tình huống nội bộ và ghi rõ những quy tắc chưa được xác nhận.
 
-2. #### ***Bộ câu hỏi:***
+<a id="4132-bộ-câu-hỏi"></a>
 
-   1. ##### **Câu hỏi mở**
+##### 4.1.3.2. Bộ câu hỏi
+
+<a id="41321-câu-hỏi-mở"></a>
+
+###### 4.1.3.2.1. Câu hỏi mở
 
 1. Q-OPEN-01: Ban tổ chức hiện thực hiện những bước nào từ lúc công bố workshop đến khi tổng hợp thành danh sách người đăng ký?  
 2. Q-OPEN-02: Sinh viên thường gặp khó khăn gì khi tìm thông tin, đăng ký hoặc hủy đăng ký workshop?  
 3. Q-OPEN-03: Khi workshop đủ chỗ nhưng có người hủy, ban tổ chức tiếp nhận người thay thế như thế nào?  
 4. Q-OPEN-04: Ban tổ chức cần xem những thông tin nào trong danh sách đăng ký và danh sách chờ?
 
-   2. ##### **Câu hỏi đóng**
+<a id="41322-câu-hỏi-đóng"></a>
+
+###### 4.1.3.2.2. Câu hỏi đóng
 
 5. Q-CLOSED-01: Sinh viên có được hủy đăng ký sau thời điểm đóng đăng ký không?  
 6. Q-CLOSED-02: Khi hết chỗ, hệ thống tự động đưa sinh viên vào danh sách chờ hay yêu cầu sinh viên xác nhận?  
@@ -213,7 +263,9 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 8. Q-CLOSED-04: Workshop có giới hạn người tham gia theo khoa hoặc đối tượng sinh viên không?  
 9. Q-CLOSED-05: Ban tổ chức có cần điều chỉnh sức chứa sau khi đã mở đăng ký không?
 
-   3. ##### **Câu hỏi ngoại lệ và phi chức năng**
+<a id="41323-câu-hỏi-ngoại-lệ-và-phi-chức-năng"></a>
+
+###### 4.1.3.2.3. Câu hỏi ngoại lệ và phi chức năng
 
 10. Q-EXCEPT-01: Nếu hai sinh viên cùng đăng ký suất cuối, hệ thống cần thông báo kết quả cho người không được xác nhận như thế nào?  
 11. Q-EXCEPT-02: Sau khi đóng đăng ký, hệ thống có tiếp tục bổ sung người từ danh sách chờ không?  
@@ -221,9 +273,14 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 13. Q-EXCEPT-04: Nếu mất kết nối trong lúc đăng ký, sinh viên kiểm tra kết quả bằng cách nào để tránh thao tác lặp?  
 14. Q-EXCEPT-06: Hệ thống cần phục vụ bao nhiêu người dùng đồng thời và dữ liệu được lưu trong bao lâu?
 
-    4. ### **Giả định và vấn đề cần xác nhận** {#giả-định-và-vấn-đề-cần-xác-nhận}
+<a id="giả-định-và-vấn-đề-cần-xác-nhận"></a>
+<a id="414-giả-định-và-vấn-đề-cần-xác-nhận"></a>
 
-       1. #### ***Giả định:***
+#### 4.1.4. Giả định và vấn đề cần xác nhận
+
+<a id="4141-giả-định"></a>
+
+##### 4.1.4.1. Giả định
 
 * AS-01: Sinh viên có nhu cầu tìm kiếm và tham gia các workshop do các khoa, câu lạc bộ và đơn vị trong trường tổ chức, nhưng việc tiếp cận thông tin qua nhiều kênh riêng biệt có thể khiến sinh viên bỏ lỡ một số sự kiện.  
 * AS-02: Các đơn vị tổ chức có thể cung cấp những thông tin cơ bản của workshop, bao gồm tên, mô tả, thời gian, địa điểm, sức chứa, đối tượng tham gia và thời hạn đăng ký.  
@@ -233,7 +290,9 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 * AS-06: Việc triển khai thực tế cho toàn bộ các đơn vị trong trường phụ thuộc vào sự hợp tác của các đơn vị tổ chức và khả năng tích hợp các hệ thống liên quan.  
 * AS-07: Thời hạn hủy đăng ký, điều kiện hủy workshop và cách xử lý các lượt đăng ký khi workshop bị hủy cần được xác nhận trước khi hoàn thiện đặc tả nghiệp vụ.
 
-  2. #### ***Các vấn đề cần xác nhận:***
+<a id="4142-các-vấn-đề-cần-xác-nhận"></a>
+
+##### 4.1.4.2. Các vấn đề cần xác nhận
 
 * Nhu cầu người dùng: Cần xác nhận mức độ khó khăn của sinh viên khi tìm kiếm và đăng ký workshop, cũng như những bất tiện của ban tổ chức trong quá trình quản lý danh sách người tham gia.  
 * Quản lý và nguồn dữ liệu workshop: Cần xác định đối tượng được phép tạo, chỉnh sửa và công bố workshop; yêu cầu xác minh đơn vị tổ chức; đồng thời làm rõ việc nhập dữ liệu trực tiếp hay đồng bộ từ các nền tảng bên ngoài.  
@@ -242,9 +301,14 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 * Xác thực và thông báo: Cần đánh giá khả năng tích hợp đăng nhập bằng tài khoản Microsoft của trường, xác định phương án thay thế khi chưa thể tích hợp và lựa chọn hình thức thông báo phù hợp với phạm vi đồ án.  
 * Điểm danh và xử lý ngoại lệ: Cần xác định cách xử lý người đã đăng ký nhưng không đến, việc bổ sung người tham gia tại chỗ, và quy trình cập nhật danh sách khi workshop thay đổi lịch hoặc bị hủy.
 
-  5. ### **Catalogue yêu cầu** {#catalogue-yêu-cầu}
+<a id="catalogue-yêu-cầu"></a>
+<a id="415-catalogue-yêu-cầu"></a>
 
-     1. #### ***Yêu cầu chức năng***
+#### 4.1.5. Catalogue yêu cầu
+
+<a id="4151-yêu-cầu-chức-năng"></a>
+
+##### 4.1.5.1. Yêu cầu chức năng
 
 | Mã | Nguồn | Độ ưu tiên | Phiên bản | Mô tả yêu cầu | Lý do | Tiêu chuẩn kiểm chứng |
 | :---: | :---: | :---: | :---: | ----- | ----- | ----- |
@@ -261,7 +325,9 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 | FR-11 | N-03 | Must | 1.0 | Hệ thống phải cho phép ban tổ chức xem và quản lý danh sách người tham gia chính thức và danh sách chờ. | Giúp ban tổ chức theo dõi tập trung tình hình đăng ký thay cho việc tổng hợp thủ công. | Danh sách hiển thị đúng trạng thái và thứ tự; thay đổi hợp lệ được phản ánh nhất quán. |
 | FR-12 | N-02, N-03 | Must | 1.0 | Hệ thống phải duy trì tính nhất quán giữa sức chứa, danh sách tham gia chính thức và danh sách chờ trong quá trình đăng ký, hủy và xử lý vị trí trống. | Đảm bảo cơ chế waiting list hoạt động chính xác và không phát sinh vượt số lượng cho phép. | Trong các trường hợp đăng ký, hủy và chuyển từ danh sách chờ, số người tham gia chính thức không vượt sức chứa và thứ tự danh sách chờ được bảo toàn. |
 
-        2. #### ***Yêu cầu phi chức năng***
+<a id="4152-yêu-cầu-phi-chức-năng"></a>
+
+##### 4.1.5.2. Yêu cầu phi chức năng
 
 | Mã | Nguồn | Độ ưu tiên | Phiên bản | Mô tả yêu cầu | Lý do | Tiêu chuẩn kiểm chứng |
 | :---: | :---: | :---: | :---: | ----- | ----- | ----- |
@@ -272,9 +338,10 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 | NFR-05 | N-03 | Must | 1.0 | Hệ thống phải xác thực người dùng và kiểm soát quyền truy cập theo vai trò; dữ liệu cá nhân và thông tin đăng ký chỉ được truy cập bởi người có quyền phù hợp. | Workshop có dữ liệu tài khoản, đăng ký và thông tin đăng ký của sinh viên. | Thử truy cập bằng các vai trò khác nhau; người dùng không có quyền không thể thực hiện hoặc xem dữ liệu ngoài phạm vi được cấp. |
 | NFR-06 | N-02, N-03 | Must | 1.0 | Hệ thống phải đảm bảo dữ liệu workshop, danh sách đăng ký, danh sách chờ được lưu trữ nhất quán và không bị sai lệch khi thực hiện các thao tác hợp lệ. | Dữ liệu là cơ sở để ban tổ chức quản lý workshop và đối soát kết quả tham dự. | Sau các thao tác đăng ký, hủy đăng ký, chuyển danh sách chờ, dữ liệu trong hệ thống phải phản ánh đúng trạng thái nghiệp vụ và không phát sinh bản ghi mâu thuẫn. |
 
-#### 
 
-        3. #### ***Quy định nghiệp vụ***
+<a id="4153-quy-định-nghiệp-vụ"></a>
+
+##### 4.1.5.3. Quy định nghiệp vụ
 
 | Mã | Quy định nghiệp vụ | FR liên quan |
 | :---: | ----- | :---: |
@@ -287,13 +354,19 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 | BR-07 | Số lượng người tham gia chính thức không được vượt quá sức chứa của workshop; việc đăng ký, hủy đăng ký và chuyển từ danh sách chờ phải đảm bảo tính nhất quán dữ liệu. | FR-04, FR-06, FR-07, FR-12 |
 | BR-08 | Chỉ người tổ chức có quyền quản lý workshop tương ứng mới được thực hiện các thao tác quản lý workshop và danh sách người tham gia của workshop đó. | FR-09, FR-10, FR-11 |
 
-### 
 
-     6. ### **Scenario và phương pháp kiểm thử dự kiến** {#scenario-và-phương-pháp-kiểm-thử-dự-kiến}
+<a id="scenario-và-phương-pháp-kiểm-thử-dự-kiến"></a>
+<a id="416-scenario-và-phương-pháp-kiểm-thử-dự-kiến"></a>
 
-        1. #### ***Scenario tiêu biểu***
+#### 4.1.6. Scenario và phương pháp kiểm thử dự kiến
 
-           1. ##### **Scenario 1: Sinh viên đăng ký workshop vào danh sách chờ**
+<a id="4161-scenario-tiêu-biểu"></a>
+
+##### 4.1.6.1. Scenario tiêu biểu
+
+<a id="41611-scenario-1-sinh-viên-đăng-ký-workshop-vào-danh-sách-chờ"></a>
+
+###### 4.1.6.1.1. Scenario 1: Sinh viên đăng ký workshop vào danh sách chờ
 
 * **Tác nhân:** Sinh viên.  
 * **Mục tiêu:** Cho phép sinh viên đăng ký chờ khi workshop đã đủ sức chứa.  
@@ -305,7 +378,9 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 * **Kết quả:** Sinh viên được ghi nhận trong danh sách chờ; số người tham gia chính thức không vượt quá sức chứa.  
 * **Quy tắc nghiệp vụ liên quan:** BR-02, BR-03, BR-04, BR-07.
 
-  2. ##### **Scenario 2: Sinh viên hủy đăng ký và hệ thống tự động xử lý danh sách chờ**
+<a id="41612-scenario-2-sinh-viên-hủy-đăng-ký-và-hệ-thống-tự-động-xử-lý-danh-sách-chờ"></a>
+
+###### 4.1.6.1.2. Scenario 2: Sinh viên hủy đăng ký và hệ thống tự động xử lý danh sách chờ
 
 * **Tác nhân:** Sinh viên và hệ thống.  
 * **Mục tiêu:** Tận dụng suất tham dự được giải phóng và giảm thao tác xử lý thủ công.  
@@ -317,7 +392,9 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 * **Kết quả:** Suất tham dự được phân bổ theo thứ tự ưu tiên; sức chứa và trạng thái đăng ký được duy trì nhất quán.  
 * **Quy tắc nghiệp vụ liên quan:** BR-04, BR-05, BR-06, BR-07.
 
-  3. ##### **Scenario 3: Người tổ chức tạo và mở đăng ký workshop**
+<a id="41613-scenario-3-người-tổ-chức-tạo-và-mở-đăng-ký-workshop"></a>
+
+###### 4.1.6.1.3. Scenario 3: Người tổ chức tạo và mở đăng ký workshop
 
 * **Tác nhân:** Người tổ chức.  
 * **Mục tiêu:** Cho phép người tổ chức quản lý và công bố workshop trên một nền tảng tập trung.  
@@ -329,7 +406,9 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 * **Kết quả:** Workshop được tạo và công bố với thông tin hợp lệ, sẵn sàng tiếp nhận đăng ký.  
 * **Quy tắc nghiệp vụ liên quan:** BR-08 
 
-  2. #### ***Phương pháp kiểm thử dự kiến***
+<a id="4162-phương-pháp-kiểm-thử-dự-kiến"></a>
+
+##### 4.1.6.2. Phương pháp kiểm thử dự kiến
 
 | Phương pháp | Nội dung kiểm thử dự kiến |
 | :---- | :---- |
@@ -340,9 +419,11 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 | Kiểm thử khả năng sử dụng và tương thích | Thử nghiệm các luồng thao tác chính trên những trình duyệt, thiết bị và kích thước màn hình đã xác định trong phạm vi dự án. |
 | Đánh giá yêu cầu với người dùng | Đối chiếu các luồng chức năng và bản chạy thử với nhu cầu đã xác định; ghi nhận phản hồi để phát hiện yêu cầu chưa rõ hoặc chưa đáp ứng đúng vấn đề. |
 
-## 
 
-  2. ## **Kế hoạch phát triển chi tiết** {#kế-hoạch-phát-triển-chi-tiết}
+<a id="kế-hoạch-phát-triển-chi-tiết"></a>
+<a id="42-kế-hoạch-phát-triển-chi-tiết"></a>
+
+### 4.2. Kế hoạch phát triển chi tiết
 
 Nhóm lựa chọn mô hình Scrum để tổ chức quá trình phát triển phần mềm theo các giai đoạn ngắn, có mục tiêu cụ thể và sản phẩm đầu ra có thể kiểm tra sau mỗi Sprint. Kế hoạch phát triển được chia thành các giai đoạn như sau:
 
@@ -355,9 +436,11 @@ Nhóm lựa chọn mô hình Scrum để tổ chức quá trình phát triển p
 | Sprint 4 – Hoàn thiện và kiểm thử | Tuần 7 | Kiểm thử tích hợp, chức năng, phân quyền và xử lý đồng thời; kiểm tra các trường hợp biên; kiểm thử giao diện trên các thiết bị và trình duyệt thuộc phạm vi hỗ trợ; sửa lỗi và kiểm tra hồi quy. | Phiên bản đã được kiểm thử; danh sách lỗi và kết quả xử lý; kết quả kiểm thử các yêu cầu quan trọng. |
 | Sprint 5 – Triển khai và nghiệm thu | Tuần 8 | Triển khai website lên môi trường demo; kiểm tra cấu hình và dữ liệu; chạy thử các kịch bản chính; hoàn thiện tài liệu hướng dẫn, báo cáo và kịch bản demo. | Triển khai website lên môi trường demo; kiểm tra cấu hình và dữ liệu; chạy thử các kịch bản chính; hoàn thiện tài liệu hướng dẫn, báo cáo và kịch bản demo. |
 
-### 
 
-1. ### **Cách thức quản lý tiến độ** {#cách-thức-quản-lý-tiến-độ}
+<a id="cách-thức-quản-lý-tiến-độ"></a>
+<a id="421-cách-thức-quản-lý-tiến-độ"></a>
+
+#### 4.2.1. Cách thức quản lý tiến độ
 
 * Đầu mỗi Sprint: Nhóm thống nhất mục tiêu, lựa chọn công việc từ Product Backlog và phân chia nhiệm vụ thành các đầu việc cụ thể trong Sprint Backlog.  
 * Trong mỗi Sprint: Các thành viên cập nhật tiến độ, trao đổi khó khăn và phối hợp xử lý các phần việc có liên quan. Những vấn đề ảnh hưởng đến tiến độ hoặc tính đúng đắn của hệ thống cần được ghi nhận và giải quyết sớm.  
@@ -365,7 +448,10 @@ Nhóm lựa chọn mô hình Scrum để tổ chức quá trình phát triển p
 * Kiểm thử xuyên suốt: Các chức năng được kiểm thử ngay sau khi triển khai và tiếp tục được kiểm tra khi tích hợp với những chức năng khác. Đặc biệt, các quy tắc về sức chứa, đăng ký trùng, thứ tự FIFO và phân quyền cần được kiểm tra trước khi hoàn thiện toàn bộ hệ thống.  
 * Quản lý thay đổi: Các yêu cầu phát sinh được ghi nhận trong Product Backlog và xem xét dựa trên mức độ ưu tiên, nguồn lực và thời gian còn lại. Những thay đổi không thuộc phạm vi cốt lõi chỉ được thực hiện khi không ảnh hưởng đến các chức năng bắt buộc.
 
-  2. ### **Tiêu chí hoàn thành** {#tiêu-chí-hoàn-thành}
+<a id="tiêu-chí-hoàn-thành"></a>
+<a id="422-tiêu-chí-hoàn-thành"></a>
+
+#### 4.2.2. Tiêu chí hoàn thành
 
 * Một chức năng được xem là hoàn thành khi đáp ứng các điều kiện sau:  
 * Đáp ứng yêu cầu và quy tắc nghiệp vụ đã thống nhất.  
@@ -374,15 +460,24 @@ Nhóm lựa chọn mô hình Scrum để tổ chức quá trình phát triển p
 * Được tích hợp và kiểm tra trong môi trường phát triển chung của nhóm.  
 * Có hướng dẫn hoặc ghi chú cần thiết để các thành viên khác có thể sử dụng và tiếp tục phát triển.
 
-  3. ### **Quản lý rủi ro và ưu tiên** {#quản-lý-rủi-ro-và-ưu-tiên}
+<a id="quản-lý-rủi-ro-và-ưu-tiên"></a>
+<a id="423-quản-lý-rủi-ro-và-ưu-tiên"></a>
+
+#### 4.2.3. Quản lý rủi ro và ưu tiên
 
 * Trong trường hợp tiến độ bị chậm hoặc phát sinh khó khăn kỹ thuật, nhóm ưu tiên hoàn thành các chức năng bắt buộc theo thứ tự: xác thực và phân quyền cơ bản, quản lý workshop, đăng ký và hủy đăng ký, quản lý sức chứa, xử lý danh sách chờ FIFO. Các chức năng mở rộng sẽ được xem xét sau khi những luồng nghiệp vụ cốt lõi hoạt động ổn định.  
 * Nhóm dành thời gian ở Sprint 4 và Sprint 5 để sửa lỗi, kiểm tra tích hợp và hoàn thiện bản demo. Nếu có hạng mục không thể hoàn thành đúng kế hoạch, nhóm sẽ đánh giá lại phạm vi và điều chỉnh mức độ ưu tiên thay vì cắt giảm việc kiểm thử các chức năng cốt lõi.  
 * Kế hoạch trên là dự kiến và có thể được điều chỉnh theo tiến độ thực tế. Tuy nhiên, nhóm cần bảo đảm mỗi Sprint tạo ra kết quả có thể kiểm tra, đồng thời dành đủ thời gian để xác minh tính đúng đắn của các luồng đăng ký, sức chứa và danh sách chờ trước khi nghiệm thu.
 
-5. # **Kế hoạch nhân sự & chi phí**  {#kế-hoạch-nhân-sự-&-chi-phí}
+<a id="kế-hoạch-nhân-sự-&-chi-phí"></a>
+<a id="5-kế-hoạch-nhân-sự--chi-phí"></a>
 
-   1. ## **Kế hoạch nhân sự** {#kế-hoạch-nhân-sự}
+## 5. Kế hoạch nhân sự & chi phí
+
+<a id="kế-hoạch-nhân-sự"></a>
+<a id="51-kế-hoạch-nhân-sự"></a>
+
+### 5.1. Kế hoạch nhân sự
 
 Dự án được thực hiện bởi nhóm 4 sinh viên trong thời gian dự kiến 8 tuần. Các thành viên phối hợp theo mô hình Scrum, phân chia công việc theo từng giai đoạn phát triển và hỗ trợ lẫn nhau khi cần thiết. Mỗi thành viên chịu trách nhiệm chính đối với các nhiệm vụ được phân công, đồng thời tham gia kiểm thử và đánh giá sản phẩm chung.
 
@@ -395,7 +490,10 @@ Dự án được thực hiện bởi nhóm 4 sinh viên trong thời gian dự 
 
 Các thành viên vẫn phối hợp kiểm thử, sửa lỗi và hoàn thiện tài liệu cho module của mình. Việc phân công chi tiết sẽ được thống nhất khi lập Sprint Backlog ở đầu mỗi Sprint và có thể điều chỉnh tùy theo tiến độ thực tế.
 
-2. ## **Dự toán chi phí** {#dự-toán-chi-phí}
+<a id="dự-toán-chi-phí"></a>
+<a id="52-dự-toán-chi-phí"></a>
+
+### 5.2. Dự toán chi phí
 
 Nhóm dự kiến tận dụng các thiết bị cá nhân và các công cụ phát triển phần mềm miễn phí để tiết kiệm chi phí trong quá trình thực hiện đồ án. Chi phí chủ yếu có thể phát sinh từ việc triển khai website, sử dụng dịch vụ lưu trữ và các chi phí vận hành liên quan.
 
@@ -416,7 +514,10 @@ Các khoản chi phí trên là ước tính phục vụ lập kế hoạch, kh�
 Nhóm sẽ ưu tiên các giải pháp miễn phí trong suốt quá trình phát triển. Việc mua tên miền hoặc nâng cấp dịch vụ lưu trữ chỉ được thực hiện khi thật sự cần thiết và được các thành viên thống nhất. Nếu không phát sinh nhu cầu sử dụng dịch vụ trả phí, tổng chi phí thực tế có thể thấp hơn mức dự toán.
 
 
-## Đồng bộ baseline v1 ngày 14/12/2026
+<a id="đồng-bộ-baseline-v1-ngày-14122026"></a>
+<a id="6-đồng-bộ-baseline-v1-ngày-14122026"></a>
+
+## 6. Đồng bộ baseline v1 ngày 14/12/2026
 
 Các quyết định đã được người dùng xác nhận thông qua; chưa có bằng chứng runtime ứng dụng. Demo sử dụng Supabase Auth Email/Password, public signup chỉ tạo student; Microsoft OAuth giai đoạn sau. V1 roster/CSV, không có API check-in. Việc điểm danh tại sự kiện có thể dùng CSV ngoài hệ thống; cột checked_in_* dự phòng không mở rộng scope v1.
 
@@ -425,11 +526,17 @@ Workshop API tạo published/open (mốc mở do DB cấp), category bắt buộ
 Các câu hỏi khảo sát ở trên là lịch sử thu thập yêu cầu; các lựa chọn đã được người dùng chốt không phải câu hỏi mở lại. [Contract](API_CONTRACT.md) ghi quy tắc triển khai/bằng chứng, team review còn cần theo phân công.
 
 <a id="wms-delivery"></a>
-## WMS delivery coordination và interface freeze
+<a id="wms-delivery-coordination-và-interface-freeze"></a>
+<a id="7-wms-delivery-coordination-và-interface-freeze"></a>
+
+## 7. WMS delivery coordination và interface freeze
 
 Phần này sở hữu dependency DAG, đề xuất phân công và IC-01–IC-11; không thay đổi assignees/Issues. Kiến trúc ở [thiết kế](TAI_LIEU_THIET_KE.md#architecture-decisions), chữ ký ở [backend README](../backend/README.md#wms-interfaces), PoC/gates ở [kiểm thử](TAI_LIEU_KIEM_THU.md#wms-verification). Các phân công mới và signature vẫn Proposed; POC chưa chạy. Snapshot 17/12/2026: main `4c5c4e6`, #1/#2/#4/#6 closed; #3/#5/#7–#15 open, PR #21 open. Không coi UI/mock là backend runtime completion.
 
-### 8.1. Dependency gates (Proposed; parallel development approved)
+<a id="81-dependency-gates-proposed-parallel-development-approved"></a>
+<a id="71-dependency-gates-proposed-parallel-development-approved"></a>
+
+### 7.1. Dependency gates (Proposed; parallel development approved)
 
 ```mermaid
 flowchart TD
@@ -462,7 +569,10 @@ flowchart TD
 
 **Important:** #11 full implementation currently blocked by #7. Do not make #7 wait for #11 full completion (cycle). Shared interface freeze / foundation can occur before #7. If #3 create needs eligibility parser from shared package, deliver parser in foundation or a small early subtask, not in post-#7 full FIFO issue. #8/#10 can develop HTTP, UI, typed wrappers and own SQL against frozen contracts before #11 helper implementation is ready, but final DB integration cannot pass until helper is merged. #7 owns validation/integration of list from closed #4; assign runtime list implementation owner explicitly, not assume completed mock/UI means backend delivered. No duplicate GET /workshops implementation in #9.
 
-### 8.2. Work ownership and update plan
+<a id="82-work-ownership-and-update-plan"></a>
+<a id="72-work-ownership-and-update-plan"></a>
+
+### 7.2. Work ownership and update plan
 
 | Issue / PR | Current responsibility / proposed additions | Depends on / deliverable |
 |---|---|---|
@@ -485,7 +595,10 @@ flowchart TD
 
 Assignees shown for existing issues follow prior repo inspection; suggested extra responsibilities and foundation assignment are not changes on GitHub. Keep original descriptions, feature branches and review ownership unless team approves a change. Comments previously posted on seven issues remain relevant; future authorized coordination may add a concise follow-up referencing canonical documents and exact new dependencies, rather than reposting entire architecture specification. If changes to AC conflict with old comments, explicitly supersede relevant text, retain history. For #1/#2/#4 closed issues, prefer cross-reference rather than reopening by default. Confirm statuses before acting.
 
-### 8.3. Interface freeze checklist (before dependent implementation/integration)
+<a id="83-interface-freeze-checklist-before-dependent-implementationintegration"></a>
+<a id="73-interface-freeze-checklist-before-dependent-implementationintegration"></a>
+
+### 7.3. Interface freeze checklist (before dependent implementation/integration)
 
 | ID | Freeze item | Producer / consumers | Acceptance gate |
 |---|---|---|---|
