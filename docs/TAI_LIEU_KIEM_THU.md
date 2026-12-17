@@ -59,7 +59,7 @@ Kiểm thử hệ thống Workshop Management System (WMS) theo các yêu cầu 
 | Cấp độ / Loại kiểm thử | Phương pháp & Nội dung thực hiện | Công cụ hỗ trợ |
 | :--- | :--- | :--- |
 | **Kiểm thử API & Tích hợp (Integration Testing)** | Kiểm thử các endpoint nghiệp vụ `/api/v1` theo hợp đồng API Contract: kiểm tra mã trạng thái HTTP (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `413`, `415`), cấu trúc JSON envelope `data`/`error`, quy tắc ánh xạ dữ liệu và giao dịch PostgreSQL/RPC. | Postman / Newman, cURL |
-| **Kiểm thử Toàn vẹn CSDL (Database Testing)** | Kiểm tra hoạt động của các trigger (`wms_update_confirmed_count`, `wms_sync_waiting_list`), ràng buộc `CHECK (0 <= confirmed_count <= capacity)`, partial unique index chống đăng ký trùng và chính sách bảo mật RLS. | Supabase SQL Editor |
+| **Kiểm thử Toàn vẹn CSDL (Database Testing)** | Kiểm tra hoạt động của các trigger (`wms_update_confirmed_count`, `wms_sync_waiting_list`), ràng buộc `CHECK (0 <= confirmed_count <= capacity)`, partial unique index chống đăng ký trùng và chính sách bảo mật RLS. | Actual runtime/owner connections trên test; SQL Editor chỉ hỗ trợ inventory |
 | **Kiểm thử Tranh chấp Đồng thời (Concurrency Testing)** | Mô phỏng 20–50 request gửi đồng thời vào 1 workshop chỉ còn 1 suất trống (và kịch bản hủy vé song song với đăng ký mới) để xác minh khóa dòng `FOR UPDATE` và thứ tự FIFO `(joined_at, id)`. | K6 / Apache JMeter / Script bất đồng bộ |
 | **Kiểm thử Hệ thống Đầu–Cuối (End-to-End UI Testing)** | Kiểm thử luồng thao tác thực tế của Sinh viên và Ban tổ chức trên giao diện web responsive (máy tính và thiết bị di động), bao gồm cơ chế polling cập nhật dữ liệu mỗi 5 giây. | Trình duyệt Chrome / Edge (DevTools Responsive) |
 
@@ -68,7 +68,7 @@ Kiểm thử hệ thống Workshop Management System (WMS) theo các yêu cầu 
 * **Môi trường triển khai:**
   * Frontend: Render Static Site (hoặc môi trường staging cục bộ kết nối HTTPS).
   * Backend: Render Web Service (REST API `/api/v1`).
-  * Database & Auth & Storage: Supabase PostgreSQL, Supabase Auth và Supabase Storage (Public Bucket).
+  * Database & Auth & Storage: Supabase PostgreSQL, Supabase Auth và Supabase Storage (public-read banner bucket sau POC-06).
 * **Dữ liệu kiểm thử chuẩn (Fixture từ `database/seed.sql`):**
   * `wms-organizer@example.com` (vai trò `organizer`): Tài khoản Ban tổ chức sở hữu các workshop mẫu.
   * `wms-student-a@example.com` (`WMS-TEST-A`, `Khoa Kiem Thu`, vai trò `student`): Sinh viên đã có suất `confirmed` trong workshop mẫu `[WMS Seed] FIFO`.
@@ -344,5 +344,62 @@ Các scenario final review bổ sung, **expected, chưa chạy**:
 | FR-F05-LEGACY | Replay key đã cancelled với payload khác hoặc legacy thiếu payload | 409 IDEMPOTENCY_KEY_REUSED cho cả hai; known payload khớp mới 200 cùng registration cancelled. |
 | FR-F05-BODY | Omitted body, {}, object accept_waitlist=false, JSON null, media sai và malformed JSON | Omitted/{}/object accept_waitlist=false chuẩn hóa false; JSON literal false là scalar không hợp lệ trả 400; JSON null và sai cấu trúc trả 400; media sai khi có body trả 415; JSON lỗi/whitespace-only trả 400. Không mutation/lưu key khi thất bại. |
 
-Mốc refresh 5 giây/hiển thị thay đổi trong 10 giây, giới hạn banner, snapshot và rollback tiếp tục là nội dung cần nhóm duyệt trong contract. Các kiểm thử concurrency và end-to-end chạy ở #12–#14. Bằng chứng database test sẵn sàng cho #1 cần có trước khi đóng Issue #1.
+Các yêu cầu polling, banner, snapshot và rollback đã Approved; runtime vẫn NOT RUN. Expected HTTP/business scenarios được sở hữu tại API Contract §9; bảng trên là traceability kiểm thử, không tạo semantics mới. #1 đã closed ở snapshot 17/12/2026; không suy ra Foundation đã Verified. #12–#14 sở hữu E2E/concurrency/regression.
 
+<a id="wms-verification"></a>
+## WMS verification, PoC và release gates
+
+Approved = quyết định được người phụ trách dự án duyệt; không đồng nghĩa cả nhóm đã duyệt. Proposed = tên/chữ ký/phân công cần cross-review. Implemented = có mã/migration trong commit xác định. Verified = có bằng chứng chạy đúng môi trường/role. Không suy ra Verified từ Approved hoặc merged. HTTP/business semantics và AS IDs chỉ được định nghĩa tại [API Contract](API_CONTRACT.md); migrations là implementation tái hiện được, schema.sql là snapshot cần kiểm tra drift. Khi có xung đột phải ghi section/Decision ID và giải quyết qua review, không tự đổi quyết định.
+
+| ID | Quyết định |
+|---|---|
+| R-D02 | Thêm Issue #15 và G8 Production Readiness; production chỉ chạy verification an toàn. |
+| R-D12 | Chạy sáu nhóm Supabase PoC sớm, lưu migration tái hiện được và cho phép phát triển song song theo dependency gates. |
+
+### 5.6. Six early PoC groups (R-D12; all NOT RUN independently)
+
+| ID | Evidence required on Supabase test | Dependency gate |
+|---|---|---|
+| POC-01 | Inventory runtime role; provision LOGIN secret ngoài repo nếu cần; chạy chính `createDatabase`/onConnect và check:db; TLS, current_user/session_user, bigint exact, kết nối lại. Ưu tiên Session pooler 5432 cho Express long-lived; direct 5432 nếu mạng hỗ trợ; transaction pooler 6543 chỉ sau test tương thích | G2 / Foundation |
+| POC-02 | Tạo NOLOGIN owners, chuyển function ownership bằng deployment role thực tế; kiểm tra quyền CREATE schema/role membership cần lúc deploy, thu hồi quyền dư; không có runtime SET ROLE path; function vẫn chạy sau revoke | G2 / Foundation |
+| POC-03 | Public/protected read và mutation fixture hoặc routine thật; owner grants/RLS positive/negative; runtime từ chối direct SELECT/DML/TRUNCATE/DDL/unauthorized EXECUTE/SET ROLE; deny PUBLIC/browser; kiểm tra trigger owner và column ACL | G2 / Foundation |
+| POC-04 | Auth signup tạo profile student, metadata giả không nâng role, AS-33 rollback, trusted backfill; owner provisioning riêng nếu khả thi | G3 / #3 |
+| POC-05 | Minimal UUID/email projection từ Auth; read owner đúng quyền, runtime không đọc auth.users, không lộ password hash; q/email/total cùng snapshot | G4 / #9 |
+| POC-06 | Hai subchecks độc lập: Storage public-read banner, server-only write và safe compensation (#3/#8); counter column grants, trigger compatibility, FOR NO KEY UPDATE và lock order/profile concurrency (#11/#13, phần quyền cơ bản G2) | G2/G3/G4/G6 theo phần liên quan |
+
+Dùng DB test đã được nhóm cấp quyền, không dùng production cho thử nghiệm phá hủy. POC-01–03 là gate Foundation; chạy POC-04–06 sớm song song, chỉ chặn module cần kết quả tương ứng. Ghi evidence: commit/migration IDs, DB version/transport, role, sanitized commands/results, positive/negative assertion, PASS/FAIL/NOT RUN/BLOCKED, cleanup fixtures. Không đưa connection URL chứa password, JWT hoặc secret vào log. Role provisioning secrets riêng môi trường; migration tái hiện schema/role attributes/ACL, inventory drift, clean install + upgrade. Không tự tuyên bố PoC đã pass từ review tĩnh hoặc từ smoke log #20.
+
+### 6.2. Invariants / acceptance examples
+
+| ID | Expected invariant/test |
+|---|---|
+| INV-01 | 0 <= confirmed_count <= capacity; remaining_slots = capacity - confirmed_count |
+| INV-02 | At most one active registration per (student, workshop); no simultaneously confirmed/waitlisted |
+| INV-03 | Queue rows exactly correspond to DB waiting registrations, FK identity maintained |
+| INV-04 | Promotion preserves registration ID and registered_at, sets confirmed_at, ticket only confirmed, clears rank; cancellation preserves history |
+| INV-05 | Terminal event cancellation leaves no active registrations; no promotion |
+| INV-06 | Old eligible queue served before new arrival; skip ineligible without removing rank |
+| INV-07 | Key uniqueness per (student, workshop, key), replay same known normalized payload returns same ID; legacy mismatch 409; rollback retains no new key |
+| INV-08 | All tentative writes rollback on business/unexpected failure, including AS-26 |
+| INV-09 | Deadline/start decided at post-lock time; timestamp regression cannot corrupt history |
+| INV-10 | Counts, rank, total, data from same read snapshot and read_at |
+
+AS-26 regression: capacity=2, A confirmed, B waiting eligible, C accept_waitlist=false. Tentatively promote B, C sees FULL -> 409, entire transaction rolls back; B remains waiting, one slot remains. This is approved v1 behavior, not an invitation to split promotion into a background transaction.
+
+## 9. Verification matrix and release gates
+
+| Gate | Required evidence | Owner |
+|---|---|---|
+| G0 Architecture | 47 decisions + 12 refinements preserved, IC-01–11 freeze or explicit blocked owners/criteria, docs reviewed | team |
+| G1 Core | PR #20 merged, #6 closed; P2/P3 resolved by static review; author reports 17/17 tests + build, earlier smoke logs. Independent runtime/CI verification not established by merge | #6 / integration |
+| G2 Foundation | POC-01–03, actual runtime/owner RLS and grants, denied base SELECT/DML/TRUNCATE/SET ROLE/DDL/unauthorized EXECUTE, PUBLIC/browser denial, counter ACL + trigger behavior, schema migration clean/upgrade | foundation |
+| G3 Sprint 1 | Auth valid/invalid/expired, guest public optional token, profile missing, provisioning/AS-33/backfill POC-04, banner storage subcheck POC-06, two owners isolation where applicable, actual create/list/detail runtime | #3/#5/#7 |
+| G4 Module | per-RPC positive/negative permissions, scoped read and errors, role recheck, same snapshot, rollback, idempotency, CSV/email/banner, POC-05/06 relevant subchecks, CORS exposed header | #8/#9/#10/#11 |
+| G5 E2E | full FIFO loop, UI refetch, two sessions <=10s commit-to-visible, cancellation/close/reopen, no PII exposure | #12 |
+| G6 Stress | 20–50 competitors, both consent cases, same key/different key concurrency, lock cutoff, invariants, sanitized concurrency report | #13 |
+| G7 Regression | empty queue/withdraw/retry, Unicode/filter, malformed JSON, >256KiB PAYLOAD_TOO_LARGE, wrong media, banner boundary, stale response, logout, responsive; clock regression simulation if feasible (otherwise explicitly unverified) | #14 and module owners |
+| G8 Production Readiness | #13/#14 accepted; reviewed migration versions, runtime secret + roles/grants/RLS inventory, TLS/pooler, CORS_ORIGIN, SUPABASE_BANNER_BUCKET/public access, safe health/Auth/read and isolated authorized mutation smoke, demo seed, deployment URL and rollback procedure; no destructive tests | #15 / whole team |
+
+A mock test may prove HTTP mapping, not actual DB permissions. DB test must connect using wms_app_runtime, inspect actual function owners and exercise success + denied operations (including wrong actor/owner in allowed routine). Do not test by using service_role and assume runtime works. Run full negative permission tests only in test/staging DB with isolated fixtures and safe rollback. Production G8 uses read-only catalog/effective privilege checks and controlled smoke on isolated demo fixtures where approved; no destructive DML/DDL probes, stress test, clock changes or broad user operations on production. Verify deployment env secrets (not in FE bundle/repo), demo data free of real PII, record sanitized evidence and cleanup/rollback plan. Use at least two students, two organizers and guest, distinct ownership, fixture data and deterministic assertions. For actual runtime failure, report error ID and evidence without credentials. If environment missing, mark BLOCKED/NOT RUN. No approval of runtime merely from design, code inspection or author-provided smoke logs.
+
+Trạng thái consolidation: POC-01–POC-06 NOT RUN; G0 tài liệu đã tích hợp nhưng IC chưa freeze và còn cross-review; G1 merge confirmed, runtime chưa independently verified; G2–G8 NOT RUN/BLOCKED theo dependency. Không chạy database PoC hoặc production checks trong thay đổi docs này.

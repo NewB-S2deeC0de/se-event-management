@@ -16,6 +16,10 @@
     - [4.1.5. Các ràng buộc toàn vẹn dữ liệu](#415-các-ràng-buộc-toàn-vẹn-dữ-liệu)
     - [4.1.6. Đối chiếu mô hình dữ liệu với yêu cầu hệ thống](#416-đối-chiếu-mô-hình-dữ-liệu-với-yêu-cầu-hệ-thống)
   - [4.2. Đặc tả dữ liệu](#đặc-tả-dữ-liệu)
+- [5. Kiến trúc được duyệt](#architecture-decisions)
+- [6. Database Foundation](#database-foundation)
+- [7. Consistency protocol](#consistency-protocol)
+- [8. Frontend lifecycle và Storage](#frontend-storage)
 
 <a id="bảng-đánh-giá-thành-viên"></a>
 
@@ -104,7 +108,7 @@ flowchart TB
 | Backend | REST API chuẩn `/api/v1` (modular monolith); triển khai trên Render Web Service | Đáp ứng `FR-01`–`FR-12`, `NFR-03` |
 | Xác thực & Định danh | Supabase Auth SDK (Email/Password demo; Microsoft OAuth giai đoạn sau); Backend xác minh Bearer JWT | Đáp ứng `FR-09`, `NFR-05` |
 | Cơ sở dữ liệu | Supabase PostgreSQL (khóa ngoại, chỉ mục, ràng buộc CHECK, trigger đồng bộ và Row Level Security) | Đáp ứng `NFR-04`–`NFR-06` |
-| Lưu trữ tệp tin | Supabase Storage (Public Bucket cho ảnh banner workshop) | Đáp ứng `FR-03`, `FR-10` |
+| Lưu trữ tệp tin | Supabase Storage (Public-read bucket banner sau POC-06) | Đáp ứng `FR-03`, `FR-10` |
 
 Ba tầng trên thể hiện sự phân tách trách nhiệm logic của hệ thống. Backend được tổ chức theo mô hình đơn khối phân module (modular monolith) nhằm bảo đảm toàn bộ luồng xử lý tranh chấp suất và chuyển đổi danh sách chờ FIFO diễn ra trong cùng một phạm vi giao dịch nhất quán.
 
@@ -129,7 +133,7 @@ flowchart TD
     BE --> B4["2.4. Đăng ký, kiểm soát sức chứa và chống trùng (Idempotency)"]
     BE --> B5["2.5. Điều phối danh sách chờ FIFO và tự động chuyển suất"]
     BE --> B6["2.6. Quản lý danh sách tham gia và xuất báo cáo CSV"]
-    BE --> B7["2.7. Data Access (Supabase Client/Pool, Transaction/RPC, Storage Adapter)"]
+    BE --> B7["2.7. Data Access (pg.Pool / Read & Mutation RPC, Storage Adapter)"]
     DATA --> AUTH["3.1. Supabase Auth (auth.users)"]
     DATA --> DB["3.2. PostgreSQL"]
     DATA --> STORAGE["3.3. Supabase Storage"]
@@ -158,125 +162,20 @@ Toàn bộ các endpoint nghiệp vụ sử dụng tiền tố `/api/v1` (ngoạ
 | **Backend – Workshop** | Xử lý vòng đời workshop (`GET /organizer/workshops`, `POST /workshops`, `PATCH /workshops/{id}`, `PATCH /workshops/{id}/registration-status`, `POST /workshops/{id}/cancel`, `POST /workshops/{id}/banner`), kiểm tra ràng buộc thời gian, sức chứa và điều kiện tham gia. | `FR-10`, `BR-02` |
 | **Backend – Registration & FIFO** | Kiểm tra điều kiện tham gia, chống đăng ký trùng, cấp suất chính thức hoặc đưa vào danh sách chờ, xử lý hủy đăng ký và tự động chuyển suất theo thứ tự FIFO trong giao dịch nguyên tử. | `FR-04`–`FR-08`, `FR-12`, `BR-01`–`BR-07` |
 | **Backend – Roster & CSV** | Cung cấp danh sách người tham gia (`GET /workshops/{id}/registrations`), xuất danh sách điểm danh định dạng CSV (`GET /workshops/{id}/registrations/export`). | `FR-11`, `BR-08` |
-| **Backend – Data Access** | Đóng gói truy vấn thông qua Supabase Client/Pool, thực thi giao dịch nguyên tử (transaction / RPC) và điều phối lưu trữ tệp ảnh qua Storage Adapter. | `FR-12`, `NFR-04`, `NFR-06` |
+| **Backend – Data Access** | Đóng gói truy vấn qua Read/Mutation RPC bằng pg.Pool, thực thi mutation nguyên tử tại DB và điều phối lưu trữ tệp ảnh qua Storage Adapter. | `FR-12`, `NFR-04`, `NFR-06` |
 | **PostgreSQL** | Lưu trữ 4 bảng nghiệp vụ, duy trì tính toàn vẹn qua khóa ngoại, chỉ mục, ràng buộc CHECK, trigger đồng bộ bộ đếm/hàng chờ và Row Level Security (RLS). | `NFR-04`–`NFR-06` |
 
 ---
 
 ### 3.4. Các điểm đặc biệt trong kiến trúc
 
-#### 3.4.1. Kiến trúc phân tầng và tổ chức module nội bộ
+Các quy định kỹ thuật được sở hữu tại các phần sau, tránh định nghĩa lại ở phần tổng quan:
 
-Frontend chịu trách nhiệm hiển thị giao diện và phản hồi tương tác người dùng; tuyệt đối không tự tính toán vị trí hàng chờ, không tự cấp suất hay quyết định quyền quản lý ở phía trình duyệt. Toàn bộ logic nghiệp vụ và kiểm soát truy cập được tập trung tại Backend.
-
-Trong nội bộ Backend, mã nguồn được tổ chức theo mô hình phân lớp **Controller – Service – Repository**:
-
-```mermaid
-flowchart LR
-    FE["Frontend"] --> C["Controller / Middleware"]
-    C --> S["Service: Auth, Workshop, Registration, FIFO, Attendance"]
-    S --> R["Repository / Data Access"]
-    R --> DB[("PostgreSQL: Constraint, Trigger, RLS")]
-    S --> ST["Storage Adapter"]
-```
-
-*Hình 3.3. Tổ chức phân lớp nội bộ trong dịch vụ Backend.*
-
-* **Controller / Middleware:** Tiếp nhận HTTP request, xác thực JWT, kiểm tra định dạng dữ liệu đầu vào (schema validation) và chuyển đổi ngoại lệ thành HTTP response chuẩn.
-* **Service:** Thực thi các quy tắc nghiệp vụ (`BR-01`–`BR-08`), kiểm tra quyền sở hữu đối tượng và kiểm soát phạm vi giao dịch (transaction boundary). Các thao tác làm thay đổi trạng thái suất đăng ký hoặc hàng chờ bắt buộc chạy trong một giao dịch nguyên tử duy nhất, không tách thành các lệnh gọi CRUD rời rạc.
-* **Repository:** Đóng gói các câu lệnh truy vấn SQL và lời gọi hàm RPC tới PostgreSQL, ánh xạ dữ liệu giữa mô hình CSDL và mô hình API.
-
-#### 3.4.2. Luồng đăng ký, xác nhận vào danh sách chờ và chống trùng (`UC-05`, `UC-06`)
-
-```mermaid
-flowchart TD
-    A["Sinh viên xem chi tiết Workshop"] --> C["Bấm nút Đăng ký tham gia"]
-    C --> E["FE tạo key và POST registration với accept_waitlist theo consent"]
-    E --> F["BE xác thực JWT, vai trò, header & mở Transaction khóa dòng Workshop"]
-    F --> G{"Idempotency-Key đã xử lý thành công?"}
-    G -->|Có| H["Known payload khớp: 200 hiện tại; khác hoặc legacy thiếu: 409"]
-    G -->|Không| I{"Kiểm tra vòng đời, trùng đăng ký, điều kiện tham gia & hạn đăng ký"}
-    I -->|Không hợp lệ| J["409 Conflict / 403 ELIGIBILITY_NOT_MET theo điều kiện"]
-    I -->|Hợp lệ| K{"Còn suất trống sau khi xét hàng chờ?"}
-    K -->|Còn suất| L["Tạo confirmed; ghi key, payload và confirmed_at"]
-    K -->|Hết suất| Q{"accept_waitlist = true?"}
-    Q -->|Có| M["Tạo waiting; lưu key và payload; trigger thêm queue"]
-    Q -->|Không| R["409 WORKSHOP_FULL; rollback cả promotion thử; FE hỏi consent"]
-    L --> N["Commit; 201 Created (confirmed + thông tin vé)"]
-    M --> O["Commit; 201 Created (waitlisted + vị trí hàng chờ)"]
-    H --> P["FE cập nhật giao diện & tải lại dữ liệu mới nhất"]
-    N --> P
-    O --> P
-```
-
-*Hình 3.4. Luồng xử lý đăng ký, consent vào danh sách chờ và chống trùng giao dịch.*
-
-* **Tương tác người dùng (`UC-06`):** Xác nhận trước khi vào danh sách chờ. POST accept_waitlist=false mặc định; còn suất sau queue thì confirmed, full false trả 409 WORKSHOP_FULL và rollback. Full true tạo waitlisted. Sau FULL người dùng đồng ý vào chờ là thao tác mới với key mới/true. Đã ở queue thì tự đôn theo FIFO khi có suất hợp lệ, không xác nhận lại.
-* **Idempotency:** Lưu idempotency_key và request_accept_waitlist chuẩn hóa khi tạo thành công. Replay known payload khớp trả 200 cùng ID/trạng thái hiện tại kể cả cancelled; payload khác hoặc legacy key thiếu payload trả 409 IDEMPOTENCY_KEY_REUSED. Seed/legacy giữ NULL, không bịa consent. API mới bắt buộc đủ key/payload. Retry timeout cùng key/body, rollback không lưu key; đăng ký lại chủ động dùng key mới.
-* **Mốc thời gian quyết định (`decision_at`):** Sau khi giành được khóa mức dòng trên bản ghi `workshops`, Backend lấy mốc thời gian hiện tại của máy chủ CSDL (`clock_timestamp()`) để đối chiếu hạn đăng ký và giờ bắt đầu, loại bỏ hoàn toàn sai lệch đồng hồ từ phía trình duyệt.
-
-#### 3.4.3. Hủy đăng ký và tự động chuyển suất theo FIFO (`UC-08`, `FR-06`)
-
-```mermaid
-flowchart TD
-    A["POST /registrations/{id}/cancel"] --> B["BE xác thực JWT & quyền sở hữu đăng ký"]
-    B --> C["Transaction: Khóa dòng Workshop & lấy decision_at"]
-    C --> D{"Đăng ký đã ở trạng thái 'cancelled'?"}
-    D -->|Có| E["200 OK: Trả về bản ghi đã hủy (Idempotent)"]
-    D -->|Không| F{"decision_at < starts_at?"}
-    F -->|Không| X["409 CANCELLATION_NOT_ALLOWED"]
-    F -->|Có| G{"Trạng thái hiện tại của đăng ký"}
-    G -->|waiting| H["Cập nhật status = 'cancelled'; Trigger xóa khỏi waiting_list"]
-    G -->|confirmed| I["Cập nhật status = 'cancelled'; Trigger giảm confirmed_count"]
-    I --> J{"Workshop chưa bị hủy & còn người chờ đủ điều kiện trong hàng FIFO?"}
-    J -->|Có| K["Bỏ qua lượt chưa đủ điều kiện và giữ trạng thái waiting; chuyển lượt đủ điều kiện đầu tiên sang confirmed; giữ nguyên ID và ghi confirmed_at"]
-    J -->|Không| L["Giữ nguyên suất trống"]
-    K --> M["Trigger xóa khỏi waiting_list & tăng confirmed_count"]
-    H --> N["Commit giao dịch"]
-    M --> N
-    L --> N
-    N --> O["200 OK: Trả về thông tin hủy của sinh viên; FE tải lại dữ liệu"]
-```
-
-*Hình 3.5. Luồng hủy đăng ký và tự động chuyển suất theo nguyên tắc FIFO.*
-
-* **Quy tắc chuyển suất (`BR-04`, `BR-05`):** Khi một lượt đăng ký `confirmed` bị hủy hợp lệ hoặc khi Ban tổ chức tăng `capacity`, hệ thống xét các lượt đang chờ theo thứ tự `(joined_at ASC, id ASC)`. Các lượt đủ điều kiện lần lượt được chuyển sang `confirmed` cho đến khi hết suất trống hoặc hết người chờ đủ điều kiện. Việc chuyển suất chỉ xảy ra khi workshop chưa bị hủy và chưa bắt đầu. Các lượt chưa đủ điều kiện được bỏ qua trong lần xét hiện tại, giữ nguyên trạng thái `waiting` và thứ tự vào hàng chờ. Sinh viên được chuyển suất giữ nguyên ID đăng ký và được cập nhật `confirmed_at`. Toàn bộ thao tác được thực hiện trong cùng giao dịch.
-* **Tách biệt cổng nhận đăng ký mới và cơ chế chuyển suất:** Việc Ban tổ chức đóng đăng ký thủ công hoặc đã qua hạn chót đăng ký (`registration_closes_at`) chỉ chặn các lượt đăng ký mới. Hệ thống vẫn tự động chuyển người chờ đủ điều kiện khi có lượt hủy hợp lệ hoặc khi sức chứa tăng, với điều kiện workshop chưa bị hủy và chưa bắt đầu.
-* **Hủy sự kiện (`UC-11`, `BR-07`):** Ban tổ chức chỉ được hủy workshop mình phụ trách trước giờ workshop bắt đầu. Khi hủy hợp lệ, hệ thống chuyển trạng thái workshop sang `cancelled` (trạng thái kết thúc), đóng cổng đăng ký, cập nhật toàn bộ lượt đăng ký `confirmed` và `waiting` sang `cancelled` với lý do `workshop_cancelled`, đồng thời không thực hiện chuyển suất FIFO.
-
-#### 3.4.4. Tính nguyên tử và cơ chế bảo vệ toàn vẹn dữ liệu
-
-Hệ thống áp dụng cơ chế phòng thủ đa tầng giữa Backend và PostgreSQL để ngăn chặn tình trạng cấp quá sức chứa (overbooking) hoặc sai lệch thứ tự hàng chờ:
-
-| Cơ chế bảo vệ | Tầng thực thi | Vai trò kỹ thuật |
-| :--- | :--- | :--- |
-| Khóa bi quan mức dòng (`FOR NO KEY UPDATE`) | Backend / RPC | Tuần tự hóa mọi thao tác làm thay đổi suất hoặc trạng thái của cùng một workshop, tránh xung đột đọc–ghi đồng thời. |
-| `registrations_one_active_per_workshop` | PostgreSQL (Partial Unique Index) | Bảo đảm mỗi sinh viên chỉ có tối đa một lượt đăng ký đang hiệu lực (`waiting` hoặc `confirmed`) trên mỗi workshop, đồng thời cho phép lưu nhiều bản ghi `cancelled` trong lịch sử. |
-| `registrations_idempotency_key` | PostgreSQL (Unique Constraint) | Bảo đảm tính duy nhất của bộ `(user_id, workshop_id, idempotency_key)` để chống xử lý lặp giao dịch. |
-| `workshops_confirmed_within_capacity` | PostgreSQL (CHECK Constraint) | Ràng buộc cứng `0 <= confirmed_count <= capacity`; mọi giao dịch làm vượt sức chứa đều bị CSDL từ chối và rollback. |
-| `wms_update_confirmed_count` | PostgreSQL (Trigger) | Tự động cộng/trừ `confirmed_count` trong cùng giao dịch khi trạng thái đăng ký chuyển vào hoặc rời khỏi `confirmed`. |
-| `wms_sync_waiting_list` & `wms_stamp_waiting_list_entry` | PostgreSQL (Trigger) | Tự động thêm mục chờ kèm mốc thời gian máy chủ CSDL khi đăng ký vào trạng thái `waiting` và xóa mục chờ khi chuyển trạng thái. |
-| Row Level Security (RLS) & Grants | PostgreSQL (Security Policy) | Thu hồi toàn bộ quyền truy cập trực tiếp từ `anon` và `authenticated`, chỉ cho phép Backend thao tác qua vai trò dịch vụ được phân quyền giới hạn. |
-
-> **Lưu ý về phân định trách nhiệm xử lý:** Các trigger trong PostgreSQL chỉ tự động duy trì bộ đếm `confirmed_count` và đồng bộ bảng `waiting_list`; các trigger này không tự kiểm tra điều kiện vòng đời workshop (`status = 'published'`, hạn đăng ký) và không tự chọn người để thăng hạng FIFO. Toàn bộ logic kiểm tra điều kiện và thuật toán chọn người đầu hàng chờ được thực thi tập trung trong giao dịch của tầng Backend/RPC.
-
-#### 3.4.5. Xác thực, phân quyền và bảo mật
-
-* **Xác thực đa phương thức (`FR-09`):** Hệ thống sử dụng Supabase Auth làm dịch vụ quản lý phiên. Demo v1 dùng Email/Password, public signup chỉ tạo student; Microsoft OAuth/Azure ở giai đoạn sau khi có cấu hình và kiểm thử, không là gate demo.
-* **Kiểm soát truy cập (`BR-08`, `NFR-05`):** Backend xác minh chữ ký, nhà phát hành (issuer) và thời hạn của JWT ở mọi yêu cầu cần bảo vệ, sau đó ánh xạ `id` sang bảng `public.users` để lấy vai trò tin cậy (`student` hoặc `organizer`). Hệ thống không tin cậy vai trò hoặc `user_id` do client tự truyền lên.
-  * Khách vãng lai (chưa đăng nhập) chỉ được xem danh sách và thông tin công khai của workshop, không được truy cập danh sách người tham gia hay thông tin cá nhân sinh viên.
-  * Sinh viên chỉ được xem và hủy các lượt đăng ký thuộc về chính mình.
-  * Ban tổ chức chỉ được chỉnh sửa, đóng/mở cổng đăng ký, hủy sự kiện, xem roster và xuất báo cáo CSV cho các workshop có `organizer_id` trùng với định danh của mình.
-
-#### 3.4.6. Đồng bộ giao diện, lưu trữ banner, roster và xuất CSV
-
-* **Cơ chế đồng bộ dữ liệu giao diện:** Ngay sau khi thực hiện thành công các thao tác đăng ký, hủy hoặc cập nhật workshop, Frontend tự động tải lại dữ liệu mới nhất từ API. Đối với các màn hình có biến động dữ liệu cao (Danh sách workshop, Chi tiết workshop, Workshop của tôi và Danh sách người tham gia), Frontend áp dụng cơ chế làm mới định kỳ (polling) mỗi **5 giây** khi tab trình duyệt đang mở và tạm dừng khi tab bị ẩn, bảo đảm người dùng nhìn thấy thay đổi từ các phiên khác trong vòng tối đa 10 giây sau khi giao dịch hoàn tất.
-* **Quản lý ảnh banner (`POST /workshops/{id}/banner`):** Hệ thống tiếp nhận tệp ảnh định dạng JPEG, PNG hoặc WebP với dung lượng tối đa **5 MiB**. Backend kiểm tra định dạng thực tế của tệp, tải ảnh lên **Public Bucket** của Supabase Storage theo đường dẫn `workshops/{workshop_id}/{filename}`, sau đó khóa bản ghi workshop để cập nhật `banner_path` và trả về URL công khai tĩnh (`banner_url`). Nếu workshop đã bị hủy hoặc đã bắt đầu tại thời điểm ghi DB, Backend từ chối cập nhật (`409 Conflict`) và thực hiện thao tác bù (compensation) để xóa tệp ảnh vừa tải lên Storage.
-* **Điểm danh và xuất danh sách tham dự (`FR-11`):**
-  * **Điểm danh trực tiếp (giai đoạn sau):** Không có API check-in v1; giữ cột dự phòng NULL. V1 dùng roster và CSV, chưa nghiệm thu check-in online.
-  * **Xuất báo cáo CSV:** Ban tổ chức có thể xuất toàn bộ danh sách sinh viên đã xác nhận tham gia ra tệp CSV chuẩn UTF-8 (`GET /workshops/{id}/registrations/export`). Dữ liệu xuất được lọc theo từ khóa hiện hành, không bị giới hạn phân trang và được xử lý chống tấn công chèn công thức (CSV Formula Injection) bằng cách thêm dấu nháy đơn (`'`) trước các ký tự điều khiển (`=`, `+`, `-`, `@`).
-
----
+- [§5 Kiến trúc và trust boundary](#architecture-decisions): module, identity/actor, backend authorization.
+- [§6 Database Foundation](#database-foundation): Read/Mutation RPC, roles, ACL/RLS, provisioning và migration.
+- [§7 Consistency](#consistency-protocol): atomic mutation, FIFO locks, snapshot và decision_at; [API Contract §6–§9](API_CONTRACT.md) sở hữu lifecycle, admission/promotion, replay, error precedence và AS scenarios.
+- [§8 Frontend/Storage](#frontend-storage): polling, stale responses, banner resolver và compensation, CORS CSV.
+- [Backend README](../backend/README.md#wms-interfaces): Proposed source tree, TS/SQL signatures và shared registry.
 
 ### 3.5. Đáp ứng yêu cầu phi chức năng
 
@@ -671,7 +570,7 @@ FK ghép `(registration_id, workshop_id)` tham chiếu `registrations(id, worksh
 | `registrations_sync_waiting_list` | Thêm mục hàng chờ khi đăng ký chuyển sang `waiting`; xóa mục khi trạng thái thay đổi khỏi `waiting`. |
 | `registrations_update_confirmed_count` | Cập nhật `workshops.confirmed_count` khi lượt vào/ra trạng thái `confirmed` hoặc đổi workshop; thay đổi nguyên tử và chịu CHECK sức chứa. |
 
-RLS được bật trên cả bốn bảng. Thiết kế không cấp quyền trực tiếp cho `public`, `anon` hoặc `authenticated`; quyền bảng và sequence được thu hồi trước, sau đó cấp quyền có giới hạn cho `service_role`. Backend là đường truy cập dữ liệu của ứng dụng: được đọc/ghi `users` và `registrations`; được đọc/xóa workshop và chỉ được thêm/sửa các cột workshop được cấp; chỉ được đọc `waiting_list`, vốn được trigger duy trì. Các hàm trigger không được cấp quyền gọi trực tiếp cho vai trò ứng dụng.
+RLS được bật trên cả bốn bảng; schema hiện hữu thu hồi quyền browser và giữ grants chuyển tiếp `service_role`. Xem [§6 Database Foundation](#database-foundation) cho quyền runtime đích, role owners, ACL/RLS và điều kiện thu hồi grants; không coi grants hiện hữu là mô hình runtime đã nghiệm thu.
 
 #### Quy tắc phối hợp xử lý giữa CSDL và tầng Backend/RPC
 
@@ -681,10 +580,211 @@ RLS được bật trên cả bốn bảng. Thiết kế không cấp quyền tr
 
 ---
 
-## Baseline quyền và trạng thái kiểm chứng ngày 14/12/2026
+## Trạng thái schema và runtime
 
-Người dùng đã chốt phương án, chờ nhóm review. phần quyết định triển khai trong API Contract là nơi ghi bằng chứng/chi tiết chưa xác minh; [API Contract](API_CONTRACT.md) là nguồn HTTP. Backend mutation cốt lõi kể cả create workshop chỉ qua RPC-only với caller runtime riêng; Controller xác thực/map lỗi, routine kiểm tra lại actor/owner, khóa workshop hiện hữu trước decision_at và giữ transaction nguyên tử. Không RETURN lỗi sau DML rồi commit; AS-26 cần rollback thật. Trigger chỉ đồng bộ counter/queue. Transport custom role và RLS/read/EXECUTE chưa chứng minh, không fallback direct DML/service_role, giữ grants chuyển tiếp đến khi replacement routine đã test.
+Schema/migrations hiện hữu vẫn có grants chuyển tiếp cho `service_role`; đây là trạng thái implementation cũ, không phải quyền runtime đích. Kiến trúc RPC-only tại §5–§7 yêu cầu migration Foundation và kiểm chứng replacement trước khi retire grants. Không fallback service_role để chạy nghiệp vụ. Timestamp/history CHECK chưa bổ sung; cần inventory và review clock regression policy.
 
-Auth demo Email/Password cho public signup student, OAuth sau demo; email từ Auth server và trạng thái verified dựa cấu hình confirmation thực tế. V1 roster/CSV, không API check-in. Eligibility dùng parser chung và fixture quản trị; snapshot khi promotion đọc hồ sơ/cập nhật đồng thời cần xác định ở issue triển khai, không thêm job. New API registration lưu key/payload, legacy thiếu payload giữ NULL/replay 409. Bigint phải giữ chính xác trước parse JSON number ở biên transport.
+<a id="architecture-decisions"></a>
+## 5. Kiến trúc được duyệt và ranh giới tin cậy
 
-Timestamp/history CHECK chưa bổ sung khi chưa inventory/review clock regression policy. Schema mới bổ sung payload, không reset DB hoặc đổi grants. Các mô tả module/RPC là nghĩa vụ triển khai tương lai, chưa có bằng chứng runtime.
+Approved = quyết định được người phụ trách dự án duyệt; không đồng nghĩa cả nhóm đã duyệt. Proposed = tên/chữ ký/phân công cần cross-review. Implemented = có mã/migration trong commit xác định. Verified = có bằng chứng chạy đúng môi trường/role. Không suy ra Verified từ Approved hoặc merged. HTTP/business semantics và AS IDs chỉ được định nghĩa tại [API Contract](API_CONTRACT.md); migrations là implementation tái hiện được, schema.sql là snapshot cần kiểm tra drift. Khi có xung đột phải ghi section/Decision ID và giải quyết qua review, không tự đổi quyết định.
+
+## 2. System architecture
+
+```mermaid
+flowchart TD
+  U[Guest / Student / Organizer] --> FE[React + TypeScript frontend]
+  FE -->|Auth SDK| AUTH[Supabase Auth]
+  FE -->|REST + Bearer JWT| BE[Express modular monolith]
+  BE -->|Verify token| AUTH
+  BE -->|Banner file operations| STORAGE[Supabase Storage]
+  BE --> POOL[Shared pg.Pool - wms_app_runtime]
+  POOL -->|EXECUTE| READ[wms Read RPC - wms_read_owner]
+  POOL -->|EXECUTE| WRITE[wms Mutation RPC - wms_mutation_owner]
+  READ --> INTERNAL[Internal projections / helpers / RLS]
+  WRITE --> INTERNAL
+  INTERNAL --> DB[public tables / constraints / triggers]
+```
+
+- Một Express backend, một PostgreSQL DB; frontend chỉ dùng Supabase Auth SDK cho Auth, business data qua Express. Storage thao tác phía backend theo contract.
+- Backend là trust boundary xác minh identity và HTTP authorization; DB routine kiểm tra lại role/ownership, invariant và giới hạn projection. PostgreSQL không tự xác minh JWT khi sử dụng explicit actor parameter.
+- Runtime credential bị lộ hoặc arbitrary SQL execution ở backend vẫn có thể bị dùng để gọi routine với UUID khác. Thiết kế này không nhằm cô lập actor khi backend đã bị chiếm quyền. Giảm rủi ro bằng parameterization, secret isolation, least privilege, audit và hạn chế surface RPC.
+- Không bổ sung OAuth, QR/check-in, notification, direct client business Data API, WebSocket, microservices hay job promotion độc lập trong v1.
+
+| ID | Quyết định |
+|---|---|
+| A1-D01 | Supabase Auth là Identity Provider duy nhất. |
+| A1-D02 | Backend xác minh access token cho các request cần authentication. |
+| A1-D03 | Application role lấy từ public.users, không lấy từ metadata do client tự sửa. |
+| A1-D04 | Frontend role guard chỉ phục vụ UI/UX, không phải security boundary. |
+| A1-D05 | Backend chịu trách nhiệm authentication, role guard và ownership guard theo HTTP precedence. |
+| A1-D06 | Database kiểm tra lại quyền trong business mutation RPC. |
+| A3-D01 | Sử dụng wms_app_runtime làm database login của Express. |
+| A3-D02 | Backend xây dựng VerifiedIdentity và ActorContext theo request. |
+| A3-D03 | Truyền verified actor ID rõ ràng bằng parameterized SQL/RPC. |
+| A3-D04 | Database routine tra lại application role và ownership từ nguồn tin cậy. |
+| A3-D05 | Không lưu identity người dùng trong session context dùng chung của PostgreSQL pool. |
+| A3-D06 | Không fallback sang owner/admin/service-role để vượt quyền database nghiệp vụ. |
+| A5-D01 | Sử dụng Modular Monolith kết hợp Layered Architecture, một Express backend và một PostgreSQL database. |
+| A5-D02 | Tổ chức module theo nghiệp vụ; phân biệt trách nhiệm Router, Middleware, Controller, Service, Repository và Database RPC. |
+| A5-D03 | Dùng chung ActorContext, VerifiedIdentity, API response types, ID validators và pagination validators. |
+| A5-D04 | Dùng chung database error mapping registry; không để từng module tự định nghĩa error contract. |
+| A5-D05 | Dependency injection bằng factory functions; một database pool dùng chung mỗi tiến trình, quản lý vòng đời tại composition root. |
+| A5-D06 | Kế thừa prepareApiRequest và API router của #6; kiểm thử đầy đủ middleware coverage và HTTP error precedence. |
+| A5-D07 | Repository là tầng gọi business SQL/RPC; controller và frontend không truy cập trực tiếp database nghiệp vụ. |
+| A5-D08 | Phân chia source ownership theo module và thống nhất shared interfaces trước khi triển khai song song. |
+| A5-D09 | Tích hợp sớm Database Foundation migration, chuẩn hóa schema, roles, grants và interface của shared SQL helpers. |
+
+| ID | Quyết định |
+|---|---|
+| R-D01 | Cập nhật trạng thái PR #20/#6/#21 và bổ sung PAYLOAD_TOO_LARGE vào frontend API types. |
+| R-D07 | Giữ db.query() hiện tại; single-call RPC mặc định; read STABLE/snapshot-safe, mutation VOLATILE; chưa thêm withClient. |
+
+Các interfaces module, actor types, route composition, RPC inventory và error registry được sở hữu tại [backend README](../backend/README.md#wms-interfaces). Checklist freeze/phân công ở [Proposal](PROPOSAL.md#wms-delivery).
+
+<a id="database-foundation"></a>
+## 6. Database Foundation và quyền truy cập
+
+| ID | Quyết định |
+|---|---|
+| A2-D01 | Backend đọc dữ liệu nghiệp vụ thông qua Read RPC; không cấp direct SELECT trên bảng nghiệp vụ cho wms_app_runtime. |
+| A2-D02 | Public Read RPC không cần actor ID; protected Read RPC nhận verified actor ID và kiểm tra lại quyền. |
+| A2-D03 | Sử dụng schema wms cho business routines; giữ các bảng hiện tại trong public. |
+| A2-D04 | Views và SQL helpers được dùng nội bộ để chia sẻ projection, counts và các query logic. |
+| A2-D05 | Read routines chỉ trả dữ liệu đúng phạm vi actor và field projection; GET không có business side effect. |
+| A2-D06 | Các thành phần trong cùng một read response phải phản ánh cùng một snapshot. |
+| A2-D07 | Email trong roster/export lấy từ nguồn Supabase Auth tin cậy; kiểm chứng cơ chế đọc giới hạn trước khi triển khai. |
+| A4-D01 | Mọi core business mutation sử dụng atomic PostgreSQL RPC; runtime không có direct DML. |
+| A4-D02 | Tách wms_read_owner và wms_mutation_owner thành NOLOGIN roles có quyền tối thiểu, không BYPASSRLS và không sở hữu bảng nghiệp vụ. |
+| A4-D03 | Sử dụng SECURITY DEFINER có kiểm soát; an toàn search_path, explicit grants, revoke PUBLIC EXECUTE và ngăn SET ROLE trái phép. |
+| A4-D04 | RLS giới hạn quyền của database roles; business routines chịu trách nhiệm actor-level authorization theo explicit actor parameter. |
+| A4-D05 | Các mutation trên workshop hiện hữu dùng chung lock protocol và decision_at theo API Contract. |
+| A4-D06 | FIFO promotion và eligibility logic sử dụng internal helpers chung; không expose helper mutation cho runtime. |
+| A4-D07 | Business failure cần rollback sử dụng database exception; backend dùng error mapping registry chung. |
+| A4-D08 | Tái sử dụng triggers hiện có, không cập nhật queue/counter trùng lặp. |
+| A4-D09 | Chỉ thu hồi grants chuyển tiếp khi cơ chế thay thế đã được kiểm thử positive/negative trên Supabase test. |
+| A4-D10 | Storage upload và DB mutation tuân thủ quy trình compensation của API Contract. |
+
+| ID | Quyết định |
+|---|---|
+| R-D04 | Triển khai trusted Auth profile provisioning trigger, rollback AS-33 và trusted backfill. |
+| R-D05 | Ưu tiên Auth provisioning owner riêng, NOLOGIN và quyền tối thiểu, nếu PoC khả thi. |
+| R-D08 | Giới hạn column-level INSERT/UPDATE grants, không cấp quyền sửa confirmed_count cho mutation owner. |
+
+### 5.1. Target roles and access matrix
+
+| Capability | wms_app_runtime | wms_read_owner | wms_mutation_owner | Migration administrator |
+|---|---|---|---|---|
+| LOGIN | Yes | No | No | Admin channel only |
+| SELECT base WMS tables | No | Required subset | Required subset | Maintenance |
+| INSERT/UPDATE/DELETE | No | No | Column-level INSERT/UPDATE allowlist; DELETE only if required | Maintenance |
+| Direct INSERT/UPDATE workshops.confirmed_count | No | No | No | Controlled maintenance only; counter trigger updates in normal operations |
+| TRUNCATE | No | No | No | Maintenance only |
+| BYPASSRLS / superuser | No | No | No | Not used by app |
+| Ownership of base tables | No | No | No | Controlled schema owner |
+| EXECUTE exposed read RPC | Explicit grants | As required | As required | Deploy |
+| EXECUTE exposed mutation RPC | Explicit grants | No (unless separately justified; default deny) | As required | Deploy |
+| EXECUTE internal mutating helpers | No | No | As required | Deploy |
+| ALTER/CREATE business objects | No | No runtime access | No runtime access | Deploy |
+| SET ROLE to privileged roles | No | No | No | Authorized deployment only |
+
+Function owners own their respective routines (and may have intrinsic owner capabilities on those routines); no login and no runtime membership/SET ROLE path to them. `wms` schema owned by deployment role, `USAGE` granted to required roles only. Avoid exposing `wms` schema in public Data API. Runtime role no CREATE in `wms` or other schemas that could affect resolution; evaluate inherited/default grants, including PUBLIC, role membership, sequences and database TEMP capabilities. Admin must have required privileges to deploy and transfer ownership; verify actual Supabase restrictions rather than assume self-hosted superuser capabilities. Passwords out of migrations; provision runtime login secret via secure admin channel; migrations idempotent or fail explicitly when role exists with wrong attributes. Do not silently skip permission failures.
+
+### 5.2. RLS and SECURITY DEFINER
+
+- RLS remains enabled on users/workshops/registrations/waiting_list. Role-specific policies for actual routine owners and necessary commands; mutation policies include suitable USING/WITH CHECK; avoid blanket policies for runtime or browser roles. Read-owner policy can be `USING (true)` for a necessary table only if owner is non-login, limited by grants, and all exposed routines enforce actor scope and field projection. This is role-level gating, not per-actor RLS.
+- SECURITY DEFINER requires safe `search_path` (prefer empty and fully qualified objects), no unsafe dynamic SQL, owner privileges minimized, revoke PUBLIC EXECUTE in same migration transaction, explicit grant by signature. Audit default ACL for future functions; audit dependencies and effective privileges of trigger owners as well as direct function owners. PostgreSQL function owner need not own base tables or bypass RLS.
+- R-D08: cấp column-level INSERT/UPDATE trên `public.workshops` cho mutation owner theo nhu cầu từng operation; không cấp table-wide INSERT/UPDATE, không bao gồm `confirmed_count` (INSERT dùng DEFAULT 0). Kiểm tra effective grants/inheritance/PUBLIC không vô hiệu hóa giới hạn. Audit owner/quyền/RLS của trigger `wms_update_confirmed_count` và `wms_sync_waiting_list`; trigger cần quyền cập nhật đúng cột/bảng, không cấp EXECUTE trực tiếp cho runtime. Test dưới mutation owner: direct counter INSERT/UPDATE bị từ chối, business RPC hợp lệ vẫn cập nhật queue/counter qua trigger. Các grant rộng hoặc đường gọi helper tùy ý không được dùng để né giới hạn.
+- Read helper shared by both owners must not allow read owner to reach mutation path; avoid accidental escalation via nested SECURITY DEFINER functions. Do not grant runtime access to unrestricted helper/view or public execute on mutating routine. Guard routines must accept verified actor and only return minimal information authorized by contract.
+- Verify real DB connection transport (direct/Supabase pooler mode, credentials, TLS, role identity and PostgreSQL version) in test. Existing `onConnect` runtime login check in #20 is useful but not enough to prove all effective permissions.
+
+### 5.3. Auth email projection (blocking PoC for #9)
+
+Roster `StudentSummary.email` and CSV q filtering require trusted Auth email and same-snapshot filtering, total, pagination. Proposed approach: minimal UUID/email projection from `auth.users` through audited grants/view/routine available only to trusted read owner. Never grant runtime access to `auth.users`, password hash or full Auth records. Check Supabase managed schema restrictions and RLS under actual owner. Verify email non-null assumptions and lifecycle. If projection is not feasible, stop and propose an alternative (e.g. trusted synchronized minimal email projection with consistency proof); do not silently implement N+1 Auth Admin calls and claim same snapshot/filter semantics. Service-role client permitted for verified Auth and Storage operations, not bypassing WMS database access boundary.
+
+### 5.4. Migration stages
+
+1. Inventory existing applied migrations, role/grant attributes, triggers, ACLs and schema snapshot; identify drift. Capture sanitized evidence, never secrets.
+2. Add a reviewed foundation migration: schema wms, owner roles, minimal table/sequence privileges and RLS policies for owners as needed, default ACL, shared error catalog and helper contracts. Keep runtime credentials out of SQL repo. Runtime no direct business table SELECT/DML throughout.
+3. Prove one public read, one protected read/profile lookup and an authorized test mutation or first real business RPC in test using actual runtime login; test negative privileges, owner RLS, role switching and projection. Test-only fixtures/routines must not become public production APIs.
+4. Integrate business routines incrementally by owning issue. Assign a unique ordered migration timestamp to each; avoid changing previously applied migration files or duplicating shared definitions. Update `database/schema.sql` snapshot consistently with migration changes; validate clean install and upgrade from baseline. Shared helper signature changes require coordinated review.
+5. Retire transitional service_role grants only once corresponding replacements are tested and no trusted flow still requires them. Keep Auth/Storage functionality; verify no runtime fallback. Re-run permissions, schema and E2E regression. Rollout/rollback plan must not reintroduce direct business access or discard registration history.
+
+Foundation is a proposed distinct work package, not an existing Issue or merged implementation. Prefer one small cross-cutting Issue/PR with explicit owner and reviewer instead of duplicating role setup in #3/#11; if no new Issue is desired, define a shared foundation subtask with one owner and independent pre-merge gate. Do not make Sprint 1 depend on all of #11 (which is itself blocked by #7).
+
+### 5.5. Auth profile provisioning (R-D04/R-D05)
+
+- Inventory trigger/routine trên DB test trước khi tạo; `database/schema.sql` tại lượt review chưa có trigger signup. Không tạo trigger trùng hoặc sửa migration đã áp dụng.
+- Foundation cung cấp migration `AFTER INSERT ON auth.users` (`on_auth_user_created`, tên đề xuất) và function `SECURITY DEFINER SET search_path = ''`; fully qualified objects, revoke PUBLIC EXECUTE, không expose cho runtime/browser. `public.users.id = NEW.id`; `full_name` từ `raw_user_meta_data->>'display_name'` đã trim/validate 1–100 code points, fallback tên an toàn nếu thiếu/sai; role hard-code `student`, không tin metadata về role/MSSV/khoa. Không ghi đè role/profile tin cậy. Provisioning idempotent; xử lý conflict theo đúng UUID, không nuốt lỗi khác.
+- Ưu tiên owner `wms_auth_provision_owner` NOLOGIN, NOBYPASSRLS, không sở hữu bảng, chỉ quyền tạo profile cần thiết (grant theo cột/policy; không cấp quyền đổi role của profile đã tồn tại hoặc quản lý workshop/registration). Đây là owner chuyên biệt bổ sung có điều kiện PoC, không thay đổi ba role business đã duyệt. Nếu managed Supabase không hỗ trợ, dừng và review thiết kế quyền tối thiểu thay thế; không tự dùng admin cho runtime. Kiểm chứng trigger thực thi trong Auth flow thực tế, owner và RLS phù hợp.
+- AS-33: lỗi provisioning phải rollback signup đồng giao dịch, không tạo identity/profile một phần; không catch rồi trả success. #3 kiểm thử signup thành công, metadata giả role, thiếu/invalid display_name, email confirmation theo cấu hình, profile thiếu 403 và lỗi trigger. Trusted backfill qua migration/admin channel được review, không nhận quyền từ client; giữ profile/role đã có, không tự nâng organizer. #7 nghiệm thu FE–BE–DB.
+
+<a id="consistency-protocol"></a>
+## 7. Consistency, snapshot và transaction protocol
+
+| ID | Quyết định |
+|---|---|
+| A6-D01 | Duy trì database invariants bằng constraints, triggers, atomic RPC và giao thức khóa chung. |
+| A6-D02 | Phân biệt admission gate và promotion gate; FIFO dựa trên joined_at ASC, id ASC và eligibility. |
+| A6-D03 | Dùng decision_at từ DB sau workshop lock; rollback nếu clock regression làm vi phạm timestamp invariants. |
+| A6-D04 | Read response sử dụng cùng snapshot và mốc thời gian đọc; ưu tiên một SQL statement thống nhất. |
+| A6-D05 | Queue rank tính trên toàn active queue trước filter và pagination; chia sẻ projection và logic tính toán. |
+| A6-D06 | Kiểm tra lại eligibility trong transaction, thống nhất giao thức khóa khi đọc và cập nhật profile đồng thời. |
+| A6-D07 | Idempotency key gắn với một registration intent; retry giữ nguyên key/payload và không tạo thêm mutation trái contract. |
+| A6-D08 | Polling 5 giây khi tab hiển thị, mục tiêu cập nhật 10 giây; refetch sau mutation, chống stale response và cache leakage; không thêm realtime transport v1. |
+| A6-D09 | Pessimistic Update cho registration/FIFO; UI dựa vào kết quả server và nghiệm thu qua unit, HTTP, DB, E2E và concurrency tests. |
+
+| ID | Quyết định |
+|---|---|
+| R-D09 | Ưu tiên FOR NO KEY UPDATE làm workshop lock mode sau khi kiểm chứng trigger/lock compatibility. |
+| R-D10 | Ưu tiên JSONB cho business RPC, typed rows cho CSV; bigint ID phải là text trước JSON serialization. |
+
+### 6.1. Mutation transaction protocol
+
+R-D07: keep existing `db.query()`/`close()`; use one parameterized call to a VOLATILE atomic mutation function. PostgreSQL implicit transaction suffices for that statement. HTTP auth/lookup guards may require separate read RPC calls; final business RPC rechecks rights. No `withClient` added by default. Only if a reviewed use case requires an outer transaction, all operations must use the same checked-out client, commit before returning success, rollback/release on failure. No multi-call `pool.query` transaction. No network calls to Auth/Storage while holding workshop lock.
+
+1. Identify verified actor and resource, validate HTTP precedence; DB independently rechecks actor/role/owner and resource existence. For existing workshop, obtain the agreed row lock before registration/queue locks. For cancel by registration ID, resolve workshop without locking registration first; re-read/validate under workshop lock. All competing mutations use same lock protocol; prefer FOR NO KEY UPDATE (R-D09) after validating actual trigger/FK/grants and profile lock compatibility; do not claim deadlock freedom from lock mode alone. The existing counter trigger explicitly uses FOR NO KEY UPDATE for two-workshop lock ordering; its other UPDATE paths also need compatibility testing. Lock multiple resources in deterministic order if ever required.
+2. Capture `decision_at = clock_timestamp()` once after workshop lock; create uses DB time without preexisting row lock. Use for lifecycle and registration timestamps. Do not use `now()`/client clock for cutoff after waiting on a lock. Recheck mutable data under the lock, including role, ownership, profile eligibility, capacity.
+3. Registration replay precedes lifecycle/gate checks after valid actor/role/resource/media/body/header and lock. Known matching successful key returns current Registration (200); unknown legacy payload or different payload -> 409. New key: cancelled -> started -> already active -> before opens -> deadline -> manual closed -> eligibility -> serve old eligible queue -> allocate or waitlist consent/FULL. See [API Contract](API_CONTRACT.md) for endpoint-specific precedence.
+4. Shared promotion helper uses same transaction/decision_at, checks promotion gate and eligibility, skips ineligible while preserving queue/rank. Manual closed and passed deadline block new admission, not eligible promotion before start. Cancelled/started never promote. Capacity increase promotes to available capacity, decrease below confirmed count fails. No standalone promotion API/job.
+5. Mutate registration status; existing triggers sync waiting_list and confirmed_count. Do not duplicate counter/queue writes in RPC. Maintain existing constraints/partial unique indexes and FK relationships. Event cancel cancels all active registrations without promotion. Repeat event/student cancellation returns previous state without repeat mutation, including after start per contract.
+6. Return reviewed response projection (prefer JSONB + text IDs per R-D10); ensure timestamp ordering and bigint string transport. If clock regression violates history constraints, raise and rollback; do not fabricate timestamp. `joined_at` remains trigger-generated FIFO timestamp with id tie-breaker; no guarantee of HTTP arrival order. For business failure after tentative promotion, raise exception and rollback entire statement (AS-26). Unexpected error maps generic 500; no partial commit.
+
+### 6.3. Read snapshot protocol
+
+- R-D07: default single-call Read RPC with read-only STABLE semantics and a consistent SQL projection for permission checks, filter, pagination, count and rank. A single outer SELECT does not by itself ensure one snapshot: VOLATILE functions can take fresh snapshots for internal SQL queries at READ COMMITTED. Audit nested helpers/volatility; use one shared DB `read_at` (e.g. statement_timestamp()) for effective availability. No withClient by default; if truly required, separately review a read-only REPEATABLE READ outer transaction with one checked-out client. Mutation functions remain VOLATILE and observe current transaction state. For separate authorization lookup, final read routine still checks scope in same snapshot as projection. Test under concurrent promotion and status changes.
+- Compute full active queue rank (joined_at,id) before search, status filtering or page slicing. Total after filter, before page; out-of-range page still returns actual total and data=[]; avoid window count only on paginated rows losing total for empty page. All sorts deterministic. Public response excludes private fields; roster only allowed student summary; export all matching confirmed rows without page/limit.
+- Do not assume independent HTTP requests see identical DB snapshot. UI may observe commits at different times; correctness target is consistency per response and bounded refresh under normal conditions.
+
+Idempotency intent, consent normalization, replay precedence và rollback AS-26 theo [API Contract §6–§9](API_CONTRACT.md); không có promotion job/API riêng. INV-01–10 và regression evidence ở tài liệu kiểm thử.
+
+<a id="frontend-storage"></a>
+## 8. Frontend lifecycle và Storage adapter
+
+| ID | Quyết định |
+|---|---|
+| R-D03 | Giữ plain React hooks + useVisibilityPolling + AbortController/generation guard; không thêm thư viện server state trong v1. |
+| R-D06 | DB lưu banner_path; backend dùng shared getPublicUrl resolver; public-read banner bucket sau khi xác nhận cấu hình. |
+| R-D11 | Bổ sung CORS exposedHeaders: Content-Disposition và regression test trong #9/shared foundation. |
+
+### 6.5. Storage compensation
+
+Validate file (actual content + MIME, 5 MiB; JPEG/PNG/WebP) and authorization; upload server-generated unique path outside transaction; call `set_workshop_banner` under same workshop lock and lifecycle checks; return only after commit. On confirmed rollback, cleanup newly uploaded unreferenced object; if commit uncertain, re-read trusted reference before delete; never delete current referenced object. Track cleanup failure for controlled retry; no unapproved background feature. Keep old banner on failure; cleanup previous file after confirmed replacement only if reference safety is proven. R-D06: DB stores relative object key `banner_path` (NULL if absent), not full URL; `set_workshop_banner` accepts trusted server-generated path. Backend shared `resolveBannerUrl(path)` must short-circuit null/empty input before touching the SDK (e.g. `if (!path) return null;`) and otherwise return SDK `supabase.banners.getPublicUrl(path).data.publicUrl`; apply to all HTTP Workshop/WorkshopSummary projections, including nested workshop. Prefer public-read bucket dedicated to banners only after POC-06 confirms configuration; anyone with URL can read, no PII; writes/deletes restricted to trusted server. `getPublicUrl` does not prove existence or public access. Use unique key, never overwrite current object; no unverified URL concatenation or client path. Verify path encoding, public access, storage compensation and old/new reference safety. If bucket configuration fails, review alternative before shipping.
+
+## 7. Frontend integration contract
+
+- Existing frontend auth/session and API transport centralized; bearer access token, optional token on public reads, idempotency header. Strict API models (`snake_case`, bigint string, timestamp UTC), no business Data API. UI states do not grant permission. Handle 401/403 according to provider/contract, do not expose secrets.
+- R-D03: plain React hooks + existing `frontend/src/hooks/useVisibilityPolling.ts` + `AbortController`/`abortRef` and request generation guard. No TanStack Query/Redux/new server-state library in v1. Query identity includes resource, filters/page, auth scope/user ID where protected. Abort obsolete requests on route/filter/account change/unmount; also ignore responses/errors/finally from stale generations even if abort is ineffective. On logout/account switch (#3), reset private state immediately, invalidate generation, abort requests; old response must never populate new account state. Avoid cancelling a valid in-flight request on every polling tick: coalesce/skip duplicate polls, schedule next refresh or bounded retry; mutation refetch supersedes obsolete reads. Reviewer follow-up explicitly confirms FE will add `PAYLOAD_TOO_LARGE` and polling coalescing in the corresponding FE turn under R-D01/R-D03. Test slow requests, out-of-order responses and cross-account change. Protected roster/export private, no-store; ensure freshness for poll/refetch. Avoid overlapping duplicate requests and excessive polling; no WebSocket/SSE/Realtime in v1.
+- Poll 5s while visible for workshop list/detail, My Workshops, organizer roster; pause hidden, refetch on visible/return and successful mutation. Measure commit-to-visible <=10s in normal network; not a hard guarantee during outage/background tab. Error states and retry backoff must not falsely show success. Organizer list polling optional proposal, not baseline requirement.
+- Pessimistic updates for registration/FIFO; show pending, prevent duplicate submit, use server-confirmed ticket/rank/capacity; don't fabricate rank or slot count.
+
+| Mutation | Invalidate / refetch in current session (where present) |
+|---|---|
+| create/edit/banner | list, detail, organizer list |
+| close/open | list, detail, organizer list |
+| event cancel | list, detail, organizer list, related registration/roster |
+| register/cancel registration | list, detail, My Workshops, related roster |
+
+R-D01: add `PAYLOAD_TOO_LARGE` to FE `ApiErrorCode`, preserve unknown error fallback. R-D11: add `exposedHeaders: ["Content-Disposition"]` to backend CORS in #9 or shared foundation, preserve allowed origin/headers; HTTP regression checks `Access-Control-Expose-Headers`, browser cross-origin download verifies readable filename and fallback `attendance.csv`. Do not reopen #6.
+
+Other sessions update via polling; do not expose private roster to student just because invalidation list includes roster. Follow API Contract CSV escaping/CRLF/UTF-8/no BOM, formula injection protection, full confirmed export and safe filename; no XLSX expansion without approval.
