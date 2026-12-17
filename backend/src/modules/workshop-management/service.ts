@@ -8,7 +8,7 @@ import {
 } from "./repository.js";
 import { newBannerPath, type BannerFile } from "./banner.js";
 export interface BannerStorage {
-  upload(path: string, file: BannerFile): Promise<void>;
+  upload(path: string, file: BannerFile, signal?: AbortSignal): Promise<void>;
   remove(path: string): Promise<void>;
   publicUrl(path: string | null): string | null;
 }
@@ -45,13 +45,18 @@ export function createWorkshopService(
         throw error;
       }
     },
-    async banner(actor: string, workshop: string, file: BannerFile) {
+    async banner(actor: string, workshop: string, file: BannerFile, signal?: AbortSignal) {
+      if (signal?.aborted) throw new ApiError(500, "INTERNAL_ERROR", "Yêu cầu đã ngắt.");
       const path = newBannerPath(workshop, file);
       try {
-        await storage.upload(path, file);
+        await storage.upload(path, file, signal);
       } catch {
         recordCleanup({ path, reason: "upload-uncertain" });
         throw new ApiError(500, "INTERNAL_ERROR", "Không thể tải ảnh.");
+      }
+      if (signal?.aborted) {
+        recordCleanup({ path, reason: "upload-uncertain" });
+        throw new ApiError(500, "INTERNAL_ERROR", "Yêu cầu đã ngắt sau khi tải ảnh.");
       }
       let row: WorkshopRow;
       try {

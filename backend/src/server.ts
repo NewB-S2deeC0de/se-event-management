@@ -1,3 +1,4 @@
+import { abortActiveTransports } from "./shared/transport/fetch.js";
 import { createApp } from "./app.js";
 import { createIssue3App } from "./application.js";
 import { createDatabase } from "./config/db.js";
@@ -38,6 +39,7 @@ let closing = false;
 async function shutdown() {
   if (closing) return;
   closing = true;
+  abortActiveTransports();
   const deadline = setTimeout(() => {
     server.closeAllConnections();
     process.exitCode = 1;

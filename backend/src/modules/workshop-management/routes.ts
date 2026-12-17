@@ -48,6 +48,7 @@ export function workshopRoutes(
             response.locals.actor.userId,
             response.locals.workshopId,
             response.locals.banner,
+            response.locals.bannerSignal,
           );
           response.status(201).json({ data });
         }),

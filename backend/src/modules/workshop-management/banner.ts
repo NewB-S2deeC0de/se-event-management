@@ -1,3 +1,4 @@
+import { readBoundedBody, closeIncomplete } from "../../shared/transport/body.js";
 import { validateImage } from "./imageValidation.js";
 import { bannerRequestBudget } from "../../shared/resources/bannerBudget.js";
 import type { RequestHandler } from "express";
@@ -29,6 +30,7 @@ export async function inspectBanner(
 async function readBanner(
   req: Parameters<RequestHandler>[0],
   res: Parameters<RequestHandler>[1],
+  bounds?: Parameters<typeof readBoundedBody>[3],
 ) {
   if (!req.is("multipart/form-data"))
     throw new ApiError(
@@ -36,19 +38,9 @@ async function readBanner(
       "UNSUPPORTED_MEDIA_TYPE",
       "Yêu cầu multipart/form-data.",
     );
-  const buffers: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > MAX_BANNER_BYTES + 65536) {
-      req.resume();
-      throw new ApiError(413, "FILE_TOO_LARGE", "Ảnh tối đa 5 MiB.");
-    }
-    buffers.push(Buffer.from(chunk));
-  }
+  const body = await readBoundedBody(req, res, MAX_BANNER_BYTES + 65536, bounds);
   let form: FormData;
   try {
-    const body = Buffer.concat(buffers);
     form = await new Response(new Uint8Array(body), {
       headers: { "Content-Type": req.get("Content-Type")! },
     }).formData();
@@ -85,6 +77,7 @@ export function withBannerInput(
     req: Parameters<RequestHandler>[0],
     res: Parameters<RequestHandler>[1],
   ) => Promise<void>,
+  bounds?: Parameters<typeof readBoundedBody>[3],
 ): RequestHandler {
   return async (req, res) => {
     const controller = new AbortController();
@@ -95,16 +88,18 @@ export function withBannerInput(
     res.once("close", closed);
     try {
       await bannerRequestBudget.run(async () => {
-        await readBanner(req, res);
+        await readBanner(req, res, bounds);
         if (controller.signal.aborted)
           throw new ApiError(500, "INTERNAL_ERROR", "Yêu cầu đã ngắt.");
+        res.locals.bannerSignal = controller.signal;
         await handler(req, res);
       }, controller.signal);
     } catch (error) {
-      req.resume();
+      closeIncomplete(req, res);
       throw error;
     } finally {
       delete res.locals.banner;
+      delete res.locals.bannerSignal;
       req.removeListener("aborted", closed);
       res.removeListener("close", closed);
     }
