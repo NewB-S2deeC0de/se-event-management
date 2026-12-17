@@ -64,6 +64,7 @@ async function page(base = root) {
   const ws = new WebSocket(info.webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener("open", r, { once: true }));
   let seq = 0;
+  const loaded = new Set();
   const tasks = new Map();
   const call = (method, params = {}) =>
     new Promise((resolve, reject) => {
@@ -81,6 +82,7 @@ async function page(base = root) {
       }
       return;
     }
+    if (m.method === "Page.lifecycleEvent" && m.params.name === "load") loaded.add(m.params.loaderId);
     if (m.method === "Runtime.exceptionThrown")
       errors.push(m.params.exceptionDetails.text);
     if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") {
@@ -284,7 +286,7 @@ async function page(base = root) {
       returnByValue: true,
       awaitPromise: true,
     });
-    if (r.exceptionDetails) throw Error(r.exceptionDetails.text);
+    if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
   const until = async (expression) => {
@@ -300,8 +302,11 @@ async function page(base = root) {
     );
   };
   const goto = async (path) => {
-    await call("Page.navigate", { url: base + path });
-    await until('document.readyState==="complete"');
+    const navigation = await call("Page.navigate", { url: base + path });
+    assert.equal(navigation.errorText, undefined);
+    for (let i = 0; i < 160 && !loaded.has(navigation.loaderId); i++)
+      await new Promise(r => setTimeout(r, 50));
+    assert.ok(loaded.has(navigation.loaderId), "new document load must finish");
   };
   const click = async (text) =>
     evaluate(
@@ -312,6 +317,7 @@ async function page(base = root) {
       `(()=>{const el=document.querySelector('[name="${name}"]');const prototype=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:el.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));})()`,
     );
   await call("Page.enable");
+  await call("Page.setLifecycleEventsEnabled", { enabled: true });
   await call("Runtime.enable");
   await call("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   return {
@@ -345,25 +351,25 @@ try {
   assert.equal(state.registrations,0);
   await login(p); await p.until('document.body.innerText.includes("Actor A")');
   await p.goto('/workshops/101'); await p.until('document.body.innerText.includes("Public details")');
-  await p.click('Đăng ký tham gia');
+  await p.until(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Đăng ký tham gia'&&!b.disabled)`);await p.click('Đăng ký tham gia');
   await p.until('document.body.innerText.includes("PRIVATE-A-TICKET")');
   // R25-06 SPA resource transitions, including a transport deliberately ignoring abort.
   await p.goto('/workshops/101'); await p.until('document.body.innerText.includes("Public details")');
   await p.evaluate(`window.__fetch=window.fetch;window.fetch=(url,opts)=>window.__fetch(url,String(url).includes('/registrations')?{...opts,signal:undefined}:opts)`);
   state.registrationMode='hold';
-  await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("Đang xử lý")');
+  await p.until(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Đăng ký tham gia'&&!b.disabled)`);await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("Đang xử lý")');
   await p.evaluate(`history.pushState({},'', '/workshops/102');dispatchEvent(new PopStateEvent('popstate'))`);
   await p.until('document.body.innerText.includes("Chi tiết #102")');
-  state.registrationMode='ok';await p.click('Đăng ký tham gia');
+  state.registrationMode='ok';await p.until(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Đăng ký tham gia'&&!b.disabled)`);await p.click('Đăng ký tham gia');
   await p.until('document.body.innerText.includes("PRIVATE-B-TICKET")');
   for(const send of heldRegistrations.splice(0)) await send();
   assert.equal(await p.evaluate('document.body.innerText.includes("PRIVATE-A-TICKET")'),false);
   await p.evaluate(`history.pushState({},'', '/workshops/101');dispatchEvent(new PopStateEvent('popstate'))`);
   await p.until('document.body.innerText.includes("Chi tiết #101")');
-  state.registrationMode='hold';await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("Đang xử lý")');
+  state.registrationMode='hold';await p.until(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Đăng ký tham gia'&&!b.disabled)`);await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("Đang xử lý")');
   await p.evaluate(`history.pushState({},'', '/workshops/102');dispatchEvent(new PopStateEvent('popstate'))`);
   await p.until('document.body.innerText.includes("Chi tiết #102")');
-  await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("Đang xử lý")');
+  await p.until(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Đăng ký tham gia'&&!b.disabled)`);await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("Đang xử lý")');
   const late=heldRegistrations.shift();await late(true);
   assert.equal(await p.evaluate('document.body.innerText.includes("Late A error")'),false);
   assert.equal(await p.evaluate('document.body.innerText.includes("Đang xử lý")'),true);
@@ -371,13 +377,13 @@ try {
   await p.until('document.body.innerText.includes("PRIVATE-B-TICKET")');
   state.registrationMode='ok';
   await p.goto('/workshops/101');await p.until('document.body.innerText.includes("Public details")');
-  await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("PRIVATE-A-TICKET")');
+  await p.until(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Đăng ký tham gia'&&!b.disabled)`);await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("PRIVATE-A-TICKET")');
   // SDK account switch without navigation must remount private registration state.
   await p.evaluate(`import('/src/lib/supabase.ts').then(m=>m.supabase.auth.setSession(${JSON.stringify({access_token:token(actors.b),refresh_token:'fixture-only'})}))`);
   await p.until('document.body.innerText.includes("Actor B")');
   assert.equal(await p.evaluate('document.body.innerText.includes("PRIVATE-A-TICKET")'),false);
   state.registrationMode='hold';
-  await p.click('Đăng ký tham gia');
+  await p.until(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Đăng ký tham gia'&&!b.disabled)`);await p.click('Đăng ký tham gia');
   await p.until('document.body.innerText.includes("Đang xử lý")');
   await p.evaluate(`import('/src/lib/supabase.ts').then(m=>m.supabase.auth.setSession(${JSON.stringify({access_token:token(actors.a),refresh_token:'fixture-only'})}))`);
   await p.until('document.body.innerText.includes("Actor A")');
