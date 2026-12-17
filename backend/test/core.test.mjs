@@ -10,6 +10,8 @@ import { validateInput } from "../dist/middleware/validateInput.js";
 
 const frontendOrigin = process.env.CORS_ORIGIN?.trim() || "http://localhost:5173";
 const json = { "Content-Type": "application/json" };
+const protectedPath = "/api/v1/protected/5";
+const oversizedJson = JSON.stringify({ description: "a".repeat(256 * 1024) });
 let server;
 let baseUrl;
 
@@ -23,8 +25,8 @@ before(async () => {
   router.post("/optional", (request, response) => {
     response.json({ omitted: request.body === undefined });
   });
-  router.post("/protected", (_request, response) => {
-    response.sendStatus(204);
+  router.post("/protected/:id", (request, response) => {
+    response.json({ data: request.body });
   });
   router.post("/workshops/:id/banner", raw({ type: "multipart/form-data" }), (request, response) => {
     if (!request.is("multipart/form-data")) {
@@ -37,11 +39,29 @@ before(async () => {
   });
 
   const prepare = Router();
-  prepare.post("/protected", (request, _response, next) => {
-    if (request.get("Authorization") !== "Bearer fixture") {
+  const actors = new Map([
+    ["Bearer fixture-owner", { role: "organizer", id: "user-1" }],
+    ["Bearer fixture-other", { role: "organizer", id: "user-2" }],
+    // Keep the owner ID so this actor fails only the role check.
+    ["Bearer fixture-student", { role: "student", id: "user-1" }],
+  ]);
+  const workshop = { id: "5", ownerId: "user-1" };
+
+  prepare.post("/protected/:id", (request, _response, next) => {
+    const actor = actors.get(request.get("Authorization"));
+    if (!actor) {
       return next(new ApiError(401, "UNAUTHENTICATED", "Cần xác thực."));
     }
-    return next(new ApiError(404, "NOT_FOUND", "Không tìm thấy tài nguyên."));
+    if (actor.role !== "organizer") {
+      return next(new ApiError(403, "FORBIDDEN", "Sai vai trò."));
+    }
+    if (request.params.id !== workshop.id) {
+      return next(new ApiError(404, "NOT_FOUND", "Không tìm thấy tài nguyên."));
+    }
+    if (actor.id !== workshop.ownerId) {
+      return next(new ApiError(403, "FORBIDDEN", "Không có quyền với tài nguyên."));
+    }
+    return next();
   });
 
   server = createApp(router, prepare).listen(0, "127.0.0.1");
@@ -99,8 +119,7 @@ test("malformed, whitespace-only and scalar JSON return 400", async () => {
 });
 
 test("oversized JSON returns 413", async () => {
-  const body = JSON.stringify({ description: "a".repeat(256 * 1024) });
-  await assertError(await post("/api/v1/validate", body), 413, "PAYLOAD_TOO_LARGE");
+  await assertError(await post("/api/v1/validate", oversizedJson), 413, "PAYLOAD_TOO_LARGE");
 });
 
 test("wrong media type, missing media type and non-UTF-8 JSON return 415", async () => {
@@ -165,13 +184,44 @@ test("allowed CORS preflight responds ahead of the API router", async () => {
 });
 
 test("auth and lookup errors precede media and size errors for protected routes", async () => {
-  await assertError(await post("/api/v1/protected", "wrong", {
+  await assertError(await post(protectedPath, "wrong", {
     "Content-Type": "text/plain",
   }), 401, "UNAUTHENTICATED");
 
-  await assertError(await post("/api/v1/protected", "a".repeat(257 * 1024), {
-    ...json, Authorization: "Bearer fixture",
+  await assertError(await post("/api/v1/protected/999", oversizedJson, {
+    ...json, Authorization: "Bearer fixture-owner",
   }), 404, "NOT_FOUND");
+});
+
+for (const [scenario, authorization] of [
+  ["wrong role", "Bearer fixture-student"],
+  ["wrong ownership", "Bearer fixture-other"],
+]) {
+  test(`${scenario} returns 403 before media or size validation`, async () => {
+    await assertError(await post(protectedPath, "wrong media", {
+      "Content-Type": "text/plain",
+      Authorization: authorization,
+    }), 403, "FORBIDDEN");
+
+    await assertError(await post(protectedPath, oversizedJson, {
+      ...json, Authorization: authorization,
+    }), 403, "FORBIDDEN");
+  });
+}
+
+test("successful preparation passes parsed JSON to the protected router", async () => {
+  const body = { capacity: 20 };
+  const response = await post(protectedPath, JSON.stringify(body), {
+    ...json, Authorization: "Bearer fixture-owner",
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { data: body });
+});
+
+test("successful preparation allows the parser to reject oversized JSON", async () => {
+  await assertError(await post(protectedPath, oversizedJson, {
+    ...json, Authorization: "Bearer fixture-owner",
+  }), 413, "PAYLOAD_TOO_LARGE");
 });
 
 test("multipart banner route receives its raw body and owns its media errors", async () => {
