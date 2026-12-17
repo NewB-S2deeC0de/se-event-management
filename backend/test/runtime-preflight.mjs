@@ -1,3 +1,4 @@
+import { verifiedTestTarget } from "./support/targets.mjs";
 // Read-only TEST catalog inventory, never a substitute for actual runtime-login PoCs.
 import pg from "pg";
 const url = process.env.WMS_TEST_DB_URL;
@@ -10,14 +11,7 @@ if (!url || !project || process.env.WMS_ALLOW_TEST_INVENTORY !== "true") {
 }
 let connection;
 try {
-  const parsed = new URL(url);
-  if (
-    !parsed.hostname.includes(project) &&
-    !decodeURIComponent(parsed.username).includes(project)
-  )
-    throw Object.assign(new Error("Target not matched to test project."), {
-      code: "TEST_TARGET_MISMATCH",
-    });
+  verifiedTestTarget({ project, databaseUrl: url, runtimeOnly: false });
   connection = new pg.Client({
     connectionString: url,
     connectionTimeoutMillis: 5000,

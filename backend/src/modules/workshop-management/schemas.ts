@@ -1,3 +1,4 @@
+import { compareUtc } from "../../shared/validation/timestamps.js";
 import { z } from "zod";
 const text = (max: number) =>
   z
@@ -46,13 +47,13 @@ export const createWorkshopSchema = z
       .optional(),
   })
   .superRefine((v, ctx) => {
-    if (Date.parse(v.end_at) <= Date.parse(v.start_at))
+    if (compareUtc(v.end_at, v.start_at) <= 0)
       ctx.addIssue({
         code: "custom",
         path: ["end_at"],
         message: "Giờ kết thúc phải sau giờ bắt đầu.",
       });
-    if (Date.parse(v.registration_deadline) > Date.parse(v.start_at))
+    if (compareUtc(v.registration_deadline, v.start_at) > 0)
       ctx.addIssue({
         code: "custom",
         path: ["registration_deadline"],

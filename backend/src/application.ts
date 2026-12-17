@@ -24,5 +24,7 @@ export function createIssue3App(deps: {
     [...authRoutes(), ...workshopRoutes(service, deps.workshops.assertOwner)],
     deps.auth,
   );
-  return createApp(routes.router, routes.prepare);
+  const app = createApp(routes.router, routes.prepare);
+  app.locals.issue3Enabled = true;
+  return app;
 }

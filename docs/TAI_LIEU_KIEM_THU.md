@@ -28,6 +28,7 @@
   - [5.2. Invariants / acceptance examples](#52-invariants--acceptance-examples)
   - [5.3. Verification matrix and release gates](#53-verification-matrix-and-release-gates)
 - [6. Issue #3 evidence boundary](#6-issue-3-evidence-boundary)
+  - [6.1. PR #25 review regression boundaries](#61-pr-25-review-regression-boundaries)
 
 
 **TÀI LIỆU KIỂM THỬ: Workshop Management System**
@@ -476,3 +477,10 @@ Read-only TEST catalog inventory on 17/12/2026: PostgreSQL 17.12; all four WMS t
 `backend/test/issue3.test.mjs` covers token/profile/role/ownership errors, middleware precedence, create validation/Unicode/time/capacity, bigint limits, parameterized RPC calls, response projection, error mapping and banner compensation/uncertain commits. Existing core HTTP regression remains in `core.test.mjs`. Frontend tests cover auth generations/logout/account scope, create validation, double-submit and banner-only retry/unknown outcome. Browser fixtures exercise SDK login/signup, confirmation, guards, form, retry and responsive widths. See [verification commands](../backend/README.md#62-verification-commands); actual run results belong in the local implementation report/review evidence, not a new canonical report specification.
 
 The opt-in runtime scaffold must report BLOCKED for missing approved credentials/fixtures. A future PASS from that subset is insufficient for AS-33 rollback, all G2 privileges, full POC-06 compatibility or full G3 (#5/#7 list/detail are outside #3 scope). No production probes are part of this implementation.
+
+
+### 6.1. PR #25 review regression boundaries
+
+Review remediation adds application-level checks for F01–F06: dual deployment activation flags with strict no-store handshake; durable per-actor pending/unknown intent and Web Locks; logout suspension/retry/reload/cross-tab token isolation; exact TEST target binding with dedicated server; bounded full image/frame decoding, PNG integrity and native timeout/queue cleanup; single mobile HTML alert with no DOM nesting warning. The user approved the operational limits in [backend README §6.3](../backend/README.md#63-pr-25-remediation-activation-durable-state-and-image-safety), including sharp, 16,000,000 total frame pixels, 5s hard decode deadline and 2 active/2 queued jobs with 2s queue wait. These limits supplement safe upload validation without editing API Contract or the frozen SQL interfaces.
+
+Keep all 17 core regressions and original frontend cases. Test fixture PNG formerly labeled valid was found corrupt by strict decoding: retain it as a negative case and use an encoder-generated valid PNG for positive/max-size cases. Actual commands/results and per-finding evidence are recorded only in the local review report. No real Auth signup, Storage operation, database mutation or migration is authorized merely by passing these tests; G2/G3 and Issue #3 remain incomplete.

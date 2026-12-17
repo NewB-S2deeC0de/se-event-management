@@ -10,8 +10,7 @@ const NAV_ITEMS = [
 
 export function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const { state, logout } = useAuth();
-  const [logoutError, setLogoutError] = useState("");
+  const { state, logout, canLogout } = useAuth();
   const items = NAV_ITEMS.filter(
     (item) =>
       item.to === "/" ||
@@ -27,21 +26,6 @@ export function Navbar() {
           <Link to="/auth" className="max-w-48 truncate px-3 py-3 text-sm">
             {state.profile.display_name}
           </Link>
-          <button
-            className="min-h-11 rounded-lg border border-white/25 px-3 text-sm"
-            onClick={async () => {
-              try {
-                setLogoutError("");
-                await logout();
-              } catch (e) {
-                setLogoutError(
-                  e instanceof Error ? e.message : "Chưa thể đăng xuất.",
-                );
-              }
-            }}
-          >
-            Đăng xuất
-          </button>
         </>
       ) : (
         <Link
@@ -52,6 +36,21 @@ export function Navbar() {
             ? "Đang xác minh…"
             : "Tài khoản / Đăng nhập"}
         </Link>
+      )}
+      {canLogout && (
+        <button
+          disabled={state.status === "signing-out"}
+          className="min-h-11 rounded-lg border border-white/25 px-3 text-sm"
+          onClick={() => {
+            void logout().catch(() => {});
+          }}
+        >
+          {state.status === "signing-out"
+            ? "Đang đăng xuất…"
+            : state.status === "logout-failed"
+              ? "Thử đăng xuất lại"
+              : "Đăng xuất"}
+        </button>
       )}
     </div>
   );
@@ -116,11 +115,6 @@ export function Navbar() {
             stroke="currentColor"
             aria-hidden="true"
           >
-            {logoutError && (
-              <p role="alert" className="px-4 pb-3 text-sm">
-                {logoutError}
-              </p>
-            )}
             {menuOpen ? (
               <path
                 strokeLinecap="round"
@@ -140,9 +134,9 @@ export function Navbar() {
         </button>
       </div>
 
-      {logoutError && (
+      {state.status === "logout-failed" && (
         <p role="alert" className="px-4 pb-3 text-sm">
-          {logoutError}
+          {state.status === "logout-failed" ? state.message : ""}
         </p>
       )}
       {menuOpen ? (

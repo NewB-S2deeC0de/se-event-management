@@ -97,7 +97,8 @@ ws.addEventListener("message", async (event) => {
         status = 400;
         body = { message: "Unexpected Auth fixture request" };
       }
-    } else if (url.pathname === "/api/v1/auth/me")
+    } else if (url.pathname === "/config/issue3") body = { enabled: true };
+    else if (url.pathname === "/api/v1/auth/me")
       body = {
         data: {
           id: owner,
@@ -233,7 +234,7 @@ try {
   assert.equal(banners, 2);
   assert.equal(
     await evaluate(
-      '[...document.querySelectorAll("form button")].every(b=>b.disabled)',
+      '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="Cần xác minh kết quả")?.disabled===true',
     ),
     true,
   );

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthProvider";
 function authMessage(error: unknown) {
@@ -19,7 +19,7 @@ function authMessage(error: unknown) {
     : "Không thể kết nối dịch vụ xác thực.";
 }
 export function AuthPage() {
-  const { state, signIn, signUp, logout } = useAuth();
+  const { state, signIn, signUp, logout, canLogout } = useAuth();
   const busy = useRef(false);
   const [mode, setMode] = useState<"login" | "register">("login");
   const [pending, setPending] = useState(false);
@@ -36,6 +36,12 @@ export function AuthPage() {
         ? "Không thể xác nhận email từ liên kết này. Vui lòng thử lại với liên kết mới."
         : "";
   });
+  useEffect(() => {
+    if (["disabled", "signing-out", "logout-failed"].includes(state.status)) {
+      setMessage("");
+      setError("");
+    }
+  }, [state.status]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy.current) return;
@@ -64,8 +70,12 @@ export function AuthPage() {
             : "Đã tạo phiên đăng nhập. Đang kiểm tra hồ sơ.",
         );
       } else {
-        await signIn(email, password);
-        setMessage("Đã đăng nhập.");
+        const ready = await signIn(email, password);
+        setMessage(
+          ready
+            ? "Đã đăng nhập và xác minh hồ sơ."
+            : "Phiên provider đã được thiết lập; quyền truy cập ứng dụng chưa sẵn sàng.",
+        );
       }
       form.reset();
     } catch (e) {
@@ -100,6 +110,28 @@ export function AuthPage() {
           {message}
         </p>
       )}
+      {["disabled", "signing-out", "logout-failed"].includes(state.status) && (
+        <div className="mt-5 space-y-4 rounded-lg border border-border p-4">
+          <p>
+            {state.status === "signing-out"
+              ? "Đang dọn phiên đăng nhập…"
+              : state.status === "disabled" || state.status === "logout-failed"
+                ? state.message
+                : ""}
+          </p>
+          {canLogout && (
+            <button
+              disabled={state.status === "signing-out"}
+              className="min-h-11 rounded-lg bg-navy px-4 text-white"
+              onClick={() => {
+                void logout().catch(() => {});
+              }}
+            >
+              Thử đăng xuất lại
+            </button>
+          )}
+        </div>
+      )}
       {state.status === "ready" ? (
         <div className="mt-6 space-y-4 rounded-xl border border-border bg-surface p-6">
           <p className="font-semibold">{state.profile.display_name}</p>
@@ -124,7 +156,7 @@ export function AuthPage() {
                 await logout();
                 setMessage("Đã đăng xuất trên thiết bị này.");
               } catch (e) {
-                setError(authMessage(e));
+                void e;
               } finally {
                 setPending(false);
               }
@@ -133,8 +165,19 @@ export function AuthPage() {
             Đăng xuất
           </button>
         </div>
-      ) : (
+      ) : ["guest", "error", "loading"].includes(state.status) ? (
         <>
+          {state.status === "error" && canLogout && (
+            <button
+              type="button"
+              className="my-3 min-h-11 rounded-lg border border-border px-4"
+              onClick={() => {
+                void logout().catch(() => {});
+              }}
+            >
+              Đăng xuất phiên provider
+            </button>
+          )}
           {state.status === "error" && (
             <p role="alert" className="mt-4">
               {state.message}
@@ -213,7 +256,7 @@ export function AuthPage() {
             </button>
           </form>
         </>
-      )}
+      ) : null}
     </section>
   );
 }

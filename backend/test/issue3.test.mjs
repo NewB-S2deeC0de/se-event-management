@@ -50,10 +50,7 @@ const row = {
   created_at: "2026-12-17T00:00:00Z",
   updated_at: "2026-12-17T00:00:00Z",
 };
-const png = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMFkAAAAASUVORK5CYII=",
-  "base64",
-);
+const png = Buffer.from(imageFixtures.png, "base64");
 function form(bytes = png, type = "image/png", extra = false) {
   const f = new FormData();
   f.append("file", new Blob([bytes], { type }), "client-name.png");
@@ -580,6 +577,7 @@ test("maximum-size image and over-framing limit, query/media precedence, truncat
     const chunk = Buffer.alloc(length + 12);
     chunk.writeUInt32BE(length, 0);
     chunk.write("tEXt", 4);
+    chunk.fill(97, 8, 8 + length);
     chunk.write("Note\0", 8);
     chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + length)), 8 + length);
     const exact = Buffer.concat([
@@ -616,5 +614,135 @@ test("concurrent authenticated requests retain distinct request-scoped identitie
       responses.map((p) => p.id),
       [owner, other],
     );
+  });
+});
+
+test("review: committed banner output must contain a URL; never compensate a committed object", async () => {
+  const { deps, state } = fixtures();
+  for (const value of [null, "", " ", "not-a-url"]) {
+    deps.storage.publicUrl = () => value;
+    const service = createWorkshopService(
+      deps.workshops,
+      deps.storage,
+      deps.recordCleanup,
+    );
+    await assert.rejects(
+      service.banner(owner, "1", {
+        bytes: png,
+        mime: "image/png",
+        extension: "png",
+      }),
+      (e) => e.code === "INTERNAL_ERROR",
+    );
+  }
+  assert.equal(state.deletes.length, 0);
+  assert.equal(
+    state.notices.filter((n) => n.reason === "commit-uncertain").length,
+    4,
+  );
+});
+
+test("review: preserve sub-millisecond timestamp ordering without new contract restrictions", () => {
+  const start = "2099-01-02T00:00:00.123456Z";
+  assert.ok(
+    createWorkshopSchema.safeParse({
+      ...input,
+      start_at: start,
+      end_at: "2099-01-02T00:00:00.123457Z",
+      registration_deadline: "2099-01-02T00:00:00.123455Z",
+    }).success,
+  );
+  assert.equal(
+    createWorkshopSchema.safeParse({
+      ...input,
+      start_at: start,
+      end_at: "2099-01-02T00:00:00.123455Z",
+    }).success,
+    false,
+  );
+  assert.equal(
+    createWorkshopSchema.safeParse({
+      ...input,
+      start_at: start,
+      registration_deadline: "2099-01-02T00:00:00.123457Z",
+    }).success,
+    false,
+  );
+  assert.ok(
+    createWorkshopSchema.safeParse({
+      ...input,
+      start_at: start,
+      registration_deadline: "2099-01-02T00:00:00.1234560Z",
+    }).success,
+  );
+});
+
+test("F01 activation handshake is minimal/no-store and does not change health semantics", async () => {
+  await withServer(createApp(), async (base) => {
+    const response = await fetch(base + "/config/issue3");
+    assert.deepEqual(await response.json(), { enabled: false });
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await (await fetch(base + "/health")).json(), {
+      data: { status: "ok" },
+    });
+  });
+  const { deps } = fixtures();
+  await withServer(createIssue3App(deps), async (base) => {
+    assert.deepEqual(await (await fetch(base + "/config/issue3")).json(), {
+      enabled: true,
+    });
+  });
+});
+
+test("F05 corrupt image rejection never uploads or calls mutation RPC; bounded HTTP admission cleans up", async () => {
+  const { deps, state } = fixtures();
+  let mutations = 0;
+  const original = deps.workshops.setBanner;
+  deps.workshops.setBanner = async (...args) => {
+    mutations++;
+    return original(...args);
+  };
+  const { bannerRequestBudget } =
+    await import("../dist/shared/resources/bannerBudget.js");
+  await withServer(createIssue3App(deps), async (base) => {
+    const upload = (bytes) =>
+      fetch(base + "/api/v1/workshops/1/banner", {
+        method: "POST",
+        headers: auth("owner"),
+        body: form(bytes),
+      });
+    const corrupt = Buffer.from(png);
+    corrupt[corrupt.length - 1] ^= 255;
+    await error(await upload(corrupt), 415, "UNSUPPORTED_MEDIA_TYPE");
+    assert.equal(state.uploads.length, 0);
+    assert.equal(mutations, 0);
+    const releases = [];
+    deps.storage.upload = async () => {
+      state.uploads.push({});
+      await new Promise((resolve) => releases.push(resolve));
+    };
+    const finished = [];
+    const requests = Array.from({ length: 5 }, () =>
+      upload(png).then((response) => {
+        finished.push(response.status);
+        return response.status;
+      }),
+    );
+    try {
+      const deadline = Date.now() + 8000;
+      while (finished.length < 3 && Date.now() < deadline)
+        await new Promise((r) => setTimeout(r, 10));
+      assert.equal(finished.length, 3);
+      assert.ok(finished.every((status) => status === 500));
+      assert.equal(state.uploads.length, 2);
+      assert.equal(bannerRequestBudget.snapshot().active, 2);
+    } finally {
+      releases.forEach((resolve) => resolve());
+    }
+    const statuses = await Promise.all(requests);
+    assert.equal(statuses.filter((s) => s === 201).length, 2);
+    assert.equal(statuses.filter((s) => s === 500).length, 3);
+    assert.equal(mutations, 2);
+    assert.deepEqual(bannerRequestBudget.snapshot(), { active: 0, queued: 0 });
   });
 });

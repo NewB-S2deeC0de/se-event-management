@@ -3,6 +3,9 @@ export type SessionIdentity = { access_token: string; user: { id: string } };
 export type AuthState =
   | { status: "loading"; userId: string | null }
   | { status: "guest" }
+  | { status: "disabled"; message: string }
+  | { status: "signing-out" }
+  | { status: "logout-failed"; message: string }
   | { status: "error"; message: string }
   | {
       status: "ready";
@@ -43,6 +46,21 @@ export function createSessionController(
     suspend() {
       suspended = true;
       clear();
+    },
+    beginLogout() {
+      suspended = true;
+      clear();
+      publish({ status: "signing-out" });
+    },
+    logoutFailed(message: string) {
+      suspended = true;
+      clear();
+      publish({ status: "logout-failed", message });
+    },
+    disable(message: string) {
+      suspended = true;
+      clear();
+      publish({ status: "disabled", message });
     },
     resume() {
       suspended = false;

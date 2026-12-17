@@ -2,38 +2,34 @@
 // Run only after POC-01–04 and relevant POC-06 subchecks have evidence.
 import assert from "node:assert/strict";
 import { createDatabase } from "../dist/config/db.js";
-const required = [
-  "WMS_TEST_RUNTIME_DB_URL",
-  "WMS_TEST_PROJECT_REF",
-  "WMS_TEST_API_URL",
-  "WMS_TEST_STUDENT_TOKEN",
-  "WMS_TEST_ORGANIZER_TOKEN",
-];
-const missing = required.filter((name) => !process.env[name]);
-if (missing.length || process.env.WMS_ALLOW_TEST_MUTATIONS !== "true") {
+import { integrationConfig } from "./support/targets.mjs";
+import { createIssue3App } from "../dist/application.js";
+import { createSupabaseServices } from "../dist/config/supabase.js";
+import { createProfileRepository } from "../dist/modules/auth/repository.js";
+import { createWorkshopRepository } from "../dist/modules/workshop-management/repository.js";
+import { createBannerStorage } from "../dist/modules/workshop-management/storage.js";
+import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+try {
+  integrationConfig(process.env);
+} catch (error) {
   console.log(
     JSON.stringify({
       status: "BLOCKED",
-      missing,
-      reason:
-        "Requires approved test fixtures, runtime login, and explicit mutation opt-in.",
+      code: error.code,
+      missing: error.missing,
     }),
   );
   process.exit(2);
 }
-const connection = new URL(process.env.WMS_TEST_RUNTIME_DB_URL);
-const project = process.env.WMS_TEST_PROJECT_REF;
-if (
-  !connection.hostname.includes(project) &&
-  !decodeURIComponent(connection.username).includes(project)
-)
-  throw Error("Test project target mismatch.");
-const base = process.env.WMS_TEST_API_URL.replace(/\/$/, "");
-if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+\/api\/v1$/.test(base))
-  throw Error(
-    "Integration scaffold expects a local backend connected to TEST.",
-  );
+// This exact DB/Auth pair is passed to a dedicated server, never an existing HTTP target.
 const db = createDatabase(process.env.WMS_TEST_RUNTIME_DB_URL);
+const supabase = createSupabaseServices({
+  url: process.env.WMS_TEST_SUPABASE_URL,
+  serverKey: process.env.WMS_TEST_SUPABASE_ANON_KEY,
+});
+let server;
+let base;
 const token = {
   student: process.env.WMS_TEST_STUDENT_TOKEN,
   organizer: process.env.WMS_TEST_ORGANIZER_TOKEN,
@@ -57,6 +53,31 @@ try {
     );
   }
   for (const role of ["student", "organizer"]) {
+    const { data, error } = await supabase.auth.getUser(token[role]);
+    const expected =
+      role === "student"
+        ? process.env.WMS_TEST_STUDENT_ID
+        : process.env.WMS_TEST_ORGANIZER_ID;
+    assert.ok(
+      !error && data.user?.id === expected && data.user?.email,
+      "Approved TEST actor mismatch.",
+    );
+  }
+  const app = createIssue3App({
+    auth: {
+      getUser: (access) => supabase.auth.getUser(access),
+      ...createProfileRepository(db),
+    },
+    workshops: createWorkshopRepository(db),
+    storage: createBannerStorage(supabase),
+    recordCleanup: () => {
+      throw Error("Unexpected Storage path in create-only TEST.");
+    },
+  });
+  server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  base = `http://127.0.0.1:${server.address().port}/api/v1`;
+  for (const role of ["student", "organizer"]) {
     const response = await request("/auth/me", role);
     assert.equal(response.status, 200);
     const { data } = await response.json();
@@ -64,8 +85,11 @@ try {
     assert.ok(data.id && data.email);
   }
   assert.equal((await request("/auth/me", null)).status, 401);
+  const operationId = randomUUID();
+  // Emit non-secret cleanup metadata BEFORE the mutation, including uncertain outcomes.
+  console.log(JSON.stringify({ event: "test-fixture-intent", operationId }));
   const input = {
-    title: "Issue3 TEST acceptance fixture",
+    title: `Issue3 TEST acceptance ${operationId}`,
     description:
       "Isolated test fixture; cleanup through approved maintenance procedure.",
     location: "Test",
@@ -125,5 +149,6 @@ try {
   );
   process.exitCode = 1;
 } finally {
+  if (server) await new Promise((resolve) => server.close(resolve));
   await db.close();
 }

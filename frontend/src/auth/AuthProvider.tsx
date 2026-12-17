@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -10,17 +11,34 @@ import { supabase } from "../lib/supabase";
 import { apiFetch } from "../lib/api";
 import type { ApiSuccess, UserProfile } from "../types/api";
 import { createSessionController, type AuthState } from "./session";
+import { activationStatus } from "./activation";
+import {
+  LOGOUT_MARKER,
+  authStorageAvailable,
+  logoutSuspended,
+  logoutMarker,
+  suspendAppSession,
+  confirmLogout,
+  blockAppSession,
+  setActivation,
+  activationEnabled,
+  allowedAppActor,
+  setAppActor,
+} from "./policy";
 type AuthValue = {
   state: AuthState;
-  signIn: (email: string, password: string) => Promise<void>;
+  signIn: (email: string, password: string) => Promise<boolean>;
   signUp: (
     email: string,
     password: string,
     displayName: string,
   ) => Promise<boolean>;
   logout: () => Promise<void>;
+  canLogout: boolean;
 };
 const AuthContext = createContext<AuthValue | null>(null);
+const disabledMessage =
+  "Auth và tạo workshop đang tắt hoặc chưa được backend cho phép. Khám phá workshop công khai vẫn khả dụng.";
 export function AuthProvider({ children }: { children: ReactNode }) {
   const controller = useMemo(
     () =>
@@ -44,69 +62,192 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   useEffect(() => {
-    controller.resume();
-    if (!supabase) {
-      controller.clear();
-      return () => controller.dispose();
+    setAppActor(state.status === "ready" ? state.profile.id : null);
+  }, [state]);
+  async function afterLogout() {
+    const active = await activationStatus();
+    setActivation(active);
+    if (logoutSuspended())
+      controller.logoutFailed(
+        "Một phiên đăng xuất khác đang chờ. Hãy thử lại.",
+      );
+    else if (active) controller.clear();
+    else controller.disable(disabledMessage);
+  }
+  const operation = useRef(0);
+  const logoutTask = useRef<Promise<void> | null>(null);
+  async function enabled() {
+    if (!authStorageAvailable() || logoutSuspended())
+      throw new Error(
+        "Phiên đang bị khóa. Hãy hoàn tất đăng xuất trước khi đăng nhập lại.",
+      );
+    const active = await activationStatus();
+    setActivation(active);
+    if (logoutSuspended())
+      throw new Error("Phiên đang khóa; hãy hoàn tất đăng xuất.");
+    if (!active) {
+      supabase?.auth.stopAutoRefresh();
+      controller.disable(disabledMessage);
+      throw new Error(disabledMessage);
     }
-    // Keep callbacks synchronous: defer API work to the controller, never await SDK calls inside its lock.
+    if (!supabase) throw new Error("Chưa cấu hình Supabase Auth.");
+    return supabase;
+  }
+  useEffect(() => {
     let alive = true;
+    let subscription: { unsubscribe: () => void } | undefined;
     let receivedEvent = false;
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (alive) {
-        receivedEvent = true;
-        void controller.accept(session);
-      }
-    });
-    void supabase.auth
-      .getSession()
-      .then(({ data, error }) => {
-        if (alive && !receivedEvent) {
-          if (error) controller.clear();
-          else void controller.accept(data.session);
+    const epoch = ++operation.current;
+    controller.resume();
+    setActivation(false);
+    if (supabase) {
+      const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (alive && activationEnabled() && !logoutSuspended()) {
+          if (session?.user.id !== allowedAppActor()) setAppActor(null);
+          receivedEvent = true;
+          void controller.accept(session);
         }
-      })
-      .catch(() => {
-        if (alive && !receivedEvent) controller.clear();
       });
+      subscription = data.subscription;
+    }
+
+    const storage = (event: StorageEvent) => {
+      if (event.key !== LOGOUT_MARKER && event.key !== null) return;
+      if (logoutMarker() !== null) {
+        operation.current++;
+        blockAppSession();
+        supabase?.auth.stopAutoRefresh();
+        controller.logoutFailed(
+          "Phiên đã khóa từ tab khác. Hãy hoàn tất đăng xuất.",
+        );
+      } else {
+        operation.current++;
+        blockAppSession();
+        controller.beginLogout();
+        supabase?.auth.stopAutoRefresh();
+        void (async () => {
+          try {
+            if (supabase) {
+              const { error } = await supabase.auth.signOut({ scope: "local" });
+              if (error) throw error;
+            }
+            confirmLogout(null);
+            if (alive) await afterLogout();
+          } catch {
+            try {
+              suspendAppSession();
+            } catch {
+              /* fail closed in memory */
+            }
+            if (alive)
+              controller.logoutFailed(
+                "Chưa hoàn tất dọn phiên ở tab này. Hãy thử đăng xuất lại.",
+              );
+          }
+        })();
+      }
+    };
+    window.addEventListener("storage", storage);
+    void (async () => {
+      if (logoutSuspended()) {
+        controller.logoutFailed(
+          "Phiên đang khóa sau yêu cầu đăng xuất trước. Hãy thử đăng xuất lại để dọn phiên.",
+        );
+        return;
+      }
+      const active = await activationStatus();
+      if (!alive || epoch !== operation.current) return;
+      setActivation(active);
+      if (!active || !supabase) {
+        controller.disable(disabledMessage);
+        return;
+      }
+      controller.resume();
+      const { data: current, error } = await supabase.auth.getSession();
+      if (
+        alive &&
+        epoch === operation.current &&
+        !receivedEvent &&
+        !logoutSuspended()
+      ) {
+        if (error) controller.clear();
+        else await controller.accept(current.session);
+      }
+      if (alive && !logoutSuspended()) supabase.auth.startAutoRefresh();
+    })().catch(() => {
+      if (alive && epoch === operation.current)
+        controller.disable(disabledMessage);
+    });
     return () => {
       alive = false;
-      data.subscription.unsubscribe();
+      operation.current++;
+      subscription?.unsubscribe();
+      window.removeEventListener("storage", storage);
+      supabase?.auth.stopAutoRefresh();
       controller.dispose();
     };
   }, [controller]);
   const value: AuthValue = {
     state,
+    canLogout: !!supabase,
     async signIn(email, password) {
-      if (!supabase) throw new Error("Chưa cấu hình Supabase Auth.");
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const client = await enabled();
+      const epoch = ++operation.current;
+      const { data, error } = await client.auth.signInWithPassword({
         email,
         password,
       });
       if (error) throw error;
+      if (epoch !== operation.current || logoutSuspended())
+        throw new Error("Phiên đã thay đổi. Hãy hoàn tất đăng xuất.");
       controller.resume();
       await controller.accept(data.session);
+      client.auth.startAutoRefresh();
+      return controller.snapshot().status === "ready";
     },
     async signUp(email, password, displayName) {
-      if (!supabase) throw new Error("Chưa cấu hình Supabase Auth.");
-      const { data, error } = await supabase.auth.signUp({
+      const client = await enabled();
+      const epoch = ++operation.current;
+      const { data, error } = await client.auth.signUp({
         email,
         password,
         options: { data: { display_name: displayName } },
       });
       if (error) throw error;
+      if (epoch !== operation.current || logoutSuspended())
+        throw new Error("Phiên đã thay đổi. Hãy hoàn tất đăng xuất.");
       controller.resume();
       await controller.accept(data.session);
+      if (data.session) client.auth.startAutoRefresh();
       return data.session === null;
     },
     async logout() {
-      controller.suspend();
-      if (!supabase) return;
-      const { error } = await supabase.auth.signOut({ scope: "local" });
-      if (error)
-        throw new Error(
-          "Dữ liệu riêng đã được ẩn. Chưa xác nhận đăng xuất với máy chủ; vui lòng thử lại.",
-        );
+      if (logoutTask.current) return logoutTask.current;
+      operation.current++;
+      controller.beginLogout();
+      supabase?.auth.stopAutoRefresh();
+      const work = (async () => {
+        try {
+          const marker = suspendAppSession();
+          if (supabase) {
+            const { error } = await supabase.auth.signOut({ scope: "local" });
+            if (error) throw error;
+          }
+          confirmLogout(marker);
+          await afterLogout();
+        } catch {
+          controller.logoutFailed(
+            "Dữ liệu riêng đã khóa; chưa xác nhận đăng xuất với máy chủ. Hãy thử đăng xuất lại.",
+          );
+          throw new Error("Chưa hoàn tất đăng xuất. Vui lòng thử lại.");
+        }
+      })();
+      logoutTask.current = work;
+      try {
+        await work;
+      } finally {
+        logoutTask.current = null;
+      }
     },
   };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

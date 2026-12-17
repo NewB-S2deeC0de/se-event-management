@@ -4,7 +4,7 @@ import { ApiError } from "../../middleware/errorHandler.js";
 import { validateInput } from "../../middleware/validateInput.js";
 import { bigintIdSchema } from "../../shared/validation/ids.js";
 import { createWorkshopRequestSchema } from "./schemas.js";
-import { readBanner } from "./banner.js";
+import { withBannerInput } from "./banner.js";
 import type { createWorkshopService } from "./service.js";
 export function workshopRoutes(
   service: ReturnType<typeof createWorkshopService>,
@@ -41,16 +41,16 @@ export function workshopRoutes(
         next();
       },
       handler: [
-        readBanner,
-        validateInput(z.object({ query: z.strictObject({}) })),
-        async (_req, res) => {
+        withBannerInput(async (request, response) => {
+          if (!z.strictObject({}).safeParse(request.query).success)
+            throw new ApiError(400, "VALIDATION_ERROR", "Query không hợp lệ.");
           const data = await service.banner(
-            res.locals.actor.userId,
-            res.locals.workshopId,
-            res.locals.banner,
+            response.locals.actor.userId,
+            response.locals.workshopId,
+            response.locals.banner,
           );
-          res.status(201).json({ data });
-        },
+          response.status(201).json({ data });
+        }),
       ],
     },
   ];

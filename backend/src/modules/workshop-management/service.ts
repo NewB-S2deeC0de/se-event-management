@@ -1,3 +1,4 @@
+import { compareUtc } from "../../shared/validation/timestamps.js";
 import { ApiError } from "../../middleware/errorHandler.js";
 import type { CreateWorkshopInput } from "./schemas.js";
 import {
@@ -27,8 +28,9 @@ export function createWorkshopService(
   return {
     async create(actor: string, input: CreateWorkshopInput) {
       if (
-        Date.parse(input.registration_deadline) <= Date.now() ||
-        Date.parse(input.start_at) <= Date.now()
+        compareUtc(input.registration_deadline, new Date().toISOString()) <=
+          0 ||
+        compareUtc(input.start_at, new Date().toISOString()) <= 0
       ) {
         throw new ApiError(
           400,
@@ -71,10 +73,24 @@ export function createWorkshopService(
           : new ApiError(500, "INTERNAL_ERROR", "Không thể lưu ảnh.");
       }
       // URL resolution is outside compensation: the transaction has already committed.
-      return {
-        workshop_id: row.id,
-        banner_url: storage.publicUrl(row.banner_path),
-      };
+      let url: string | null;
+      try {
+        url = storage.publicUrl(row.banner_path);
+        if (
+          !row.banner_path ||
+          !url?.trim() ||
+          !/^https?:$/.test(new URL(url).protocol)
+        )
+          throw new Error("Invalid committed URL.");
+      } catch {
+        recordCleanup({ path, reason: "commit-uncertain" });
+        throw new ApiError(
+          500,
+          "INTERNAL_ERROR",
+          "Không thể xác nhận URL banner đã lưu.",
+        );
+      }
+      return { workshop_id: row.id, banner_url: url };
     },
   };
 }

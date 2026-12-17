@@ -2,7 +2,7 @@ import { Link, Outlet } from "react-router-dom";
 import type { UserRole } from "../types/api";
 import { useAuth } from "./AuthProvider";
 export function RoleGuard({ role }: { role: UserRole }) {
-  const { state } = useAuth();
+  const { state, logout, canLogout } = useAuth();
   if (state.status === "loading")
     return (
       <p role="status" className="p-8">
@@ -15,6 +15,33 @@ export function RoleGuard({ role }: { role: UserRole }) {
         <h1 className="text-xl font-bold">Vui lòng đăng nhập</h1>
         <Link to="/auth" className="inline-block py-3 text-teal underline">
           Đăng nhập tài khoản
+        </Link>
+      </div>
+    );
+  if (
+    state.status === "disabled" ||
+    state.status === "signing-out" ||
+    state.status === "logout-failed"
+  )
+    return (
+      <div className="p-8">
+        <h1 className="text-xl font-bold">Phiên chưa khả dụng</h1>
+        <p role={state.status === "logout-failed" ? "alert" : "status"}>
+          {state.status === "signing-out" ? "Đang đăng xuất…" : state.message}
+        </p>
+        {canLogout && (
+          <button
+            disabled={state.status === "signing-out"}
+            className="my-3 min-h-11 rounded-lg border border-border px-4"
+            onClick={() => {
+              void logout().catch(() => {});
+            }}
+          >
+            Thử đăng xuất lại
+          </button>
+        )}
+        <Link to="/auth" className="block py-3 text-teal underline">
+          Quay lại tài khoản
         </Link>
       </div>
     );

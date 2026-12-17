@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { browserMutationJournal } from "../lib/mutationJournal";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "../auth/AuthProvider";
 import {
   createSubmission,
@@ -37,14 +38,33 @@ export function CreateWorkshopPage() {
         throw new Error("Phiên đã thay đổi; cần kiểm tra kết quả yêu cầu cũ.");
       return createWorkshopApi(current.accessToken, current.signal);
     };
-    return createSubmission({
-      create: (input) => port().create(input),
-      banner: (id, file) => port().banner(id, file),
-    });
+    return createSubmission(
+      {
+        create: (input) => port().create(input),
+        banner: (id, file) => port().banner(id, file),
+      },
+      browserMutationJournal(userId),
+    );
   }, [userId]);
-  const [submission, setSubmission] = useState<Submission>({ phase: "idle" });
+  const [submission, setSubmission] = useState<Submission>(
+    () => workflow?.snapshot() ?? { phase: "idle" },
+  );
   const [errors, setErrors] = useState<CreateErrors>({});
   const [file, setFile] = useState<File | null>(null);
+  const [reconcileError, setReconcileError] = useState("");
+  useEffect(() => {
+    if (!workflow) return;
+    setSubmission(workflow.snapshot());
+    const changed = (event: StorageEvent) => {
+      if (
+        event.key === `wms:mutation:v1:${userId}:create-workshop` ||
+        event.key === null
+      )
+        workflow.refresh(setSubmission);
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [workflow, userId]);
   if (auth.status !== "ready" || !workflow) return null;
   const pending = submission.phase === "pending";
   const created = !!submission.workshopId;
@@ -131,6 +151,116 @@ export function CreateWorkshopPage() {
         <p role="status" className="mb-5">
           Workshop đã tạo. Bạn có thể chọn ảnh và chỉ thử tải banner lại; không
           tạo workshop lần nữa.
+        </p>
+      )}
+      {submission.phase === "created" && (
+        <button
+          type="button"
+          className="mb-5 min-h-11 rounded-lg border border-border px-4"
+          onClick={() => {
+            void workflow
+              .startNew(setSubmission)
+              .catch((e) => setReconcileError(e.message));
+          }}
+        >
+          Tạo workshop khác bằng intent mới
+        </button>
+      )}
+      {(submission.phase === "uncertain" ||
+        submission.phase === "banner-retry") && (
+        <details className="my-5 rounded-lg border border-border p-4">
+          <summary className="cursor-pointer font-semibold">
+            Xác minh intent với người được ủy quyền
+          </summary>
+          <p className="mt-3 text-sm">
+            Không dùng reload hoặc timeout làm bằng chứng thất bại. Gửi actor
+            ID, intent và thời điểm cho người phụ trách DB qua kênh được nhóm
+            cho phép. Họ phải đối chiếu workshop của đúng owner và banner
+            reference đã commit, xác nhận không tạo workshop, banner đã rollback
+            hoặc thao tác đã hoàn tất. Không xóa object Storage còn được tham
+            chiếu. Chỉ ghi nhận sau khi nhận xác nhận; không có API
+            reconciliation tự động.
+          </p>
+          <p className="my-3 break-all text-xs">
+            Actor: {userId}; intent:{" "}
+            {submission.intent ??
+              "Không đọc được marker — cần khôi phục bộ nhớ trước"}
+            ; thời điểm: {submission.startedAt ?? "chưa đọc được"}
+          </p>
+          <form
+            key={submission.intent}
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const values = new FormData(e.currentTarget);
+              void workflow
+                .reconcile(
+                  {
+                    outcome: String(values.get("outcome")) as
+                      "not-created" | "banner-rejected" | "completed",
+                    workshopId:
+                      String(values.get("workshop_id") ?? "").trim() ||
+                      undefined,
+                    reference: String(values.get("reference") ?? ""),
+                    confirmed: values.get("confirmed") === "on",
+                  },
+                  setSubmission,
+                )
+                .then(() => setReconcileError(""))
+                .catch((err) => setReconcileError(err.message));
+            }}
+          >
+            <label className="block text-sm">
+              Kết quả người phụ trách đã xác minh
+              <select
+                name="outcome"
+                className="block min-h-11 w-full border border-border p-2"
+              >
+                {!submission.workshopId && (
+                  <option value="not-created">
+                    Xác nhận không tạo workshop
+                  </option>
+                )}
+                <option value="banner-rejected">
+                  Workshop đã tạo; xác nhận banner chưa commit / đã rollback
+                </option>
+                <option value="completed">Đã xác nhận thao tác hoàn tất</option>
+              </select>
+            </label>
+            <label className="block text-sm">
+              Workshop ID đã xác minh (nếu có)
+              <input
+                name="workshop_id"
+                defaultValue={submission.workshopId}
+                readOnly={!!submission.workshopId}
+                className="block min-h-11 w-full border border-border px-2"
+              />
+            </label>
+            <label className="block text-sm">
+              Mã tham chiếu xác nhận (không lưu)
+              <input
+                name="reference"
+                required
+                className="block min-h-11 w-full border border-border px-2"
+              />
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input required type="checkbox" name="confirmed" />
+              Tôi đã nhận xác nhận từ người được ủy quyền, không suy đoán từ lỗi
+              mạng.
+            </label>
+            <button
+              type="submit"
+              className="min-h-11 rounded-lg border border-border px-4"
+            >
+              Ghi nhận xác minh thủ công
+            </button>
+          </form>
+        </details>
+      )}
+      {reconcileError && (
+        <p role="alert" className="my-3 text-badge-closed-text">
+          {reconcileError}
         </p>
       )}
       <form
