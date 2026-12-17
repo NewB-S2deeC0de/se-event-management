@@ -19,8 +19,8 @@ const state = {
   registrations: 0,
 };
 const heldRegistrations = [];
-const detail = () => ({ id:"101", title:"Combined integration fixture", description:"Public details", location:"Room", category:"General", banner_url:null, organizer_id:"33333333-3333-4333-8333-333333333333", start_at:"2099-01-02T00:00:00Z", end_at:"2099-01-02T01:00:00Z", registration_deadline:"2099-01-01T00:00:00Z", capacity:10, confirmed_count:state.full?10:1, remaining_slots:state.full?0:9, waitlist_count:0, registration_status:"open",event_status:"active",is_registration_available:true,speaker:null,eligibility_notes:"ALL",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z" });
-const registration = (waitlist=false) => ({ id:"700",workshop_id:"101",status:waitlist?"waitlisted":"confirmed",ticket:waitlist?null:{registration_id:"PRIVATE-A-TICKET"},queue_position:waitlist?1:null, registered_at:"2026-12-17T00:00:00Z",confirmed_at:null,cancelled_at:null,cancellation_reason:null });
+const detail = (id = "101") => ({ id, title:"Combined integration fixture", description:"Public details", location:"Room", category:"General", banner_url:null, organizer_id:"33333333-3333-4333-8333-333333333333", start_at:"2099-01-02T00:00:00Z", end_at:"2099-01-02T01:00:00Z", registration_deadline:"2099-01-01T00:00:00Z", capacity:10, confirmed_count:state.full?10:1, remaining_slots:state.full?0:9, waitlist_count:0, registration_status:"open",event_status:"active",is_registration_available:true,speaker:null,eligibility_notes:"ALL",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z" });
+const registration = (waitlist=false, id="101") => ({ id:"700",workshop_id:id,status:waitlist?"waitlisted":"confirmed",ticket:waitlist?null:{registration_id:id==="101"?"PRIVATE-A-TICKET":"PRIVATE-B-TICKET"},queue_position:waitlist?1:null, registered_at:"2026-12-17T00:00:00Z",confirmed_at:null,cancelled_at:null,cancellation_reason:null });
 const actors = {
   a: "11111111-1111-4111-8111-111111111111",
   b: "22222222-2222-4222-8222-222222222222",
@@ -183,15 +183,16 @@ async function page(base = root) {
       if (url.pathname === "/api/v1/workshops" && request.method === "GET") {
         await send(200,{data:[detail()],pagination:{page:1,limit:12,total:1}});return;
       }
-      if (url.pathname === "/api/v1/workshops/101" && request.method === "GET") {
-        await send(200,{data:detail()});return;
+      if (/^\/api\/v1\/workshops\/(101|102)$/.test(url.pathname) && request.method === "GET") {
+        await send(200,{data:detail(url.pathname.split("/").at(-1))});return;
       }
-      if (url.pathname === "/api/v1/workshops/101/registrations") {
+      if (/^\/api\/v1\/workshops\/(101|102)\/registrations$/.test(url.pathname)) {
         state.registrations++;
         assert.ok(Object.entries(request.headers).find(([k])=>k.toLowerCase()==='idempotency-key'));
+        const workshopId=url.pathname.split("/").at(-2);
         const waitlist=JSON.parse(request.postData).accept_waitlist;
-        if(state.registrationMode==='hold') { heldRegistrations.push(()=>send(201,{data:registration(waitlist)})); return; }
-        await send(201,{data:registration(waitlist)});return;
+        if(state.registrationMode==='hold') { heldRegistrations.push((fail=false)=>send(fail?409:201,fail?{error:{code:"WORKSHOP_FULL",message:"Late A error"}}:{data:registration(waitlist,workshopId)})); return; }
+        await send(201,{data:registration(waitlist,workshopId)});return;
       }
       if (url.pathname === "/api/v1/auth/me") {
         const id = fromHeader(request);
@@ -346,6 +347,31 @@ try {
   await p.goto('/workshops/101'); await p.until('document.body.innerText.includes("Public details")');
   await p.click('Đăng ký tham gia');
   await p.until('document.body.innerText.includes("PRIVATE-A-TICKET")');
+  // R25-06 SPA resource transitions, including a transport deliberately ignoring abort.
+  await p.goto('/workshops/101'); await p.until('document.body.innerText.includes("Public details")');
+  await p.evaluate(`window.__fetch=window.fetch;window.fetch=(url,opts)=>window.__fetch(url,String(url).includes('/registrations')?{...opts,signal:undefined}:opts)`);
+  state.registrationMode='hold';
+  await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("Đang xử lý")');
+  await p.evaluate(`history.pushState({},'', '/workshops/102');dispatchEvent(new PopStateEvent('popstate'))`);
+  await p.until('document.body.innerText.includes("Chi tiết #102")');
+  state.registrationMode='ok';await p.click('Đăng ký tham gia');
+  await p.until('document.body.innerText.includes("PRIVATE-B-TICKET")');
+  for(const send of heldRegistrations.splice(0)) await send();
+  assert.equal(await p.evaluate('document.body.innerText.includes("PRIVATE-A-TICKET")'),false);
+  await p.evaluate(`history.pushState({},'', '/workshops/101');dispatchEvent(new PopStateEvent('popstate'))`);
+  await p.until('document.body.innerText.includes("Chi tiết #101")');
+  state.registrationMode='hold';await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("Đang xử lý")');
+  await p.evaluate(`history.pushState({},'', '/workshops/102');dispatchEvent(new PopStateEvent('popstate'))`);
+  await p.until('document.body.innerText.includes("Chi tiết #102")');
+  await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("Đang xử lý")');
+  const late=heldRegistrations.shift();await late(true);
+  assert.equal(await p.evaluate('document.body.innerText.includes("Late A error")'),false);
+  assert.equal(await p.evaluate('document.body.innerText.includes("Đang xử lý")'),true);
+  for(const send of heldRegistrations.splice(0))await send();
+  await p.until('document.body.innerText.includes("PRIVATE-B-TICKET")');
+  state.registrationMode='ok';
+  await p.goto('/workshops/101');await p.until('document.body.innerText.includes("Public details")');
+  await p.click('Đăng ký tham gia');await p.until('document.body.innerText.includes("PRIVATE-A-TICKET")');
   // SDK account switch without navigation must remount private registration state.
   await p.evaluate(`import('/src/lib/supabase.ts').then(m=>m.supabase.auth.setSession(${JSON.stringify({access_token:token(actors.b),refresh_token:'fixture-only'})}))`);
   await p.until('document.body.innerText.includes("Actor B")');
@@ -381,5 +407,5 @@ try {
   await mock.goto('/workshops/102');await mock.until('document.body.innerText.includes("Đăng ký tham gia")');
   await mock.click('Đăng ký tham gia');await mock.until('document.body.innerText.includes("Đăng ký thành công")');
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({status:'PASS',scope:'PR21 + PR25 combined Chromium fixtures; NOT runtime',checks:['guest public catalog/detail','student confirmed booking','account switch clears private ticket','pending abort ignores stale result','waitlist explicit consent','organizer blocked','mock guest booking/waitlist remains explicit demo'],registrations:state.registrations}));
+  console.log(JSON.stringify({status:'PASS',scope:'PR21 + PR25 combined Chromium fixtures; NOT runtime',checks:['SPA A-B-A scope; stale success/error/finally with abort-ignoring transport','guest public catalog/detail','student confirmed booking','account switch clears private ticket','pending abort ignores stale result','waitlist explicit consent','organizer blocked','mock guest booking/waitlist remains explicit demo'],registrations:state.registrations}));
 } finally {await Promise.allSettled(opened.map(p=>p.close()))}

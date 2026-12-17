@@ -56,12 +56,13 @@ function mapRegistrationError(err: unknown): FeedbackBanner {
 
 export function WorkshopDetailPage() {
   const { state: auth } = useAuth();
+  const { id } = useParams<{ id: string }>();
   const actor = USE_MOCK
     ? 'mock-demo'
     : auth.status === 'ready' ? `${auth.profile.id}:${auth.profile.role}` : null;
   return (
     <ScopedWorkshopDetail
-      key={actor ?? 'guest'}
+      key={`${actor ?? 'guest'}:${id ?? ''}`}
       actor={actor}
       student={USE_MOCK || (auth.status === 'ready' && auth.profile.role === 'student')}
     />
