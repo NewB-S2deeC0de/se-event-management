@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useAuth } from '../auth/AuthProvider';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
@@ -54,6 +55,20 @@ function mapRegistrationError(err: unknown): FeedbackBanner {
 }
 
 export function WorkshopDetailPage() {
+  const { state: auth } = useAuth();
+  const actor = USE_MOCK
+    ? 'mock-demo'
+    : auth.status === 'ready' ? `${auth.profile.id}:${auth.profile.role}` : null;
+  return (
+    <ScopedWorkshopDetail
+      key={actor ?? 'guest'}
+      actor={actor}
+      student={USE_MOCK || (auth.status === 'ready' && auth.profile.role === 'student')}
+    />
+  );
+}
+
+function ScopedWorkshopDetail({ actor, student }: { actor: string | null; student: boolean }) {
   const { id } = useParams<{ id: string }>();
 
   const [workshop, setWorkshop] = useState<Workshop | null>(null);
@@ -66,6 +81,8 @@ export function WorkshopDetailPage() {
   const [waitlistModalOpen, setWaitlistModalOpen] = useState(false);
   const [registrationResult, setRegistrationResult] = useState<Registration | null>(null);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+
+  const registrationController = useRef<AbortController | null>(null);
 
   const activeControllerRef = useRef<AbortController | null>(null);
 
@@ -131,6 +148,7 @@ export function WorkshopDetailPage() {
 
     return () => {
       activeControllerRef.current?.abort();
+      registrationController.current?.abort();
     };
   }, [loadWorkshop]);
 
@@ -143,7 +161,9 @@ export function WorkshopDetailPage() {
   useVisibilityPolling(pollRefresh, POLL_INTERVAL_MS, Boolean(id) && !notFound);
 
   const handleRegister = async (acceptWaitlist: boolean) => {
-    if (!id || submitting) return;
+    if (!id || submitting || !actor || !student) return;
+    const request = new AbortController();
+    registrationController.current = request;
 
     setSubmitting(true);
     setFeedback(null);
@@ -153,12 +173,15 @@ export function WorkshopDetailPage() {
       const res = await registerForWorkshop(id, {
         acceptWaitlist,
         idempotencyKey,
+        signal: request.signal,
       });
+      if (request.signal.aborted) return;
 
       setRegistrationResult(res.data);
       setWaitlistModalOpen(false);
       await loadWorkshop({ background: true });
     } catch (err) {
+      if (request.signal.aborted) return;
       if (err instanceof ApiError && err.code === 'WORKSHOP_FULL' && !acceptWaitlist) {
         setWaitlistModalOpen(true);
         await loadWorkshop({ background: true });
@@ -172,7 +195,7 @@ export function WorkshopDetailPage() {
         await loadWorkshop({ background: true });
       }
     } finally {
-      setSubmitting(false);
+      if (!request.signal.aborted) setSubmitting(false);
     }
   };
 
@@ -268,7 +291,7 @@ export function WorkshopDetailPage() {
   const isAlreadyRegistered =
     registrationResult !== null || feedback?.type === 'already_registered';
   const isWaitlistMode = !isClosed && !isAlreadyRegistered && workshop.remaining_slots === 0;
-  const isActionDisabled = isClosed || isAlreadyRegistered || submitting;
+  const isActionDisabled = isClosed || isAlreadyRegistered || submitting || !student;
 
   const primaryButtonLabel = submitting
     ? 'Đang xử lý…'
@@ -511,6 +534,13 @@ export function WorkshopDetailPage() {
                 </div>
               ) : null}
 
+              {!USE_MOCK && !student ? (
+                <p role="status" className="text-sm text-muted">
+                  {actor ? 'Chỉ tài khoản sinh viên được đăng ký workshop.' : (
+                    <Link to="/auth">Đăng nhập bằng tài khoản sinh viên để đăng ký.</Link>
+                  )}
+                </p>
+              ) : null}
               <button
                 type="button"
                 disabled={isActionDisabled}

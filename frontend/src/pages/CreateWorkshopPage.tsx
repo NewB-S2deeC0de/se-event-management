@@ -123,7 +123,7 @@ export function CreateWorkshopPage() {
         }
         setErrors(fields);
       }
-    });
+    }, submission.observation);
   }
   return (
     <section className="max-w-3xl">
@@ -159,7 +159,7 @@ export function CreateWorkshopPage() {
           className="mb-5 min-h-11 rounded-lg border border-border px-4"
           onClick={() => {
             void workflow
-              .startNew(setSubmission)
+              .startNew(setSubmission, submission.observation)
               .catch((e) => setReconcileError(e.message));
           }}
         >
@@ -188,7 +188,7 @@ export function CreateWorkshopPage() {
             ; thời điểm: {submission.startedAt ?? "chưa đọc được"}
           </p>
           <form
-            key={submission.intent}
+            key={submission.observation}
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
@@ -205,6 +205,7 @@ export function CreateWorkshopPage() {
                     confirmed: values.get("confirmed") === "on",
                   },
                   setSubmission,
+                  submission.observation,
                 )
                 .then(() => setReconcileError(""))
                 .catch((err) => setReconcileError(err.message));

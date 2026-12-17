@@ -1,5 +1,6 @@
 export type MutationMarker = {
   version: 1;
+  revision?: number;
   intent: string;
   phase:
     | "pending-create"
@@ -39,6 +40,7 @@ export function parseMarker(raw: string | null): MutationMarker | null {
   if (
     !value ||
     value.version !== 1 ||
+    (value.revision !== undefined && (!Number.isSafeInteger(value.revision) || value.revision < 1)) ||
     typeof value.intent !== "string" ||
     !phases.includes(value.phase) ||
     typeof value.startedAt !== "string" ||
@@ -46,7 +48,7 @@ export function parseMarker(raw: string | null): MutationMarker | null {
     (value.workshopId !== undefined && !validWorkshopId(value.workshopId)) ||
     Object.keys(value).some(
       (k) =>
-        !["version", "intent", "phase", "workshopId", "startedAt"].includes(k),
+        !["version", "revision", "intent", "phase", "workshopId", "startedAt"].includes(k),
     )
   )
     throw new Error("Trạng thái lưu chưa xác minh; không gửi yêu cầu mới.");

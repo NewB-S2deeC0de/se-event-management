@@ -19,6 +19,7 @@ import {
   logoutMarker,
   suspendAppSession,
   confirmLogout,
+  acknowledgePeerLogout,
   blockAppSession,
   setActivation,
   activationEnabled,
@@ -65,7 +66,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAppActor(state.status === "ready" ? state.profile.id : null);
   }, [state]);
   async function afterLogout() {
+    const epoch = operation.current;
     const active = await activationStatus();
+    if (epoch !== operation.current) return;
     setActivation(active);
     if (logoutSuspended())
       controller.logoutFailed(
@@ -74,6 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     else if (active) controller.clear();
     else controller.disable(disabledMessage);
   }
+  const peerLoggedOut = useRef(false);
   const operation = useRef(0);
   const logoutTask = useRef<Promise<void> | null>(null);
   async function enabled() {
@@ -102,7 +106,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setActivation(false);
     if (supabase) {
       const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-        if (alive && activationEnabled() && !logoutSuspended()) {
+        if (
+          alive &&
+          !peerLoggedOut.current &&
+          activationEnabled() &&
+          !logoutSuspended()
+        ) {
           if (session?.user.id !== allowedAppActor()) setAppActor(null);
           receivedEvent = true;
           void controller.accept(session);
@@ -121,30 +130,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           "Phiên đã khóa từ tab khác. Hãy hoàn tất đăng xuất.",
         );
       } else {
+        if (!logoutSuspended()) return; // delayed removal after a newer local login
         operation.current++;
         blockAppSession();
         controller.beginLogout();
         supabase?.auth.stopAutoRefresh();
-        void (async () => {
-          try {
-            if (supabase) {
-              const { error } = await supabase.auth.signOut({ scope: "local" });
-              if (error) throw error;
-            }
-            confirmLogout(null);
-            if (alive) await afterLogout();
-          } catch {
-            try {
-              suspendAppSession();
-            } catch {
-              /* fail closed in memory */
-            }
-            if (alive)
-              controller.logoutFailed(
-                "Chưa hoàn tất dọn phiên ở tab này. Hãy thử đăng xuất lại.",
-              );
-          }
-        })();
+        // Marker removal is confirmation by the initiating tab. Never issue a
+        // delayed destructive SDK signOut here: shared storage may already hold
+        // a newer login. Keep this tab guest until an explicit local login.
+        peerLoggedOut.current = true;
+        if (acknowledgePeerLogout()) void afterLogout();
+        else controller.logoutFailed("Một yêu cầu đăng xuất mới đang chờ. Hãy thử lại.");
       }
     };
     window.addEventListener("storage", storage);
@@ -200,6 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw error;
       if (epoch !== operation.current || logoutSuspended())
         throw new Error("Phiên đã thay đổi. Hãy hoàn tất đăng xuất.");
+      peerLoggedOut.current = false;
       controller.resume();
       await controller.accept(data.session);
       client.auth.startAutoRefresh();
@@ -216,6 +213,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (error) throw error;
       if (epoch !== operation.current || logoutSuspended())
         throw new Error("Phiên đã thay đổi. Hãy hoàn tất đăng xuất.");
+      peerLoggedOut.current = false;
       controller.resume();
       await controller.accept(data.session);
       if (data.session) client.auth.startAutoRefresh();

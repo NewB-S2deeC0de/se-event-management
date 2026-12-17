@@ -43,7 +43,7 @@ function pngIntegrity(bytes: Buffer): number {
   )
     throw invalid();
   let position = 8;
-  let frames = 1;
+
   while (position + 12 <= bytes.length) {
     const n = bytes.readUInt32BE(position),
       end = position + 12 + n;
@@ -55,14 +55,14 @@ function pngIntegrity(bytes: Buffer): number {
       throw invalid();
     const kind = bytes.toString("ascii", position + 4, position + 8);
     if (position === 8 && (kind !== "IHDR" || n !== 13)) throw invalid();
-    if (kind === "acTL") {
-      if (n !== 8) throw invalid();
-      frames = bytes.readUInt32BE(position + 8);
-      if (!frames) throw invalid();
+    if (["acTL", "fcTL", "fdAT"].includes(kind)) {
+      // This libvips PNG loader cannot prove APNG frame decoding, even for
+      // one animation frame separate from the default image. Reject all APNG.
+      throw invalid();
     }
     if (kind === "IEND") {
       if (n !== 0 || end !== bytes.length) throw invalid();
-      return frames;
+      return 1;
     }
     position = end;
   }
@@ -120,7 +120,11 @@ export async function decodeImage(
     const decoded = await image
       .raw({ depth: "uchar" })
       .toBuffer({ resolveWithObject: true });
-    if (decoded.info.width * decoded.info.height > MAX_IMAGE_PIXELS)
+    if (decoded.info.width !== width ||
+        decoded.info.height !== height * pages ||
+        (decoded.info.pages ?? 1) !== pages ||
+        decoded.data.length !== width * height * pages * decoded.info.channels ||
+        decoded.info.width * decoded.info.height > MAX_IMAGE_PIXELS)
       throw invalid();
     return detected as "image/jpeg" | "image/png" | "image/webp";
   } catch (error) {

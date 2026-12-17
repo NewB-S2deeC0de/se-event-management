@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { activationStatus } from "./activation";
 import {
   LOGOUT_MARKER,
+  acknowledgePeerLogout,
   appTokensAllowed,
   blockAppSession,
   confirmLogout,
@@ -105,4 +106,20 @@ it("F03 unavailable durable storage fails closed", () => {
   expect(logoutSuspended()).toBe(true);
   expect(() => suspendAppSession()).toThrow();
   expect(appTokensAllowed()).toBe(false);
+});
+
+it("R25-03 peer acknowledgement never mutates shared storage or erases a newer suspension", () => {
+  const marker = suspendAppSession();
+  const remove = vi.spyOn(localStorage, "removeItem");
+  expect(acknowledgePeerLogout()).toBe(false);
+  expect(logoutMarker()).toBe(marker);
+  // The initiator has confirmed SDK signOut and removed its durable marker.
+  localStorage.removeItem(LOGOUT_MARKER);
+  remove.mockClear();
+  expect(acknowledgePeerLogout()).toBe(true);
+  expect(remove).not.toHaveBeenCalled();
+  expect(appTokensAllowed()).toBe(false);
+  const newer = suspendAppSession();
+  expect(acknowledgePeerLogout()).toBe(false);
+  expect(logoutMarker()).toBe(newer);
 });

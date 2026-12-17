@@ -61,6 +61,14 @@ export function confirmLogout(expected: string | null) {
     throw new Error("Không thể xác nhận xóa trạng thái phiên.");
   suspendedInMemory = false;
 }
+// A peer only acknowledges the initiator's confirmed durable removal. Never
+// mutate shared SDK storage or remove a marker from a newer logout request.
+export function acknowledgePeerLogout() {
+  if (logoutMarker() !== null) return false;
+  suspendedInMemory = false;
+  appActor = null;
+  return true;
+}
 export function setActivation(enabled: boolean) {
   activated = enabled;
 }

@@ -212,3 +212,35 @@ test("F05 scheduler bounds two live jobs, queue length/wait, cancellation and cl
   held2();
   assert.deepEqual(budget.snapshot(), { active: 0, queued: 0 });
 });
+
+test("R25-04 reject one-frame APNG separate default image, corrupt animation and multi-frame APNG", async () => {
+  function chunk(kind, data) {
+    const out = Buffer.alloc(data.length + 12);
+    out.writeUInt32BE(data.length);
+    out.write(kind, 4);
+    data.copy(out, 8);
+    out.writeUInt32BE(crc32(out.subarray(4, out.length - 4)), out.length - 4);
+    return out;
+  }
+  const end = pngChunk(png, "IEND").start;
+  const idat = pngChunk(png, "IDAT");
+  for (const frames of [1, 2]) {
+    for (const corrupt of [false, true]) {
+      const control = Buffer.alloc(8); control.writeUInt32BE(frames);
+      const animationChunks = [];
+      for (let frame = 0; frame < frames; frame++) {
+        const fc = Buffer.alloc(26); fc.writeUInt32BE(frame * 2);
+        fc.writeUInt32BE(png.readUInt32BE(16), 4);
+        fc.writeUInt32BE(png.readUInt32BE(20), 8);
+        fc.writeUInt16BE(1, 20); fc.writeUInt16BE(10, 22);
+        const data = Buffer.concat([Buffer.alloc(4), png.subarray(idat.start + 8, idat.start + 8 + idat.length)]);
+        data.writeUInt32BE(frame * 2 + 1);
+        if (corrupt && frame === frames - 1) data[4] ^= 255;
+        animationChunks.push(chunk("fcTL", fc), chunk("fdAT", data));
+      }
+      // Default IDAT precedes fcTL: it is distinct from the animated frames.
+      const apng = Buffer.concat([png.subarray(0, 33), chunk("acTL", control), png.subarray(33, end), ...animationChunks, png.subarray(end)]);
+      await rejectsImage(validateImage(apng, "image/png"));
+    }
+  }
+});

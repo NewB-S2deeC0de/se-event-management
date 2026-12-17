@@ -190,3 +190,63 @@ it("F02 pending actor A mutation stays unresolved through account switch/logout;
   expect(port.create).toHaveBeenCalledTimes(1);
   expect(port.banner).not.toHaveBeenCalled();
 });
+
+it("R25-02 stale idle cannot adopt another tab banner retry; stale retry cannot create after clear", async () => {
+  const journal = memoryMutationJournal();
+  const port = { create: vi.fn().mockResolvedValue("7"), banner: vi.fn().mockRejectedValue(new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "bad")) };
+  const staleIdle = createSubmission(port, journal);
+  await createSubmission(port, journal).submit(input, file, () => {});
+  await staleIdle.submit(input, file, () => {});
+  expect(port.create).toHaveBeenCalledTimes(1);
+  expect(port.banner).toHaveBeenCalledTimes(1);
+  expect(staleIdle.snapshot().phase).toBe("banner-retry");
+  journal.clear(journal.read()!.intent);
+  await staleIdle.submit(input, file, () => {});
+  expect(port.create).toHaveBeenCalledTimes(1);
+  expect(port.banner).toHaveBeenCalledTimes(1);
+  expect(staleIdle.snapshot().phase).toBe("idle");
+});
+it("R25-02 stale reconciliation cannot downgrade same intent advanced to complete; stale startNew cannot clear successor", async () => {
+  const journal = memoryMutationJournal();
+  const port = { create: vi.fn().mockResolvedValue("7"), banner: vi.fn().mockRejectedValue(new TypeError("lost")) };
+  const stale = createSubmission(port, journal);
+  await stale.submit(input, file, () => {});
+  const current = createSubmission(port, journal);
+  await current.reconcile({outcome:"completed", reference:"trusted", confirmed:true}, () => {});
+  await expect(stale.reconcile({outcome:"banner-rejected", reference:"old", confirmed:true}, () => {})).rejects.toThrow();
+  expect(journal.read()!.phase).toBe("complete");
+  const oldComplete = createSubmission(port, journal);
+  await current.startNew(() => {});
+  await current.submit(input, null, () => {});
+  await expect(oldComplete.startNew(() => {})).rejects.toThrow();
+  expect(journal.read()!.phase).toBe("complete");
+});
+
+it("R25-02 revision rejects stale retry after same intent returns to same phase", async () => {
+  const journal = memoryMutationJournal();
+  const port = { create: vi.fn().mockResolvedValue("7"), banner: vi.fn().mockRejectedValue(new ApiError(415,"UNSUPPORTED_MEDIA_TYPE","bad")) };
+  const first=createSubmission(port,journal);
+  await first.submit(input,file,()=>{});
+  const stale=createSubmission(port,journal);
+  const revision=journal.read()!.revision!;
+  await first.submit(input,file,()=>{});
+  expect(journal.read()!.revision).toBeGreaterThan(revision);
+  await stale.submit(input,file,()=>{});
+  expect(port.banner).toHaveBeenCalledTimes(2);
+});
+
+it("R25-02 rendered observation remains binding even if storage refresh runs before React updates the DOM", async () => {
+  const journal=memoryMutationJournal();
+  const port={create:vi.fn().mockResolvedValue("7"),banner:vi.fn().mockRejectedValue(new ApiError(415,"UNSUPPORTED_MEDIA_TYPE","bad"))};
+  const stale=createSubmission(port,journal);
+  const rendered=stale.snapshot().observation;
+  await createSubmission(port,journal).submit(input,file,()=>{});
+  stale.refresh(()=>{}); // workflow knows latest marker, caller still has old rendered action
+  await stale.submit(input,file,()=>{},rendered);
+  expect(port.banner).toHaveBeenCalledTimes(1);
+  const retryObservation=stale.snapshot().observation;
+  journal.write({...journal.read()!,phase:"complete"});
+  stale.refresh(()=>{});
+  await expect(stale.reconcile({outcome:"banner-rejected",reference:"old proof",confirmed:true},()=>{},retryObservation)).rejects.toThrow();
+  expect(journal.read()!.phase).toBe("complete");
+});

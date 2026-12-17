@@ -12,6 +12,7 @@ const state = {
   creates: 0,
   banners: 0,
   authMutations: 0,
+  logoutCalls: 0,
 };
 const actors = {
   a: "11111111-1111-4111-8111-111111111111",
@@ -155,6 +156,7 @@ async function page(base = root) {
           return;
         }
         if (url.pathname.endsWith("/logout")) {
+          state.logoutCalls++;
           await send(
             state.logoutFail ? 503 : 204,
             state.logoutFail ? { message: "Fixture network failure" } : {},
@@ -538,6 +540,40 @@ try {
     'document.body.innerText.includes("Storage fixture blocked")||document.body.innerText.includes("Không thể")',
   );
   assert.equal(state.creates, beforeCapabilities);
+  // R25-03 delay the peer removal handler until after a new shared login.
+  // Run same-account and different-account transitions; no peer SDK signOut
+  // exists to succeed/fail late against the replacement session.
+  await p.goto("/auth");
+  await p.until('document.body.innerText.includes("Tài khoản của bạn")');
+  for (const nextActor of ["a", "b"]) {
+    const peer = await page(); opened.push(peer);
+    await peer.call("Page.addScriptToEvaluateOnNewDocument", {source: `
+      window.__held=[];
+      const add=window.addEventListener.bind(window);
+      window.addEventListener=function(type,fn,opts){
+        if(type==='storage') return add(type,e=>{
+          if(e.key==='wms:auth:v1:logout-suspended' && e.newValue===null) window.__held.push(()=>fn(e));
+          else fn(e);
+        },opts);
+        return add(type,fn,opts);
+      };`});
+    await peer.goto("/auth");
+    await peer.until('document.body.innerText.includes("Tài khoản của bạn")');
+    await p.click("Đăng xuất");
+    await p.until('!!document.querySelector("input[name=email]")');
+    await peer.until('window.__held.length>0');
+    await login(p,nextActor);
+    await p.until(`document.body.innerText.includes("Actor ${nextActor.toUpperCase()}")`);
+    const logoutCount=state.logoutCalls;
+    state.logoutFail=true; // a stale cleanup would now fail and re-suspend
+    await peer.evaluate('window.__held.splice(0).forEach(run=>run())');
+    await peer.until('!!document.querySelector("input[name=email]")');
+    assert.equal(state.logoutCalls,logoutCount);
+    assert.equal(await p.evaluate('localStorage.getItem("wms:auth:v1:logout-suspended")'),null);
+    assert.equal(await p.evaluate("import('/src/lib/supabase.ts').then(m=>m.getAccessToken()).then(t=>t!==null)"),true);
+    state.logoutFail=false;
+    await peer.close(); opened.splice(opened.indexOf(peer),1);
+  }
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({
@@ -559,6 +595,7 @@ try {
         "deliberate new intent after verified completion",
         "profile 403/500 logout path",
         "no DOM warnings",
+        "delayed peer cleanup after same/different account login cannot mutate SDK or suspend replacement",
       ],
     }),
   );

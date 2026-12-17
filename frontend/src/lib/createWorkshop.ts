@@ -87,6 +87,8 @@ export function localToUtc(value: string): string {
   return Number.isNaN(date.valueOf()) ? "" : date.toISOString();
 }
 export type Submission = {
+  /** Opaque observation bound to the rendered action, never an authorization token. */
+  observation?: string;
   phase: "idle" | "pending" | "created" | "banner-retry" | "uncertain";
   workshopId?: string;
   intent?: string;
@@ -141,8 +143,10 @@ export function createSubmission(
   journal: MutationJournal = memoryMutationJournal(),
 ) {
   let state: Submission;
+  let observed: MutationMarker | null = null;
   try {
-    state = restored(journal.read());
+    observed = journal.read();
+    state = restored(observed);
   } catch {
     state = {
       phase: "uncertain",
@@ -150,11 +154,21 @@ export function createSubmission(
         "Không đọc được bộ nhớ intent; không gửi mutation. Hãy khôi phục bộ nhớ và xác minh với người phụ trách.",
     };
   }
+  state = { ...state, observation: JSON.stringify(observed) };
+  const persist = (marker: MutationMarker) => {
+    const current = journal.read();
+    const next = {
+      ...marker,
+      revision: (current?.intent === marker.intent ? current.revision ?? 0 : 0) + 1,
+    };
+    journal.write(next);
+    observed = next;
+  };
   const publish = (
     value: Submission,
     onChange: (value: Submission) => void,
   ) => {
-    state = value;
+    state = { ...value, observation: JSON.stringify(observed) };
     onChange(state);
   };
   return {
@@ -162,7 +176,8 @@ export function createSubmission(
     refresh(onChange: (s: Submission) => void) {
       if (state.phase !== "pending") {
         try {
-          publish(restored(journal.read()), onChange);
+          observed = journal.read();
+          publish(restored(observed), onChange);
         } catch {
           publish(
             {
@@ -178,6 +193,7 @@ export function createSubmission(
       input: CreateWorkshopInput,
       file: File | null,
       onChange: (s: Submission) => void,
+      expected = state.observation,
     ) {
       if (["pending", "uncertain", "created"].includes(state.phase)) return;
       try {
@@ -185,6 +201,11 @@ export function createSubmission(
           // Re-read under the browser-wide actor lock, not only at component mount.
           const previous = journal.read();
           const current = restored(previous);
+          if (expected !== JSON.stringify(previous)) {
+            observed = previous;
+            publish(current, onChange);
+            return;
+          }
           if (current.phase === "uncertain" || current.phase === "created") {
             publish(current, onChange);
             return;
@@ -218,7 +239,7 @@ export function createSubmission(
           );
           try {
             if (!id) {
-              journal.write({ ...marker, phase: "pending-create" });
+              persist({ ...marker, phase: "pending-create" });
               id = await port.create(input);
               if (!validWorkshopId(id))
                 throw new Error("Unknown create output.");
@@ -232,17 +253,17 @@ export function createSubmission(
                 onChange,
               );
               // Persist successful create BEFORE any optional banner attempt.
-              journal.write({ ...marker, phase: "created", workshopId: id });
+              persist({ ...marker, phase: "created", workshopId: id });
             }
             if (file) {
-              journal.write({
+              persist({
                 ...marker,
                 phase: "pending-banner",
                 workshopId: id,
               });
               await port.banner(id, file);
             }
-            journal.write({ ...marker, phase: "complete", workshopId: id });
+            persist({ ...marker, phase: "complete", workshopId: id });
             publish(
               {
                 phase: "created",
@@ -256,14 +277,17 @@ export function createSubmission(
           } catch (error) {
             if (definiteFailure(error)) {
               if (id)
-                journal.write({
+                persist({
                   ...marker,
                   phase: "banner-retry",
                   workshopId: id,
                 });
-              else journal.clear(marker.intent);
+              else {
+                journal.clear(marker.intent);
+                observed = null;
+              }
             } else
-              journal.write({ ...marker, phase: "uncertain", workshopId: id });
+              persist({ ...marker, phase: "uncertain", workshopId: id });
             publish(
               {
                 intent: marker.intent,
@@ -298,25 +322,37 @@ export function createSubmission(
         );
       }
     },
-    async startNew(onChange: (s: Submission) => void) {
+    async startNew(onChange: (s: Submission) => void, expected = state.observation) {
       await journal.exclusive(async () => {
         const marker = journal.read();
+        if (expected !== JSON.stringify(marker)) {
+          observed = marker;
+          publish(restored(marker), onChange);
+          throw new Error("Intent đã thay đổi; hãy kiểm tra rồi thao tác lại.");
+        }
         if (marker?.phase !== "complete")
           throw new Error("Intent chưa hoàn tất; cần reconciliation.");
         journal.clear(marker.intent);
+        observed = null;
         publish({ phase: "idle" }, onChange);
       });
     },
-    async reconcile(proof: Reconciliation, onChange: (s: Submission) => void) {
+    async reconcile(
+      proof: Reconciliation,
+      onChange: (s: Submission) => void,
+      expected = state.observation,
+    ) {
       if (!proof.confirmed || !proof.reference.trim())
         throw new Error(
           "Cần xác nhận từ người được ủy quyền và mã tham chiếu xác minh.",
         );
-      const expected = state.intent;
       await journal.exclusive(async () => {
         const marker = journal.read();
-        if (marker?.intent !== expected)
+        if (JSON.stringify(marker) !== expected || marker?.phase === "complete") {
+          observed = marker;
+          publish(restored(marker), onChange);
           throw new Error("Intent đã thay đổi; cần xác minh lại.");
+        }
         if (!marker) throw new Error("Không có marker để đối chiếu.");
         if (proof.outcome === "not-created") {
           if (marker.workshopId)
@@ -324,6 +360,7 @@ export function createSubmission(
               "Đã biết workshop ID; không thể reset thành create mới.",
             );
           journal.clear(marker.intent);
+          observed = null;
           publish(
             {
               phase: "idle",
@@ -347,7 +384,7 @@ export function createSubmission(
           workshopId: id,
           phase: proof.outcome === "completed" ? "complete" : "banner-retry",
         };
-        journal.write(next);
+        persist(next);
         publish(restored(next), onChange);
       });
     },
