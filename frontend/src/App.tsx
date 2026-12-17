@@ -6,6 +6,7 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { OrganizerLayout } from "./components/OrganizerLayout";
 import { StudentLayout } from "./components/StudentLayout";
 import { PlaceholderPage } from "./pages/PlaceholderPage";
+import { WorkshopDetailPage } from "./pages/WorkshopDetailPage";
 import { WorkshopListPage } from "./pages/WorkshopListPage";
 
 export function App() {
@@ -15,16 +16,7 @@ export function App() {
         <Routes>
           <Route element={<StudentLayout />}>
             <Route index element={<WorkshopListPage />} />
-            <Route
-              path="/workshops/:id"
-              element={
-                <PlaceholderPage
-                  title="Chi tiết Workshop & Đăng ký"
-                  issueNumber="#5 / #10"
-                  description="Màn hình chi tiết workshop và luồng đăng ký/hàng chờ FIFO đang được triển khai ở Issue #5."
-                />
-              }
-            />
+            <Route path="/workshops/:id" element={<WorkshopDetailPage />} />
             <Route element={<RoleGuard role="student" />}>
               <Route
                 path="/my-workshops"
