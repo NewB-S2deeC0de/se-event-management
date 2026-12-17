@@ -1,31 +1,39 @@
 # NHẬP MÔN CÔNG NGHỆ PHẦN MỀM
 
-**TÀI LIỆU KIỂM THỬ: Workshop Management System**
-
 ## MỤC LỤC
 
-- [1. Bảng đánh giá thành viên](#bảng-đánh-giá-thành-viên)
-- [2. Kế hoạch kiểm thử](#kế-hoạch-kiểm-thử)
+- [1. Bảng đánh giá thành viên](#1-bảng-đánh-giá-thành-viên)
+- [2. Kế hoạch kiểm thử](#2-kế-hoạch-kiểm-thử)
   - [2.1. Mục tiêu và phạm vi kiểm thử](#21-mục-tiêu-và-phạm-vi-kiểm-thử)
   - [2.2. Chiến lược và cấp độ kiểm thử](#22-chiến-lược-và-cấp-độ-kiểm-thử)
   - [2.3. Môi trường và dữ liệu kiểm thử](#23-môi-trường-và-dữ-liệu-kiểm-thử)
   - [2.4. Tiêu chí bắt đầu và nghiệm thu](#24-tiêu-chí-bắt-đầu-và-nghiệm-thu)
-- [3. Danh sách và đặc tả Test Case](#test-case)
-  - [3.1. Danh sách các test case](#danh-sách-các-test-case)
-  - [3.2. Đặc tả các test case trọng tâm](#đặc-tả-các-test-case)
-    - [3.2.1. Test case 1: Kiểm soát phân quyền RBAC và quyền sở hữu dữ liệu](#test-case-1)
-    - [3.2.2. Test case 2: Chống gửi trùng giao dịch đăng ký bằng Idempotency-Key](#test-case-2)
-    - [3.2.3. Test case 3: Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng](#test-case-3)
-    - [3.2.4. Test case 4: Tìm kiếm, lọc workshop và đăng ký thành công khi còn suất](#test-case-4)
+- [3. Danh sách và đặc tả Test Case](#3-danh-sách-và-đặc-tả-test-case)
+  - [3.1. Danh sách các test case](#31-danh-sách-các-test-case)
+  - [3.2. Đặc tả các test case trọng tâm](#32-đặc-tả-các-test-case-trọng-tâm)
+    - [3.2.1. Test case 1: Kiểm soát phân quyền RBAC và quyền sở hữu dữ liệu](#321-test-case-1-kiểm-soát-phân-quyền-rbac-và-quyền-sở-hữu-dữ-liệu)
+    - [3.2.2. Test case 2: Chống gửi trùng giao dịch đăng ký bằng Idempotency-Key](#322-test-case-2-chống-gửi-trùng-giao-dịch-đăng-ký-bằng-idempotency-key)
+    - [3.2.3. Test case 3: Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng](#323-test-case-3-xử-lý-tranh-chấp-đồng-thời-concurrency-vào-suất-cuối-cùng)
+    - [3.2.4. Test case 4: Tìm kiếm, lọc workshop và đăng ký thành công khi còn suất](#324-test-case-4-tìm-kiếm-lọc-workshop-và-đăng-ký-thành-công-khi-còn-suất)
       - [3.2.4.1. Dữ liệu kiểm thử tìm kiếm và lọc](#3241-dữ-liệu-kiểm-thử-tìm-kiếm-và-lọc)
-    - [3.2.5. Test case 5: Xác nhận vào danh sách chờ khi workshop hết suất](#test-case-5)
-    - [3.2.6. Test case 6: Sinh viên hủy đăng ký chính thức và tự động chuyển suất FIFO](#test-case-6)
-    - [3.2.7. Test case 7: Cập nhật tăng sức chứa workshop và tự động đôn danh sách chờ](#test-case-7)
-    - [3.2.8. Test case 8: Kiểm tra điều kiện tham gia khi đăng ký và chuyển suất](#test-case-8)
-    - [3.2.9. Test case 9: Ban tổ chức hủy workshop và hủy hàng loạt lượt đăng ký hiệu lực](#test-case-9)
-    - [3.2.10. Test case 10: Xem danh sách tham gia và xuất CSV](#test-case-10)
+    - [3.2.5. Test case 5: Xác nhận vào danh sách chờ khi workshop hết suất](#325-test-case-5-xác-nhận-vào-danh-sách-chờ-khi-workshop-hết-suất)
+    - [3.2.6. Test case 6: Sinh viên hủy đăng ký chính thức và tự động chuyển suất FIFO](#326-test-case-6-sinh-viên-hủy-đăng-ký-chính-thức-và-tự-động-chuyển-suất-fifo)
+    - [3.2.7. Test case 7: Cập nhật tăng sức chứa workshop và tự động đôn danh sách chờ](#327-test-case-7-cập-nhật-tăng-sức-chứa-workshop-và-tự-động-đôn-danh-sách-chờ)
+    - [3.2.8. Test case 8: Kiểm tra điều kiện tham gia khi đăng ký và chuyển suất](#328-test-case-8-kiểm-tra-điều-kiện-tham-gia-khi-đăng-ký-và-chuyển-suất)
+    - [3.2.9. Test case 9: Ban tổ chức hủy workshop và hủy hàng loạt lượt đăng ký hiệu lực](#329-test-case-9-ban-tổ-chức-hủy-workshop-và-hủy-hàng-loạt-lượt-đăng-ký-hiệu-lực)
+    - [3.2.10. Test case 10: Xem danh sách tham gia và xuất CSV](#3210-test-case-10-xem-danh-sách-tham-gia-và-xuất-csv)
+- [4. Bổ sung baseline và traceability nghiệm thu](#4-bổ-sung-baseline-và-traceability-nghiệm-thu)
+- [5. WMS verification, PoC và release gates](#5-wms-verification-poc-và-release-gates)
+  - [5.1. Six early PoC groups (R-D12; all NOT RUN independently)](#51-six-early-poc-groups-r-d12-all-not-run-independently)
+  - [5.2. Invariants / acceptance examples](#52-invariants--acceptance-examples)
+  - [5.3. Verification matrix and release gates](#53-verification-matrix-and-release-gates)
+
+
+**TÀI LIỆU KIỂM THỬ: Workshop Management System**
 
 <a id="bảng-đánh-giá-thành-viên"></a>
+
+<a id="1-bảng-đánh-giá-thành-viên"></a>
 
 ## 1. Bảng đánh giá thành viên
 
@@ -38,7 +46,11 @@
 
 <a id="kế-hoạch-kiểm-thử"></a>
 
+<a id="2-kế-hoạch-kiểm-thử"></a>
+
 ## 2. Kế hoạch kiểm thử
+
+<a id="21-mục-tiêu-và-phạm-vi-kiểm-thử"></a>
 
 ### 2.1. Mục tiêu và phạm vi kiểm thử
 
@@ -54,27 +66,33 @@ Kiểm thử hệ thống Workshop Management System (WMS) theo các yêu cầu 
 * **Ngoài phạm vi kiểm thử (Out-of-Scope):**
   * Các tính năng chưa thuộc phạm vi phiên bản hiện tại như thông báo qua email/push notification tự động, quét mã QR check-in và kết nối WebSocket thời gian thực.
 
+<a id="22-chiến-lược-và-cấp-độ-kiểm-thử"></a>
+
 ### 2.2. Chiến lược và cấp độ kiểm thử
 
 | Cấp độ / Loại kiểm thử | Phương pháp & Nội dung thực hiện | Công cụ hỗ trợ |
 | :--- | :--- | :--- |
 | **Kiểm thử API & Tích hợp (Integration Testing)** | Kiểm thử các endpoint nghiệp vụ `/api/v1` theo hợp đồng API Contract: kiểm tra mã trạng thái HTTP (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `413`, `415`), cấu trúc JSON envelope `data`/`error`, quy tắc ánh xạ dữ liệu và giao dịch PostgreSQL/RPC. | Postman / Newman, cURL |
-| **Kiểm thử Toàn vẹn CSDL (Database Testing)** | Kiểm tra hoạt động của các trigger (`wms_update_confirmed_count`, `wms_sync_waiting_list`), ràng buộc `CHECK (0 <= confirmed_count <= capacity)`, partial unique index chống đăng ký trùng và chính sách bảo mật RLS. | Supabase SQL Editor |
+| **Kiểm thử Toàn vẹn CSDL (Database Testing)** | Kiểm tra hoạt động của các trigger (`wms_update_confirmed_count`, `wms_sync_waiting_list`), ràng buộc `CHECK (0 <= confirmed_count <= capacity)`, partial unique index chống đăng ký trùng và chính sách bảo mật RLS. | Actual runtime/owner connections trên test; SQL Editor chỉ hỗ trợ inventory |
 | **Kiểm thử Tranh chấp Đồng thời (Concurrency Testing)** | Mô phỏng 20–50 request gửi đồng thời vào 1 workshop chỉ còn 1 suất trống (và kịch bản hủy vé song song với đăng ký mới) để xác minh khóa dòng `FOR UPDATE` và thứ tự FIFO `(joined_at, id)`. | K6 / Apache JMeter / Script bất đồng bộ |
 | **Kiểm thử Hệ thống Đầu–Cuối (End-to-End UI Testing)** | Kiểm thử luồng thao tác thực tế của Sinh viên và Ban tổ chức trên giao diện web responsive (máy tính và thiết bị di động), bao gồm cơ chế polling cập nhật dữ liệu mỗi 5 giây. | Trình duyệt Chrome / Edge (DevTools Responsive) |
+
+<a id="23-môi-trường-và-dữ-liệu-kiểm-thử"></a>
 
 ### 2.3. Môi trường và dữ liệu kiểm thử
 
 * **Môi trường triển khai:**
   * Frontend: Render Static Site (hoặc môi trường staging cục bộ kết nối HTTPS).
   * Backend: Render Web Service (REST API `/api/v1`).
-  * Database & Auth & Storage: Supabase PostgreSQL, Supabase Auth và Supabase Storage (Public Bucket).
+  * Database & Auth & Storage: Supabase PostgreSQL, Supabase Auth và Supabase Storage (public-read banner bucket sau POC-06).
 * **Dữ liệu kiểm thử chuẩn (Fixture từ `database/seed.sql`):**
   * `wms-organizer@example.com` (vai trò `organizer`): Tài khoản Ban tổ chức sở hữu các workshop mẫu.
   * `wms-student-a@example.com` (`WMS-TEST-A`, `Khoa Kiem Thu`, vai trò `student`): Sinh viên đã có suất `confirmed` trong workshop mẫu `[WMS Seed] FIFO`.
   * `wms-student-b@example.com` (`WMS-TEST-B`, `Khoa Kiem Thu`, vai trò `student`): Sinh viên đứng vị trí số 1 trong `waiting_list`.
   * `wms-student-c@example.com` (`WMS-TEST-C`, `Khoa Kiem Thu`, vai trò `student`): Sinh viên đứng vị trí số 2 trong `waiting_list`.
   * Hai workshop mẫu: `[WMS Seed] FIFO` (sức chứa 1, đã đầy, có 2 người chờ) và `[WMS Seed] Last Seat` (sức chứa 1, còn trống 1 chỗ để kiểm thử tranh chấp).
+
+<a id="24-tiêu-chí-bắt-đầu-và-nghiệm-thu"></a>
 
 ### 2.4. Tiêu chí bắt đầu và nghiệm thu
 
@@ -83,9 +101,13 @@ Kiểm thử hệ thống Workshop Management System (WMS) theo các yêu cầu 
 
 <a id="test-case"></a>
 
+<a id="3-danh-sách-và-đặc-tả-test-case"></a>
+
 ## 3. Danh sách và đặc tả Test Case
 
 <a id="danh-sách-các-test-case"></a>
+
+<a id="31-danh-sách-các-test-case"></a>
 
 ### 3.1. Danh sách các test case
 
@@ -104,11 +126,15 @@ Kiểm thử hệ thống Workshop Management System (WMS) theo các yêu cầu 
 
 <a id="đặc-tả-các-test-case"></a>
 
+<a id="32-đặc-tả-các-test-case-trọng-tâm"></a>
+
 ### 3.2. Đặc tả các test case trọng tâm
 
 Người soạn thảo TC-01–TC-10: Nguyễn Thế Anh (24120164). Mỗi test case chạy trên fixture độc lập hoặc được khôi phục trước khi chạy; ID trong đường dẫn là ID thực tế. Mỗi đăng ký mới sử dụng UUID v4 riêng. Các tài khoản bổ sung và dữ liệu biến thể phải được tạo trên môi trường kiểm thử. Kết quả thực tế chưa được xác nhận.
 
 <a id="test-case-1"></a>
+
+<a id="321-test-case-1-kiểm-soát-phân-quyền-rbac-và-quyền-sở-hữu-dữ-liệu"></a>
 
 #### 3.2.1. Test case 1: Kiểm soát phân quyền RBAC và quyền sở hữu dữ liệu
 
@@ -125,6 +151,8 @@ Người soạn thảo TC-01–TC-10: Nguyễn Thế Anh (24120164). Mỗi test 
 
 <a id="test-case-2"></a>
 
+<a id="322-test-case-2-chống-gửi-trùng-giao-dịch-đăng-ký-bằng-idempotency-key"></a>
+
 #### 3.2.2. Test case 2: Chống gửi trùng giao dịch đăng ký bằng `Idempotency-Key`
 
 | Trường đặc tả | Nội dung chi tiết |
@@ -139,6 +167,8 @@ Người soạn thảo TC-01–TC-10: Nguyễn Thế Anh (24120164). Mỗi test 
 | **Result** | *Not Run (chưa kiểm thử)* |
 
 <a id="test-case-3"></a>
+
+<a id="323-test-case-3-xử-lý-tranh-chấp-đồng-thời-concurrency-vào-suất-cuối-cùng"></a>
 
 #### 3.2.3. Test case 3: Xử lý tranh chấp đồng thời (Concurrency) vào suất cuối cùng
 
@@ -155,6 +185,8 @@ Người soạn thảo TC-01–TC-10: Nguyễn Thế Anh (24120164). Mỗi test 
 
 <a id="test-case-4"></a>
 
+<a id="324-test-case-4-tìm-kiếm-lọc-workshop-và-đăng-ký-thành-công-khi-còn-suất"></a>
+
 #### 3.2.4. Test case 4: Tìm kiếm, lọc workshop và đăng ký thành công khi còn suất
 
 | Trường đặc tả | Nội dung chi tiết |
@@ -167,6 +199,8 @@ Người soạn thảo TC-01–TC-10: Nguyễn Thế Anh (24120164). Mỗi test 
 | **Test steps** | Mở danh sách, tìm theo từ khóa và áp dụng lần lượt các bộ lọc, sau đó kiểm tra kết quả kết hợp; thử từ khóa không khớp và khôi phục bộ lọc ban đầu; đối chiếu `GET /api/v1/workshops` và `GET /api/v1/workshops/{id}`. Mở chi tiết W-A, đăng nhập A, bấm đăng ký một lần; kiểm tra `POST /api/v1/workshops/{id}/registrations`, `GET /api/v1/me/registrations` và CSDL. |
 | **Actual Output** | *Chưa thực hiện kiểm thử.* |
 | **Result** | *Not Run (chưa kiểm thử)* |
+
+<a id="3241-dữ-liệu-kiểm-thử-tìm-kiếm-và-lọc"></a>
 
 ##### 3.2.4.1. Dữ liệu kiểm thử tìm kiếm và lọc
 
@@ -186,6 +220,8 @@ Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 
 
 <a id="test-case-5"></a>
 
+<a id="325-test-case-5-xác-nhận-vào-danh-sách-chờ-khi-workshop-hết-suất"></a>
+
 #### 3.2.5. Test case 5: Xác nhận vào danh sách chờ khi workshop hết suất
 
 | Trường đặc tả | Nội dung chi tiết |
@@ -200,6 +236,8 @@ Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 
 | **Result** | *Not Run (chưa kiểm thử)* |
 
 <a id="test-case-6"></a>
+
+<a id="326-test-case-6-sinh-viên-hủy-đăng-ký-chính-thức-và-tự-động-chuyển-suất-fifo"></a>
 
 #### 3.2.6. Test case 6: Sinh viên hủy đăng ký chính thức và tự động chuyển suất FIFO
 
@@ -216,6 +254,8 @@ Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 
 
 <a id="test-case-7"></a>
 
+<a id="327-test-case-7-cập-nhật-tăng-sức-chứa-workshop-và-tự-động-đôn-danh-sách-chờ"></a>
+
 #### 3.2.7. Test case 7: Cập nhật tăng sức chứa workshop và tự động đôn danh sách chờ
 
 | Trường đặc tả | Nội dung chi tiết |
@@ -230,6 +270,8 @@ Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 
 | **Result** | *Not Run (chưa kiểm thử)* |
 
 <a id="test-case-8"></a>
+
+<a id="328-test-case-8-kiểm-tra-điều-kiện-tham-gia-khi-đăng-ký-và-chuyển-suất"></a>
 
 #### 3.2.8. Test case 8: Kiểm tra điều kiện tham gia khi đăng ký và chuyển suất
 
@@ -246,6 +288,8 @@ Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 
 
 <a id="test-case-9"></a>
 
+<a id="329-test-case-9-ban-tổ-chức-hủy-workshop-và-hủy-hàng-loạt-lượt-đăng-ký-hiệu-lực"></a>
+
 #### 3.2.9. Test case 9: Ban tổ chức hủy workshop và hủy hàng loạt lượt đăng ký hiệu lực
 
 | Trường đặc tả | Nội dung chi tiết |
@@ -260,6 +304,8 @@ Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 
 | **Result** | *Not Run (chưa kiểm thử)* |
 
 <a id="test-case-10"></a>
+
+<a id="3210-test-case-10-xem-danh-sách-tham-gia-và-xuất-csv"></a>
 
 #### 3.2.10. Test case 10: Xem danh sách tham gia và xuất CSV
 
@@ -277,7 +323,10 @@ Khoảng ngày được kiểm tra từ 00:00 ngày 19/12 đến trước 00:00 
 
 
 
-## Bổ sung baseline và traceability nghiệm thu
+<a id="bổ-sung-baseline-và-traceability-nghiệm-thu"></a>
+<a id="4-bổ-sung-baseline-và-traceability-nghiệm-thu"></a>
+
+## 4. Bổ sung baseline và traceability nghiệm thu
 
 Các test API trong tài liệu chưa chạy, không chuyển Not Run thành Passed. Demo #3 có signup/login Email/Password, public signup student, profile/JWT/confirmation; OAuth và check-in online ở giai đoạn sau. Fixture DB local và kiểm tra migration không thay thế nghiệm thu HTTP/concurrency hay Supabase Auth.
 
@@ -287,11 +336,11 @@ Các dòng dưới đây là tiêu chí cho triển khai, tất cả expected/ch
 
 | Tình huống | Kết quả mong đợi |
 | :--- | :--- |
-| Speaker bị bỏ qua/null khi POST, bỏ qua/null/rỗng khi PATCH | Kết quả đúng mục 3.1, giữ hoặc xóa diễn giả đúng ý định. |
+| Speaker bị bỏ qua/null khi POST, bỏ qua/null/rỗng khi PATCH | Kết quả đúng [API Contract §4 — Workshop](API_CONTRACT.md#workshop-detail-createupdatestatuscancel-response), giữ hoặc xóa diễn giả đúng ý định. |
 | Tạo workshop qua API | Lưu đủ thời điểm mở, `published/true`, phản hồi `active/open`, không lỗi NOT NULL hoặc CHECK. |
 | Request xử lý trùng mốc hết hạn | Từ chối theo `decision_at`, không ghi dữ liệu một phần. |
-| Workshop chưa đến giờ mở hoặc đang draft | Chưa mở trả lỗi theo mục 3.2. Draft không xuất hiện ở API v1. |
-| Category bị bỏ qua/null/rỗng khi POST/PATCH | Theo mục 3.3 đã được người dùng chốt: POST thiếu/null/rỗng trả 400; PATCH bỏ qua giữ nguyên, null/rỗng trả 400. Chờ nhóm review và implementation. |
+| Workshop chưa đến giờ mở hoặc đang draft | Chưa mở trả lỗi theo [API Contract §5/§8](API_CONTRACT.md#8-error-matrix-và-precedence). Draft không xuất hiện ở API v1. |
+| Category bị bỏ qua/null/rỗng khi POST/PATCH | Theo [API Contract §4 — Workshop](API_CONTRACT.md#workshop-detail-createupdatestatuscancel-response) đã được người dùng chốt: POST thiếu/null/rỗng trả 400; PATCH bỏ qua giữ nguyên, null/rỗng trả 400. Chờ nhóm review và implementation. |
 | Suất cuối vừa hết, người dùng chưa đồng ý vào chờ | `WORKSHOP_FULL`, không tạo lượt chờ. Sinh viên có thể từ chối. |
 | Đồng ý vào chờ và gửi lại vì timeout | Chỉ một lượt đăng ký, giữ nguyên ID. |
 | Đã ở hàng chờ, có suất do hủy hợp lệ hoặc tăng capacity | Tự động chuyển lượt đủ điều kiện theo `(joined_at, id)` lên confirmed, giữ ID, không cần xác nhận lại; vẫn áp dụng khi đóng cổng hoặc quá hạn đăng ký, không áp dụng khi workshop đã hủy hoặc bắt đầu. |
@@ -306,9 +355,9 @@ Các tình huống bổ sung có ID theo review (tất cả **expected, chưa ch
 
 | ID đề xuất | Tình huống | Kết quả mong đợi |
 | :--- | :--- | :--- |
-| AS-26 | Promotion thử rồi admission FULL: capacity=2, A confirmed, B waiting vừa đủ điều kiện, C accept_waitlist=false | Rollback cả promotion và admission theo giới hạn v1 đã chốt tại mục 6.2; B vẫn waiting, còn một suất, không lưu key của C. |
-| AS-27 | Replay key legacy thiếu payload | Theo phương án bảo toàn đã chốt tại mục 6.3; không suy diễn payload. Nếu không xác minh được, 409 IDEMPOTENCY_KEY_REUSED là ngoại lệ replay 200. |
-| AS-28 | PATCH eligibility tương đương khi còn active registration | Không bị chặn chỉ vì khác biểu diễn; parser so sánh ngữ nghĩa theo mục 4.3/6.4. Thay đổi thực sự mới trả 409 theo mục 6.4 đã được người dùng chọn, chờ review nhóm và triển khai. |
+| AS-26 | Promotion thử rồi admission FULL: capacity=2, A confirmed, B waiting vừa đủ điều kiện, C accept_waitlist=false | Rollback cả promotion và admission theo giới hạn v1 đã chốt tại [API Contract §7](API_CONTRACT.md#7-fifo-lifecycle-và-tính-nguyên-tử); B vẫn waiting, còn một suất, không lưu key của C. |
+| AS-27 | Replay key legacy thiếu payload | Theo phương án bảo toàn đã chốt tại [API Contract §7](API_CONTRACT.md#7-fifo-lifecycle-và-tính-nguyên-tử); không suy diễn payload. Nếu không xác minh được, 409 IDEMPOTENCY_KEY_REUSED là ngoại lệ replay 200. |
+| AS-28 | PATCH eligibility tương đương khi còn active registration | Không bị chặn chỉ vì khác biểu diễn; parser so sánh ngữ nghĩa theo [API Contract §4 — Eligibility](API_CONTRACT.md#eligibility-và-patch-điều-kiện) và [§7](API_CONTRACT.md#7-fifo-lifecycle-và-tính-nguyên-tử). Thay đổi thực sự mới trả 409 theo [API Contract §7](API_CONTRACT.md#7-fifo-lifecycle-và-tính-nguyên-tử) đã được người dùng chọn, chờ review nhóm và triển khai. |
 | AS-29 | PATCH deadline vi phạm opens_at | 400 VALIDATION_ERROR trên merged resource, không đổi dữ liệu. |
 | AS-30 | Reopen đúng hoặc sau deadline | 409 REGISTRATION_DEADLINE_PASSED nếu không có lỗi ưu tiên cao hơn (cancelled/started). |
 | AS-31 | Client giả mạo actor/role | Không vượt quyền; field lạ/read-only bị xử lý theo contract; quyền dựa trên identity đã xác minh và kiểm tra role/owner. |
@@ -320,10 +369,10 @@ Các tình huống bổ sung khác (expected, chưa chạy):
 | Tình huống | Kết quả mong đợi |
 | :--- | :--- |
 | Cùng key, payload khác sau thành công | 409 IDEMPOTENCY_KEY_REUSED; không tạo lượt mới |
-| Body bỏ qua và false dùng cùng key | 200 cùng ID sau lần thành công có payload xác minh được; legacy thiếu payload theo mục 6.3/AS-27 |
+| Body bỏ qua và false dùng cùng key | 200 cùng ID sau lần thành công có payload xác minh được; legacy thiếu payload theo [API Contract §7 / AS-27](API_CONTRACT.md#7-fifo-lifecycle-và-tính-nguyên-tử) |
 | Hủy confirmed đồng thời register/capacity edit | Không vượt capacity; queue đủ điều kiện được ưu tiên |
 | Promotion lỗi giữa giao dịch | Rollback cả hủy, counter và queue |
-| Thay eligibility khi có active registration | Thay đổi ngữ nghĩa mới trả 409 theo mục 6.4 đã chốt; biểu diễn tương đương theo AS-28 không bị chặn |
+| Thay eligibility khi có active registration | Thay đổi ngữ nghĩa mới trả 409 theo [API Contract §7](API_CONTRACT.md#7-fifo-lifecycle-và-tính-nguyên-tử) đã chốt; biểu diễn tương đương theo AS-28 không bị chặn |
 | Queue chỉ có người không đủ điều kiện | Không cấp suất sai; có thể còn suất trống |
 | [Demo #3] Auth user cũ, signup Email/Password mới | Profile idempotent, role student mặc định, không tự cấp organizer; backfill tin cậy cho hồ sơ cũ thiếu. Trường hợp OAuth thiếu tên giữ ở scenario giai đoạn sau phía trên. |
 | Anon/authenticated truy cập bảng hoặc RPC ghi trực tiếp | Bị từ chối; Backend role thực hiện đúng quyền |
@@ -344,5 +393,75 @@ Các scenario final review bổ sung, **expected, chưa chạy**:
 | FR-F05-LEGACY | Replay key đã cancelled với payload khác hoặc legacy thiếu payload | 409 IDEMPOTENCY_KEY_REUSED cho cả hai; known payload khớp mới 200 cùng registration cancelled. |
 | FR-F05-BODY | Omitted body, {}, object accept_waitlist=false, JSON null, media sai và malformed JSON | Omitted/{}/object accept_waitlist=false chuẩn hóa false; JSON literal false là scalar không hợp lệ trả 400; JSON null và sai cấu trúc trả 400; media sai khi có body trả 415; JSON lỗi/whitespace-only trả 400. Không mutation/lưu key khi thất bại. |
 
-Mốc refresh 5 giây/hiển thị thay đổi trong 10 giây, giới hạn banner, snapshot và rollback tiếp tục là nội dung cần nhóm duyệt trong contract. Các kiểm thử concurrency và end-to-end chạy ở #12–#14. Bằng chứng database test sẵn sàng cho #1 cần có trước khi đóng Issue #1.
+Các yêu cầu polling, banner, snapshot và rollback đã Approved; runtime vẫn NOT RUN. Expected HTTP/business scenarios được sở hữu tại API Contract §9; bảng trên là traceability kiểm thử, không tạo semantics mới. #1 đã closed ở snapshot 17/12/2026; không suy ra Foundation đã Verified. #12–#14 sở hữu E2E/concurrency/regression.
 
+<a id="wms-verification"></a>
+<a id="wms-verification-poc-và-release-gates"></a>
+<a id="5-wms-verification-poc-và-release-gates"></a>
+
+## 5. WMS verification, PoC và release gates
+
+Approved = quyết định được người phụ trách dự án duyệt; không đồng nghĩa cả nhóm đã duyệt. Proposed = tên/chữ ký/phân công cần cross-review. Implemented = có mã/migration trong commit xác định. Verified = có bằng chứng chạy đúng môi trường/role. Không suy ra Verified từ Approved hoặc merged. HTTP/business semantics và AS IDs chỉ được định nghĩa tại [API Contract](API_CONTRACT.md); migrations là implementation tái hiện được, schema.sql là snapshot cần kiểm tra drift. Khi có xung đột phải ghi section/Decision ID và giải quyết qua review, không tự đổi quyết định.
+
+| ID | Quyết định |
+|---|---|
+| R-D02 | Thêm Issue #15 và G8 Production Readiness; production chỉ chạy verification an toàn. |
+| R-D12 | Chạy sáu nhóm Supabase PoC sớm, lưu migration tái hiện được và cho phép phát triển song song theo dependency gates. |
+
+<a id="56-six-early-poc-groups-r-d12-all-not-run-independently"></a>
+<a id="51-six-early-poc-groups-r-d12-all-not-run-independently"></a>
+
+### 5.1. Six early PoC groups (R-D12; all NOT RUN independently)
+
+| ID | Evidence required on Supabase test | Dependency gate |
+|---|---|---|
+| POC-01 | Inventory runtime role; provision LOGIN secret ngoài repo nếu cần; chạy chính `createDatabase`/onConnect và check:db; TLS, current_user/session_user, bigint exact, kết nối lại. Ưu tiên Session pooler 5432 cho Express long-lived; direct 5432 nếu mạng hỗ trợ; transaction pooler 6543 chỉ sau test tương thích | G2 / Foundation |
+| POC-02 | Tạo NOLOGIN owners, chuyển function ownership bằng deployment role thực tế; kiểm tra quyền CREATE schema/role membership cần lúc deploy, thu hồi quyền dư; không có runtime SET ROLE path; function vẫn chạy sau revoke | G2 / Foundation |
+| POC-03 | Public/protected read và mutation fixture hoặc routine thật; owner grants/RLS positive/negative; runtime từ chối direct SELECT/DML/TRUNCATE/DDL/unauthorized EXECUTE/SET ROLE; deny PUBLIC/browser; kiểm tra trigger owner và column ACL | G2 / Foundation |
+| POC-04 | Auth signup tạo profile student, metadata giả không nâng role, AS-33 rollback, trusted backfill; owner provisioning riêng nếu khả thi | G3 / #3 |
+| POC-05 | Minimal UUID/email projection từ Auth; read owner đúng quyền, runtime không đọc auth.users, không lộ password hash; q/email/total cùng snapshot | G4 / #9 |
+| POC-06 | Hai subchecks độc lập: Storage public-read banner, server-only write và safe compensation (#3/#8); counter column grants, trigger compatibility, FOR NO KEY UPDATE và lock order/profile concurrency (#11/#13, phần quyền cơ bản G2) | G2/G3/G4/G6 theo phần liên quan |
+
+Dùng DB test đã được nhóm cấp quyền, không dùng production cho thử nghiệm phá hủy. POC-01–03 là gate Foundation; chạy POC-04–06 sớm song song, chỉ chặn module cần kết quả tương ứng. Ghi evidence: commit/migration IDs, DB version/transport, role, sanitized commands/results, positive/negative assertion, PASS/FAIL/NOT RUN/BLOCKED, cleanup fixtures. Không đưa connection URL chứa password, JWT hoặc secret vào log. Role provisioning secrets riêng môi trường; migration tái hiện schema/role attributes/ACL, inventory drift, clean install + upgrade. Không tự tuyên bố PoC đã pass từ review tĩnh hoặc từ smoke log #20.
+
+<a id="62-invariants--acceptance-examples"></a>
+<a id="wms-invariants"></a>
+<a id="52-invariants--acceptance-examples"></a>
+
+### 5.2. Invariants / acceptance examples
+
+| ID | Expected invariant/test |
+|---|---|
+| INV-01 | 0 <= confirmed_count <= capacity; remaining_slots = capacity - confirmed_count |
+| INV-02 | At most one active registration per (student, workshop); no simultaneously confirmed/waitlisted |
+| INV-03 | Queue rows exactly correspond to DB waiting registrations, FK identity maintained |
+| INV-04 | Promotion preserves registration ID and registered_at, sets confirmed_at, ticket only confirmed, clears rank; cancellation preserves history |
+| INV-05 | Terminal event cancellation leaves no active registrations; no promotion |
+| INV-06 | Old eligible queue served before new arrival; skip ineligible without removing rank |
+| INV-07 | Key uniqueness per (student, workshop, key), replay same known normalized payload returns same ID; legacy mismatch 409; rollback retains no new key |
+| INV-08 | All tentative writes rollback on business/unexpected failure, including AS-26 |
+| INV-09 | Deadline/start decided at post-lock time; timestamp regression cannot corrupt history |
+| INV-10 | Counts, rank, total, data from same read snapshot and read_at |
+
+AS-26 regression: capacity=2, A confirmed, B waiting eligible, C accept_waitlist=false. Tentatively promote B, C sees FULL -> 409, entire transaction rolls back; B remains waiting, one slot remains. This is approved v1 behavior, not an invitation to split promotion into a background transaction.
+
+<a id="9-verification-matrix-and-release-gates"></a>
+<a id="53-verification-matrix-and-release-gates"></a>
+
+### 5.3. Verification matrix and release gates
+
+| Gate | Required evidence | Owner |
+|---|---|---|
+| G0 Architecture | 47 decisions + 12 refinements preserved, IC-01–11 freeze or explicit blocked owners/criteria, docs reviewed | team |
+| G1 Core | PR #20 merged, #6 closed; P2/P3 resolved by static review; author reports 17/17 tests + build, earlier smoke logs. Independent runtime/CI verification not established by merge | #6 / integration |
+| G2 Foundation | POC-01–03, actual runtime/owner RLS and grants, denied base SELECT/DML/TRUNCATE/SET ROLE/DDL/unauthorized EXECUTE, PUBLIC/browser denial, counter ACL + trigger behavior, schema migration clean/upgrade | foundation |
+| G3 Sprint 1 | Auth valid/invalid/expired, guest public optional token, profile missing, provisioning/AS-33/backfill POC-04, banner storage subcheck POC-06, two owners isolation where applicable, actual create/list/detail runtime | #3/#5/#7 |
+| G4 Module | per-RPC positive/negative permissions, scoped read and errors, role recheck, same snapshot, rollback, idempotency, CSV/email/banner, POC-05/06 relevant subchecks, CORS exposed header | #8/#9/#10/#11 |
+| G5 E2E | full FIFO loop, UI refetch, two sessions <=10s commit-to-visible, cancellation/close/reopen, no PII exposure | #12 |
+| G6 Stress | 20–50 competitors, both consent cases, same key/different key concurrency, lock cutoff, invariants, sanitized concurrency report | #13 |
+| G7 Regression | empty queue/withdraw/retry, Unicode/filter, malformed JSON, >256KiB PAYLOAD_TOO_LARGE, wrong media, banner boundary, stale response, logout, responsive; clock regression simulation if feasible (otherwise explicitly unverified) | #14 and module owners |
+| G8 Production Readiness | #13/#14 accepted; reviewed migration versions, runtime secret + roles/grants/RLS inventory, TLS/pooler, CORS_ORIGIN, SUPABASE_BANNER_BUCKET/public access, safe health/Auth/read and isolated authorized mutation smoke, demo seed, deployment URL and rollback procedure; no destructive tests | #15 / whole team |
+
+A mock test may prove HTTP mapping, not actual DB permissions. DB test must connect using wms_app_runtime, inspect actual function owners and exercise success + denied operations (including wrong actor/owner in allowed routine). Do not test by using service_role and assume runtime works. Run full negative permission tests only in test/staging DB with isolated fixtures and safe rollback. Production G8 uses read-only catalog/effective privilege checks and controlled smoke on isolated demo fixtures where approved; no destructive DML/DDL probes, stress test, clock changes or broad user operations on production. Verify deployment env secrets (not in FE bundle/repo), demo data free of real PII, record sanitized evidence and cleanup/rollback plan. Use at least two students, two organizers and guest, distinct ownership, fixture data and deterministic assertions. For actual runtime failure, report error ID and evidence without credentials. If environment missing, mark BLOCKED/NOT RUN. No approval of runtime merely from design, code inspection or author-provided smoke logs.
+
+Trạng thái consolidation: POC-01–POC-06 NOT RUN; G0 tài liệu đã tích hợp nhưng IC chưa freeze và còn cross-review; G1 merge confirmed, runtime chưa independently verified; G2–G8 NOT RUN/BLOCKED theo dependency. Không chạy database PoC hoặc production checks trong thay đổi docs này.

@@ -26,6 +26,8 @@ Các scenario bên dưới là expected, không chứng nhận runtime coverage.
 
 - App REST: `/api/v1`, JSON UTF-8, `Content-Type: application/json`;
   `/health` ngoài prefix. CSV và multipart là ngoại lệ.
+- Request body JSON tối đa **256 KiB (262.144 byte)**. Body vượt giới hạn trả
+  `413 PAYLOAD_TOO_LARGE`.
 - Field `snake_case`; workshop/registration ID là chuỗi số nguyên thập phân dương
   1–9223372036854775807; user/organizer ID là UUID hợp lệ. Path ID workshop/registration
   sai dạng/ngoài bigint/không tồn tại trả 404 theo precedence; không để lỗi cast thành 500.
@@ -570,6 +572,7 @@ không áp dụng trực tiếp cho Supabase SDK.
 | 409 REGISTRATION_CLOSED | Register khi manual closed |
 | 409 CAPACITY_BELOW_CONFIRMED | Workshop PATCH capacity dưới confirmed_count |
 | 409 CANCELLATION_NOT_ALLOWED | Student cancel active registration khi now >= start |
+| 413 PAYLOAD_TOO_LARGE | Request body JSON vượt 256 KiB (262.144 byte) |
 | 413 FILE_TOO_LARGE | Banner vượt 5 MiB |
 | 415 UNSUPPORTED_MEDIA_TYPE | JSON route có body sai Content-Type, hoặc banner sai MIME/multipart |
 | 500 INTERNAL_ERROR | Lỗi bất ngờ, rollback; message generic |
@@ -706,3 +709,7 @@ Không có bằng chứng DB Supabase readiness hoặc runtime ở lượt tài 
 Reviewer chính issue #2: **@chaengnchang**; assignees **@NewB-S2deeC0de,
 @DatBui1826, @Lowen-here**. Cần review chéo #1/#2 và đồng thuận nhóm trước merge;
 chưa thể tự chứng nhận Definition of Done “được cả nhóm thông qua”.
+
+## 11. Tài liệu triển khai liên quan
+
+HTTP/business semantics và AS IDs tiếp tục được sở hữu duy nhất tại tài liệu này. Kiến trúc/quyền/consistency: [Thiết kế](TAI_LIEU_THIET_KE.md#architecture-decisions); proposed TS/SQL/error interfaces: [backend README](../backend/README.md#wms-interfaces); IC/dependencies: [Proposal](PROPOSAL.md#wms-delivery); PoC/release evidence: [Kiểm thử](TAI_LIEU_KIEM_THU.md#wms-verification). Approved architecture không chứng nhận runtime; không đổi HTTP contract dựa trên chữ ký Proposed.
