@@ -177,7 +177,11 @@ export function WorkshopDetailPage() {
   };
 
   const handlePrimaryClick = () => {
-    if (!workshop || !workshop.is_registration_available || submitting) return;
+    const isClosedNow =
+      !workshop || workshop.event_status === 'cancelled' || !workshop.is_registration_available;
+    const isRegisteredNow =
+      registrationResult !== null || feedback?.type === 'already_registered';
+    if (isClosedNow || isRegisteredNow || submitting) return;
     if (workshop.remaining_slots === 0) {
       setFeedback(null);
       setWaitlistModalOpen(true);
@@ -261,7 +265,26 @@ export function WorkshopDetailPage() {
       : 0;
 
   const isClosed = workshop.event_status === 'cancelled' || !workshop.is_registration_available;
-  const isWaitlistMode = !isClosed && workshop.remaining_slots === 0;
+  const isAlreadyRegistered =
+    registrationResult !== null || feedback?.type === 'already_registered';
+  const isWaitlistMode = !isClosed && !isAlreadyRegistered && workshop.remaining_slots === 0;
+  const isActionDisabled = isClosed || isAlreadyRegistered || submitting;
+
+  const primaryButtonLabel = submitting
+    ? 'Đang xử lý…'
+    : workshop.event_status === 'cancelled'
+      ? 'Workshop đã hủy'
+      : registrationResult?.status === 'confirmed'
+        ? 'Đã đăng ký (Vé chính thức)'
+        : registrationResult?.status === 'waitlisted'
+          ? 'Đã vào danh sách chờ'
+          : feedback?.type === 'already_registered'
+            ? 'Đã có đăng ký đang hoạt động'
+            : !workshop.is_registration_available
+              ? 'Đã đóng đăng ký'
+              : isWaitlistMode
+                ? 'Đăng ký vào danh sách chờ'
+                : 'Đăng ký tham gia';
 
   return (
     <section aria-labelledby="workshop-detail-heading" className="space-y-5">
@@ -490,25 +513,17 @@ export function WorkshopDetailPage() {
 
               <button
                 type="button"
-                disabled={isClosed || submitting}
+                disabled={isActionDisabled}
                 onClick={handlePrimaryClick}
                 className={`w-full rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
-                  isClosed
+                  isClosed || isAlreadyRegistered
                     ? 'bg-muted'
                     : isWaitlistMode
                       ? 'bg-navy hover:bg-navy-hover'
                       : 'bg-teal hover:bg-teal-hover'
                 }`}
               >
-                {submitting
-                  ? 'Đang xử lý…'
-                  : workshop.event_status === 'cancelled'
-                    ? 'Workshop đã hủy'
-                    : !workshop.is_registration_available
-                      ? 'Đã đóng đăng ký'
-                      : isWaitlistMode
-                        ? 'Đăng ký vào danh sách chờ'
-                        : 'Đăng ký tham gia'}
+                {primaryButtonLabel}
               </button>
 
               <p className="text-xs leading-relaxed text-muted">
@@ -524,39 +539,79 @@ export function WorkshopDetailPage() {
         onClose={() => {
           if (!submitting) setWaitlistModalOpen(false);
         }}
-        title="Xác nhận vào danh sách chờ (FIFO)"
+        title={
+          isClosed
+            ? workshop.event_status === 'cancelled'
+              ? 'Workshop đã bị hủy'
+              : 'Cổng đăng ký đã đóng'
+            : 'Xác nhận vào danh sách chờ (FIFO)'
+        }
         footer={
-          <>
+          isClosed ? (
             <button
               type="button"
-              disabled={submitting}
               onClick={() => setWaitlistModalOpen(false)}
-              className="rounded-lg border border-border bg-surface px-4 py-2 text-sm font-medium text-ink hover:bg-bg disabled:opacity-50"
+              className="rounded-lg bg-navy px-4 py-2 text-sm font-semibold text-white hover:bg-navy-hover"
             >
-              Hủy bỏ
+              Đóng
             </button>
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void handleRegister(true)}
-              className="rounded-lg bg-teal px-4 py-2 text-sm font-semibold text-white hover:bg-teal-hover disabled:opacity-50"
-            >
-              {submitting ? 'Đang gửi…' : 'Đồng ý vào hàng chờ'}
-            </button>
-          </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setWaitlistModalOpen(false)}
+                className="rounded-lg border border-border bg-surface px-4 py-2 text-sm font-medium text-ink hover:bg-bg disabled:opacity-50"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleRegister(true)}
+                className="rounded-lg bg-teal px-4 py-2 text-sm font-semibold text-white hover:bg-teal-hover disabled:opacity-50"
+              >
+                {submitting ? 'Đang gửi…' : 'Đồng ý vào hàng chờ'}
+              </button>
+            </>
+          )
         }
       >
-        <div className="space-y-3">
-          <p>
-            Workshop <strong className="text-ink">{workshop.title}</strong> hiện đã đủ sức chứa chính thức (
-            <strong>{workshop.confirmed_count}/{workshop.capacity}</strong>).
-          </p>
-          <p className="text-muted">
-            Hiện đang có <strong className="text-ink">{workshop.waitlist_count}</strong> sinh viên trong danh sách chờ.
-            Nếu bạn đồng ý, hệ thống sẽ xếp bạn vào cuối hàng chờ theo thứ tự thời gian (FIFO) và{' '}
-            <strong className="text-ink">tự động chuyển thành vé chính thức</strong> ngay khi có suất trống hợp lệ mà không cần xác nhận lại.
-          </p>
-        </div>
+        {isClosed ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-badge-closed-text/30 bg-badge-closed-bg p-3.5 text-sm text-badge-closed-text"
+          >
+            {workshop.event_status === 'cancelled' ? (
+              <p>
+                Workshop <strong>{workshop.title}</strong> vừa bị Ban tổ chức hủy. Hệ thống đã ngừng
+                tiếp nhận đăng ký và danh sách chờ.
+              </p>
+            ) : (
+              <p>
+                Cổng đăng ký của workshop <strong>{workshop.title}</strong> vừa đóng hoặc đã hết hạn
+                đăng ký. Bạn không thể tiếp tục tham gia danh sách chờ.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p>
+              Workshop <strong className="text-ink">{workshop.title}</strong> hiện đã đủ sức chứa
+              chính thức (
+              <strong>
+                {workshop.confirmed_count}/{workshop.capacity}
+              </strong>
+              ).
+            </p>
+            <p className="text-muted">
+              Hiện đang có <strong className="text-ink">{workshop.waitlist_count}</strong> sinh viên
+              trong danh sách chờ. Nếu bạn đồng ý, hệ thống sẽ xếp bạn vào cuối hàng chờ theo thứ tự
+              thời gian (FIFO) và <strong className="text-ink">tự động chuyển thành vé chính thức</strong>{' '}
+              ngay khi có suất trống hợp lệ mà không cần xác nhận lại.
+            </p>
+          </div>
+        )}
       </Modal>
     </section>
   );
