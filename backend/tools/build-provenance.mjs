@@ -1,6 +1,6 @@
 // Source/build provenance only. Never proves the deployed database revision.
 import {execFileSync} from 'node:child_process';
-import {readFileSync,writeFileSync,readdirSync,statSync} from 'node:fs';
+import {readFileSync,writeFileSync,readdirSync,statSync,rmSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {resolve,relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -29,7 +29,8 @@ export function executionProvenance(){
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  if(process.argv[2]!=='--record')reject('BUILD_RECORD_COMMAND_REQUIRED');
- // Called by npm build only after successful tsc. Dirty development builds remain
- // usable for unit tests but cannot authorize the remote read-only runner.
- writeFileSync(receipt,JSON.stringify({version:1,...source(),buildDigest:buildDigest()}));
+ // Explicit verified build only. Never preserve an old receipt if recording fails.
+ rmSync(receipt,{force:true});
+ const actual=source();if(actual.dirty)reject('BUILD_PROVENANCE_MISMATCH');
+ writeFileSync(receipt,JSON.stringify({version:1,...actual,buildDigest:buildDigest()}));
 }
