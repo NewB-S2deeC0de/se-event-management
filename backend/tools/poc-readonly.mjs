@@ -22,6 +22,8 @@ export function approvedReadOnlyConfig(approval,env){
  const target=verifiedTestTarget({project:env.WMS_TEST_PROJECT_REF,databaseUrl:env.WMS_TEST_RUNTIME_DB_URL,authUrl:env.WMS_TEST_SUPABASE_URL});
  if(approval.project!==target.project||approval.transport!==target.transport||new URL(env.WMS_TEST_RUNTIME_DB_URL).searchParams.get('sslmode')!=='verify-full')reject('APPROVAL_TARGET_OR_TLS_MISMATCH');
  if(!env.WMS_TEST_SUPABASE_ANON_KEY||!env.WMS_TEST_STUDENT_TOKEN||!env.WMS_TEST_ORGANIZER_TOKEN||!env.WMS_TEST_STUDENT_ID||!env.WMS_TEST_ORGANIZER_ID)reject('APPROVED_ACTORS_REQUIRED');
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+ if(!uuid.test(env.WMS_TEST_STUDENT_ID)||!uuid.test(env.WMS_TEST_ORGANIZER_ID)||env.WMS_TEST_STUDENT_ID===env.WMS_TEST_ORGANIZER_ID||approval.actors?.student!==env.WMS_TEST_STUDENT_ID||approval.actors?.organizer!==env.WMS_TEST_ORGANIZER_ID)reject('APPROVED_ACTOR_SCOPE_MISMATCH');
  return target;
 }
 export async function readOnlyPocs(approval,env){

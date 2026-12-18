@@ -4,7 +4,7 @@ No live mutation authorized in this implementation. Foundation owner is proposed
 
 ## PoC execution inventory
 
-`node backend/tools/poc-readonly.mjs --plan` lists POC01–04, separate POC06 Storage/DB and B08/B09/B11. Without an approval file the runner exits BLOCKED before connections. Approved read-only mode requires version1/environment isolated-test/operator/approvedReadOnly/project/transport/commit/foundationEvidenceRef plus exact protected TEST target, verified existing student/organizer IDs/tokens/anon key. It performs no signup, writes, provider/role changes or migrations; output is PARTIAL READONLY, never G2/G3. Verify-full TLS config is mandatory; success does not certify pooler backend/session behavior. Never use synthetic unit evidence as operator approval.
+`node backend/tools/poc-readonly.mjs --plan` lists POC01–04, separate POC06 Storage/DB and B08/B09/B11. Without an approval file the runner exits BLOCKED before connections. Approved read-only mode requires version1/environment isolated-test/operator/approvedReadOnly/project/transport/commit/foundationEvidenceRef and actors.student/actors.organizer matching protected TEST IDs plus exact protected TEST target, verified existing student/organizer IDs/tokens/anon key. It performs no signup, writes, provider/role changes or migrations; output is PARTIAL READONLY, never G2/G3. Verify-full TLS config is mandatory; success does not certify pooler backend/session behavior. Never use synthetic unit evidence as operator approval.
 
 | Subcheck | Local executable preparation | Actual TEST prerequisite / action |
 |---|---|---|
