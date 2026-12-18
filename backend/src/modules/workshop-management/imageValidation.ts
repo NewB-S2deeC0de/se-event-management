@@ -1,3 +1,4 @@
+import { imageWorkerEnv } from "./workerEnv.js";
 import { fork } from "node:child_process";
 import { ApiError } from "../../middleware/errorHandler.js";
 export { MAX_IMAGE_PIXELS, mapDecoderError } from "./imageDecoder.js";
@@ -23,11 +24,7 @@ export function validateImageWithWorker(
         serialization: "advanced",
         stdio: ["ignore", "ignore", "ignore", "ipc"],
         execArgv: ["--max-old-space-size=128"],
-        env: {
-          PATH: process.env.PATH ?? "",
-          NODE_ENV: process.env.NODE_ENV ?? "production",
-          LANG: "C.UTF-8",
-        },
+        env: imageWorkerEnv(),
       },
     );
     let result: { ok?: boolean; mime?: string; status?: number } | undefined;

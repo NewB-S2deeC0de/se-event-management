@@ -54,3 +54,23 @@ jobs:
       - run: npm run build
       - run: npm audit
       - run: npm audit --omit=dev
+  windows-worker:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: node --test test/image-validation.test.mjs test/worker-env.test.mjs
+      - name: Native Windows sharp import
+        run: node --input-type=module -e "import sharp from 'sharp'; console.log(process.platform, process.version, sharp.versions.sharp, sharp.versions.vips)"
