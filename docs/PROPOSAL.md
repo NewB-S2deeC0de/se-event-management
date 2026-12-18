@@ -620,3 +620,23 @@ Assignees shown for existing issues follow prior repo inspection; suggested extr
 On 17/12/2026 the project user approved the Issue #3 subset of IC-01/02/03/04/05/10: shared actor types and paired manifest; profile/create/banner RPC signatures; JSONB/text IDs; W1001–W1015; minimal ownership guard and internal banner-path projection. Exact adapter contracts and implementation handoff are maintained in [backend README §6](../backend/README.md#6-issue-3-integration-status). This approval does not freeze every consumer interface or mark G0 complete for the whole system.
 
 Foundation ownership, provisioning/backfill, shared eligibility/projection/locking implementation, IC-06/07/08/11 and their runtime evidence remain open. No Foundation migration is added by the independent #3 implementation. Continue POC-01–03 and independent UI/adapters in parallel; runtime integration remains BLOCKED on the relevant Foundation/POC dependencies. The #3 track does not take over #5/#7 catalog or #11 FIFO, and POC-05 remains owned by #9.
+
+### 7.5. Unified cross-review register (18/12/2026)
+
+Snapshot: main57b3591, PR#25 application track; #3/#7–15 open, #5/#6 closed. Foundation owner is **not confirmed**: chaengnchang proposed owner/NewB-S2deeC0de proposed reviewer; user authorizes drafts/disposable local tests only. #7 team must name actual list runtime integrator; #5 owns detail consumer, #8 NewB-S2deeC0de, #9 DatBui1826, #10 Lowen-here, #11/#13 chaengnchang. No assignee changed. User-approved DEV preview is isolated scaffold; consumer feature/adapters remain their owners’ work.
+
+| IC | Current agreement | Owner / consumers / next evidence |
+|---|---|---|
+| IC-01 | #3 scoped VerifiedIdentity/ActorContext approved; global review pending | #3/shared →all; verify imports/optional-token/profile/null cases |
+| IC-02 | #3 JSONB/text bigint/UTC/error envelope scoped approved | shared/#7 →FE/BE; nested ID and pagination snapshot parity |
+| IC-03 | Paired manifest scoped approved; preview separate from auth | #6/#3/#7 →all; route coverage/precedence and zero-network preview |
+| IC-04 | Four #3 entry signatures approved; other issue RPCs proposed | each owner+Foundation; freeze arguments/projections before consumer integration |
+| IC-05 | W1001–W1015 scoped approved, rollback allowlist unchanged | shared/#11 →all; connection reuse is not rollback proof |
+| IC-06 | NEEDS TEAM DECISION / remote BLOCKED | proposed Foundation; owner roles/ACL/RLS transfer and actual POC-01–03 |
+| IC-07 | Draft parser/projection/profile-lock contracts | proposed Foundation+#5/#7/#11 →#8/#9/#10; review `database/drafts/foundation`, grammar/snapshot/counter ACL and UPDATE(full_name) lock privilege |
+| IC-08 | promote_waitlist remains proposed; no engine implementation here | #11 with#8/#10; profile lock order, caller lock and AS-26; no dependency cycle with#7 |
+| IC-09 | Minimal email projection remains#9 gate | Foundation/#9; POC-05 not#3 prerequisite |
+| IC-10 | #3 banner_path/URL/compensation scoped approved; consumer preview pending review | #3/#8+FE; separate POC-06 Storage vs DB, stale-state/manual reconciliation limits |
+| IC-11 | Draft order010→020→030→separate#3 SQL040, no official migration IDs | Foundation+DB owners; clean/upgrade/drift and exact TEST evidence before apply |
+
+All helper/grant/lock proposals in drafts require owner review. Local disposable tests do not freeze global G0 or certify G2/G3. PR boundaries: #25 WP0 only; separate Foundation drafts(WP1/2/4), #3 SQL draft(WP3/6 runbook) stacked on Foundation, verification tooling(WP5) stacked on #25. Do not apply draft SQL to shared projects or retire transitional grants until reviewed replacement is verified.
