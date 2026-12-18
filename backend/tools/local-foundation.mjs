@@ -64,6 +64,14 @@ async function suite(url,mode){
    assert.equal((await admin.query("SELECT wms.evaluate_eligibility('FACULTY=CÔNG NGHỆ;STUDENT_PREFIX=Ab','công nghệ','Ab123') AS ok")).rows[0].ok,true);
    assert.equal((await admin.query("SELECT wms.evaluate_eligibility('STUDENT_PREFIX=Ab',NULL,'ab123') AS ok")).rows[0].ok,false);
   });
+  await check(`${mode} private active rank and projection share full queue before consumer filters`,async()=>{
+   const workshop=(await admin.query("INSERT INTO public.workshops(organizer_id,title,description,location,category,capacity,status,registration_enabled,registration_opens_at,registration_closes_at,starts_at,ends_at) VALUES($1,'Rank fixture','D','L','C',2,'published',true,now(),now()+interval '1 day',now()+interval '2 day',now()+interval '3 day') RETURNING id::text",[uuid.organizer])).rows[0].id;
+   await admin.query("INSERT INTO public.registrations(user_id,workshop_id,status) VALUES($1,$3,'waiting'),($2,$3,'waiting')",[uuid.student,uuid.other,workshop]);
+   await admin.query("UPDATE public.waiting_list SET joined_at='2026-01-01T00:00:00Z' WHERE workshop_id=$1",[workshop]);
+   const rows=(await admin.query('SELECT * FROM wms.active_queue_rank($1)',[workshop])).rows;assert.deepEqual(rows.map(r=>r.queue_position),['1','2']);
+   const projection=(await admin.query('SELECT wms.project_workshop($1,clock_timestamp()) AS data',[workshop])).rows[0].data;assert.equal(projection.waitlist_count,2);assert.equal(projection.is_registration_available,true);
+   await denied(runtime.query('SELECT * FROM wms.active_queue_rank($1)',[workshop]));
+  });
   await check(`${mode} column counter ACL and helper deny matrix`,async()=>{
    await admin.query('SET ROLE wms_mutation_owner');try{
     await denied(admin.query('UPDATE public.workshops SET confirmed_count=1'));
@@ -125,6 +133,12 @@ try{
  await admin.query('CREATE DATABASE clean');await admin.query('CREATE DATABASE upgrade');await admin.end();startupAdmin=undefined;
  const cleanUrl=new URL(base);cleanUrl.pathname='/clean';const upgradeUrl=new URL(base);upgradeUrl.pathname='/upgrade';
  const clean=await suite(cleanUrl.href,'clean');const upgrade=await suite(upgradeUrl.href,'upgrade');
+ await check('existing elevated owner drift is rejected before schema/grants',async()=>{
+  const operator=new pg.Client({connectionString:base});await operator.connect();try{
+   await operator.query('ALTER ROLE wms_read_owner LOGIN');
+   await assert.rejects(operator.query(await sql('database/drafts/foundation/010_roles_acl.sql')),/role drift/);
+  }finally{await operator.query('ALTER ROLE wms_read_owner NOLOGIN');await operator.end()}
+ });
  assert.deepEqual(clean,upgrade);results.push({name:'clean/upgrade column snapshot parity',status:'PASS LOCAL'});
  console.log(JSON.stringify({status:'PASS LOCAL',image,postgres:version,checks:results,remote:'BLOCKED: no approved Supabase TEST',g2:'NOT CERTIFIED'}));
 }catch(error){console.error(JSON.stringify({status:'FAIL LOCAL',test:active,code:error.code??error.name,message:error.message}));process.exitCode=1}

@@ -15,6 +15,18 @@ BEGIN
     CREATE ROLE wms_provision_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
   END IF;
 END $body$;
+-- Existing role drift must fail closed, never silently preserve elevated owners.
+DO $body$
+BEGIN
+ IF EXISTS(SELECT FROM pg_catalog.pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner')
+   AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole))
+ OR EXISTS(SELECT FROM pg_catalog.pg_roles WHERE rolname='wms_app_runtime' AND (NOT rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole))
+ OR EXISTS(SELECT FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.member
+   WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))
+ OR EXISTS(SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace JOIN pg_catalog.pg_roles r ON r.oid=c.relowner
+   WHERE n.nspname='public' AND c.relname IN ('users','workshops','registrations','waiting_list') AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))
+ THEN RAISE EXCEPTION 'Foundation role drift requires owner review'; END IF;
+END $body$;
 CREATE SCHEMA wms;
 REVOKE ALL ON SCHEMA wms FROM PUBLIC, anon, authenticated;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, wms_app_runtime;
@@ -27,8 +39,8 @@ REVOKE ALL ON ALL TABLES IN SCHEMA auth FROM wms_app_runtime;
 -- Existing transitional service_role grants are deliberately not retired here.
 GRANT SELECT (id,full_name,role,student_code,faculty_name) ON public.users TO wms_read_owner,wms_mutation_owner;
 GRANT SELECT ON public.workshops TO wms_read_owner,wms_mutation_owner;
-GRANT SELECT (workshop_id,status) ON public.registrations TO wms_read_owner,wms_mutation_owner;
-GRANT SELECT (workshop_id) ON public.waiting_list TO wms_read_owner,wms_mutation_owner;
+GRANT SELECT (id,workshop_id,status) ON public.registrations TO wms_read_owner,wms_mutation_owner;
+GRANT SELECT (id,registration_id,joined_at,workshop_id) ON public.waiting_list TO wms_read_owner,wms_mutation_owner;
 GRANT INSERT (organizer_id,title,description,location,eligibility_notes,capacity,status,registration_enabled,
  registration_opens_at,registration_closes_at,starts_at,ends_at,speaker,category,banner_path)
  ON public.workshops TO wms_mutation_owner;
