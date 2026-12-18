@@ -1,3 +1,4 @@
+import { observeConnection, ordinaryServerError } from "./connectionLifecycle.js";
 import { deadlines, milliseconds } from "./deadlines.js";
 import pg, { type QueryResultRow } from "pg";
 
@@ -39,17 +40,26 @@ export function createDatabase(connectionString: string, queryMs = deadlines.dat
       params: readonly unknown[] = [],
     ) {
       const client = await pool.connect();
-      let retired = false;
+      const lifecycle = observeConnection(client);
+      const deadline = Date.now() + queryMs;
+      let released = false;
       try {
-        return await client.query<Row>({ text: sql, values: [...params], query_timeout: queryMs } as pg.QueryConfig & { query_timeout: number });
+        const result = await client.query<Row>({ text: sql, values: [...params], query_timeout: queryMs } as pg.QueryConfig & { query_timeout: number });
+        if (await lifecycle.idleBefore(deadline)) { client.release(); released = true; }
+        else { released = true; await lifecycle.retire(); }
+        return result;
       } catch (error) {
-        // A client-side deadline is NOT proof of server rollback. Retire and
-        // await local socket termination before releasing this operation.
-        retired = true;
-        try { await client.end(); } finally { client.release(true); }
+        if (!released) {
+          if (ordinaryServerError(error) && await lifecycle.idleBefore(deadline)) {
+            client.release(); released = true;
+          } else {
+            released = true;
+            try { await lifecycle.retire(); } catch { /* preserve original failure */ }
+          }
+        }
         throw error;
       } finally {
-        if (!retired) client.release();
+        lifecycle.dispose();
       }
     },
 
