@@ -1,3 +1,4 @@
+import { DEV_PREVIEW_ROLE } from "../dev/preview";
 import { appTokensAllowed, allowedAppActor } from "../auth/policy";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
@@ -5,7 +6,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim();
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
 
 export const supabase: SupabaseClient | null =
-  supabaseUrl && supabaseAnonKey
+  !DEV_PREVIEW_ROLE && supabaseUrl && supabaseAnonKey
     ? createClient(supabaseUrl, supabaseAnonKey, {
         auth: { autoRefreshToken: false, detectSessionInUrl: false },
       })

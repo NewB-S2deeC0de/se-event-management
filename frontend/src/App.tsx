@@ -1,3 +1,4 @@
+import { PreviewPage } from "./dev/PreviewPage";
 import { AuthProvider } from "./auth/AuthProvider";
 import { RoleGuard } from "./auth/RoleGuard";
 import { AuthPage } from "./pages/AuthPage";
@@ -16,6 +17,9 @@ export function App() {
         <Routes>
           <Route element={<StudentLayout />}>
             <Route index element={<WorkshopListPage />} />
+            <Route path="/dev-preview/my-workshops" element={<PreviewPage role="student" />} />
+            <Route path="/dev-preview/organizer/workshops" element={<PreviewPage role="organizer" />} />
+            <Route path="/dev-preview/organizer/workshops/:id/roster" element={<PreviewPage role="organizer" roster />} />
             <Route path="/workshops/:id" element={<WorkshopDetailPage />} />
             <Route element={<RoleGuard role="student" />}>
               <Route

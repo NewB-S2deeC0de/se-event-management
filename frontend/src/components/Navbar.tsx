@@ -1,3 +1,4 @@
+import { DEV_PREVIEW_ROLE } from "../dev/preview";
 import { useAuth } from "../auth/AuthProvider";
 import { useState } from "react";
 import { Link, NavLink } from "react-router-dom";
@@ -64,6 +65,9 @@ export function Navbar() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-navy text-white shadow-sm">
+      {DEV_PREVIEW_ROLE && <div className="bg-teal px-4 py-2 text-center text-sm">
+        Dữ liệu mẫu / DEV preview ({DEV_PREVIEW_ROLE}) — <Link className="underline" to={DEV_PREVIEW_ROLE === 'student' ? '/dev-preview/my-workshops' : '/dev-preview/organizer/workshops'}>Mở scaffold preview</Link>
+      </div>}
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
         <Link
           to="/"

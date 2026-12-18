@@ -1,3 +1,4 @@
+import { DEV_PREVIEW_ROLE } from "../dev/preview";
 import { logoutSuspended } from "../auth/policy";
 import type { ApiErrorBody, ApiErrorDetail } from "../types/api";
 import { getAccessToken } from "./supabase";
@@ -73,6 +74,8 @@ export async function apiFetch<T>(
     headers = {},
   } = options;
 
+  if (DEV_PREVIEW_ROLE)
+    throw new ApiError(403, "FORBIDDEN", "DEV preview chỉ dùng fixture; HTTP thật đã bị khóa.");
   const requestHeaders = new Headers(headers);
   if (logoutSuspended()) {
     requestHeaders.delete("Authorization");
