@@ -1,3 +1,4 @@
+BEGIN;
 -- REVIEW DRAFT ONLY. Not a Supabase migration. Named owner/order/IC approvals pending.
 -- No passwords. LOGIN credentials are provisioned out of source by the operator.
 DO $body$
@@ -19,12 +20,34 @@ END $body$;
 DO $body$
 BEGIN
  IF EXISTS(SELECT FROM pg_catalog.pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner')
-   AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole))
- OR EXISTS(SELECT FROM pg_catalog.pg_roles WHERE rolname='wms_app_runtime' AND (NOT rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole))
- OR EXISTS(SELECT FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.member
+   AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication OR rolconnlimit<>-1 OR rolvaliduntil IS NOT NULL OR rolconfig IS NOT NULL))
+ OR EXISTS(SELECT FROM pg_catalog.pg_roles WHERE rolname='wms_app_runtime' AND (NOT rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication OR rolconnlimit<>-1 OR rolvaliduntil IS NOT NULL OR rolconfig IS NOT NULL))
+ OR EXISTS(SELECT FROM pg_catalog.pg_db_role_setting s JOIN pg_catalog.pg_roles r ON r.oid=s.setrole WHERE s.setdatabase IN (0,(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())) AND cardinality(s.setconfig)>0 AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))
+ OR EXISTS(SELECT FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.member OR r.oid=m.roleid
    WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))
- OR EXISTS(SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace JOIN pg_catalog.pg_roles r ON r.oid=c.relowner
-   WHERE n.nspname='public' AND c.relname IN ('users','workshops','registrations','waiting_list') AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))
+ OR EXISTS(SELECT FROM pg_catalog.pg_shdepend d JOIN pg_catalog.pg_roles r ON r.oid=d.refobjid
+   WHERE d.refclassid='pg_catalog.pg_authid'::regclass AND d.deptype IN ('o','a','i') AND d.dbid IN (0,(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
+     AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))
+ -- Named roles must arrive with no ownership/ACL dependencies in this database (or shared objects).
+ -- Membership edges touching these roles are forbidden in either direction: this also
+ -- rejects every transitive path, regardless of INHERIT/SET/ADMIN option.
+ OR EXISTS(SELECT FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_class c
+   JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+   WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner')
+   AND n.nspname IN ('public','auth') AND c.relkind IN ('r','p','v','m','f')
+   AND (pg_catalog.has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+     OR pg_catalog.has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+ OR EXISTS(SELECT FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_class c
+   JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+   WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner')
+     AND n.nspname IN ('public','auth') AND c.relkind='S'
+     AND pg_catalog.has_sequence_privilege(r.oid,c.oid,'SELECT,UPDATE,USAGE'))
+ -- Unexpected effective EXECUTE on existing business/auth routines is not repaired silently.
+ OR EXISTS(SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+   WHERE n.nspname IN ('public','auth') AND EXISTS(
+     SELECT FROM pg_catalog.pg_roles r WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner')
+       AND pg_catalog.has_function_privilege(r.oid,p.oid,'EXECUTE')))
+
  THEN RAISE EXCEPTION 'Foundation role drift requires owner review'; END IF;
 END $body$;
 CREATE SCHEMA wms;
@@ -60,8 +83,9 @@ GRANT SELECT (id) ON public.users TO wms_provision_owner;
 GRANT INSERT (id,full_name,role) ON public.users TO wms_provision_owner;
 CREATE POLICY wms_provision_read ON public.users FOR SELECT TO wms_provision_owner USING (true);
 CREATE POLICY wms_provision_insert ON public.users FOR INSERT TO wms_provision_owner WITH CHECK (role='student');
--- Never grant owner roles to runtime. Default EXECUTE must not leak future functions.
-ALTER DEFAULT PRIVILEGES IN SCHEMA wms REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
-ALTER DEFAULT PRIVILEGES FOR ROLE wms_read_owner IN SCHEMA wms REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
-ALTER DEFAULT PRIVILEGES FOR ROLE wms_mutation_owner IN SCHEMA wms REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
-ALTER DEFAULT PRIVILEGES FOR ROLE wms_provision_owner IN SCHEMA wms REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+-- U26-01: schema-local REVOKE cannot subtract global PUBLIC EXECUTE.
+-- Do NOT alter shared Supabase creator defaults. Every following draft file must
+-- CREATE + explicit REVOKE from PUBLIC/browser/runtime + exact GRANT atomically,
+-- then assert effective ACL. OWNER transfer does not change creation-time defaults.
+-- A dedicated creator's global REVOKE is a separate owner-approved rollout choice.
+COMMIT;
