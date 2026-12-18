@@ -1,4 +1,4 @@
-import { observeConnection, ordinaryServerError } from "./connectionLifecycle.js";
+import { observeConnection, ordinaryServerError, trackConnection } from "./connectionLifecycle.js";
 import { deadlines, milliseconds } from "./deadlines.js";
 import pg, { type QueryResultRow } from "pg";
 
@@ -13,6 +13,7 @@ export function createDatabase(connectionString: string, queryMs = deadlines.dat
     connectionString,
     connectionTimeoutMillis: 5000,
     async onConnect(client) {
+      trackConnection(client);
       const { rows } = await client.query<{ runtime: boolean }>({
         query_timeout: queryMs,
         text: `SELECT current_user = 'wms_app_runtime' AND session_user = 'wms_app_runtime'
