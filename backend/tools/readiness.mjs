@@ -1,0 +1,31 @@
+// Internal integrity/configuration preflight. Never public health/runtime certification.
+import {readFile,realpath} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {resolve,dirname,sep} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {verifiedTestTarget} from '../test/support/targets.mjs';
+export const REQUIRED_EVIDENCE=['foundation-clean','foundation-upgrade','poc01','poc02','poc03','poc04','poc06-storage','poc06-db','server-timeout','pooler','provider-controls','issue3-acceptance'];
+const blocked=code=>{throw Object.assign(new Error('Preflight blocked.'),{code})};
+export async function inspectReadiness({file,expectedCommit,env=process.env}){
+ if(!file)blocked('EVIDENCE_REQUIRED');
+ let base,evidence;try{base=await realpath(dirname(resolve(file)));evidence=JSON.parse(await readFile(file,'utf8'))}catch{blocked('EVIDENCE_INVALID')}
+ if(evidence.version!==1||evidence.environment!=='isolated-test'||evidence.fixture===true||evidence.commit!==expectedCommit||!/^([a-f0-9]{40})$/.test(expectedCommit??'')||!evidence.operator||evidence.approvedReadOnly!==true)blocked('APPROVAL_OR_REVISION_MISMATCH');
+ if(!Array.isArray(evidence.migrations)||evidence.migrations.length<4||evidence.migrations.some(id=>!/^\d{14}_[a-z0-9_]+$/.test(id)))blocked('REVIEWED_MIGRATION_INVENTORY_REQUIRED');
+ if(!env.WMS_TEST_RUNTIME_DB_URL||!env.WMS_TEST_PROJECT_REF||!env.WMS_TEST_SUPABASE_URL)blocked('TARGET_CONFIGURATION_REQUIRED');
+ if(!new URL(env.WMS_TEST_RUNTIME_DB_URL).searchParams.has('sslmode'))blocked('TLS_CONFIGURATION_REQUIRED');
+ const target=verifiedTestTarget({project:env.WMS_TEST_PROJECT_REF,databaseUrl:env.WMS_TEST_RUNTIME_DB_URL,authUrl:env.WMS_TEST_SUPABASE_URL});
+ if(evidence.project!==target.project)blocked('EVIDENCE_TARGET_MISMATCH');
+ for(const name of REQUIRED_EVIDENCE){
+  const item=evidence.checks?.[name];
+  if(item?.status!=='PASS'||item.scope!=='SUPABASE_TEST'||item.project!==target.project||item.commit!==expectedCommit||!item.reviewedBy||!Number.isFinite(Date.parse(item.reviewedAt)))blocked('UNVERIFIED_EVIDENCE');
+  if(typeof item.path!=='string'||!/^([a-f0-9]{64})$/.test(item.sha256??''))blocked('ARTIFACT_REFERENCE_REQUIRED');
+  const artifact=resolve(base,item.path);if(!artifact.startsWith(base+sep))blocked('ARTIFACT_PATH_INVALID');
+  let bytes;try{const actual=await realpath(artifact);if(!actual.startsWith(base+sep))blocked('ARTIFACT_PATH_INVALID');bytes=await readFile(actual)}catch(error){if(error.code==='ARTIFACT_PATH_INVALID')throw error;blocked('ARTIFACT_MISSING')}
+  if(createHash('sha256').update(bytes).digest('hex')!==item.sha256)blocked('ARTIFACT_DRIFT');
+ }
+ return {status:'PRECHECK_INTEGRITY_PASS',configuration:'PASS',evidence:'OPERATOR_ATTESTED_REFERENCES',actualProbe:'NOT RUN',activation:'NOT MODIFIED',runtimeReadiness:'REQUIRES_OPERATOR_REVIEW'};
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+ try{console.log(JSON.stringify(await inspectReadiness({file:process.argv[2],expectedCommit:process.argv[3]})))}
+ catch(error){console.log(JSON.stringify({status:'BLOCKED',code:error.code??'PREFLIGHT_INVALID',actualProbe:'NOT RUN',activation:'NOT MODIFIED'}));process.exitCode=2}
+}
