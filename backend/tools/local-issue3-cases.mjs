@@ -18,6 +18,29 @@ export async function issue3Suite({admin,runtime,url,uuid,check,denied,mode}){
   assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.workshops')).rows[0].n,before);
   workshop=(await create()).rows[0].data;assert.equal(workshop.organizer_id,uuid.organizer);assert.equal(workshop.confirmed_count,0);assert.equal(workshop.remaining_slots,2);assert.equal(workshop.waitlist_count,0);assert.equal(workshop.banner_path,null);assert.equal(workshop.is_registration_available,true);assert.equal(workshop.registration_status,'open');assert.equal(workshop.event_status,'active');
  });
+ await check(`${mode} create SQL/TS Unicode whitespace, code-point and timestamp boundaries`,async()=>{
+  const {createWorkshopSchema}=await import('../dist/modules/workshop-management/schemas.js');
+  const whitespace=['\t','\n','\u00a0','\ufeff','\u2003'];
+  for(const ws of whitespace){
+   const raw={...input,title:ws+'Tên 😀'+ws,description:ws+'Mô tả'+ws,location:ws+'Room'+ws,category:ws+'Topic'+ws,speaker:ws+'Speaker'+ws,eligibility_notes:ws+'FACULTY='+ws+'Công Nghệ'+ws};
+   const parsed=createWorkshopSchema.parse(raw),row=(await create(uuid.organizer,raw)).rows[0].data;
+   for(const key of ['title','description','location','category','speaker','eligibility_notes'])assert.equal(row[key],parsed[key]);
+   for(const key of ['title','description','location','category','speaker']){
+    const bad={...input,[key]:ws};assert.equal(createWorkshopSchema.safeParse(bad).success,false);await denied(create(uuid.organizer,bad),'W1015');
+   }
+  }
+  for(const [key,max] of [['title',200],['description',10000],['location',200],['category',100],['speaker',200]])for(const n of [max,max+1]){
+   const value={...input,[key]:'😀'.repeat(n)},valid=createWorkshopSchema.safeParse(value).success;assert.equal(valid,n===max);
+   if(valid)assert.equal((await create(uuid.organizer,value)).rows[0].data[key],value[key]);else await denied(create(uuid.organizer,value),'W1015');
+  }
+  // Lossless common precision. Extra fractional digits are reviewed/documented,
+  // not silently restricted or claimed to preserve precision beyond PostgreSQL.
+  const precise={...input,start_at:'2099-01-02T00:00:00.123456Z',end_at:'2099-01-02T00:00:00.123457Z'};
+  assert.equal(createWorkshopSchema.safeParse(precise).success,true);
+  const row=(await create(uuid.organizer,precise)).rows[0].data;assert.equal(row.start_at,precise.start_at);assert.equal(row.end_at,precise.end_at);
+  const rounded=(await admin.query("SELECT to_char('2099-01-02T00:00:00.1234567Z'::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS value")).rows[0].value;assert.equal(rounded,'2099-01-02T00:00:00.123457Z');
+  const locale=(await admin.query("SELECT datcollate,datctype FROM pg_database WHERE datname=current_database()")).rows[0];assert.ok(locale.datcollate&&locale.datctype);
+ });
  await check(`${mode} guard role/resource/owner precedence and atomic banner lifecycle recheck`,async()=>{
   await denied(runtime.query('SELECT wms.assert_workshop_owner($1,$2)',[uuid.student,'9999999']),'W1013');
   await denied(runtime.query('SELECT wms.assert_workshop_owner($1,$2)',[uuid.organizer,'9999999']),'W1014');

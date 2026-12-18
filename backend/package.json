@@ -6,7 +6,7 @@
     "node": "24.x"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node tools/build-provenance.mjs --record",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "dev": "npm run build && npm start",
     "test": "npm run build && node --test test/*.test.mjs",

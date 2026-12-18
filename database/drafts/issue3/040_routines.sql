@@ -1,3 +1,4 @@
+BEGIN;
 -- REVIEW DRAFT. Frozen entry signatures; helper/ACL/order depends on Foundation review.
 CREATE FUNCTION wms.get_my_profile(actor uuid) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $body$
@@ -32,7 +33,7 @@ BEGIN
  FOREACH field IN ARRAY ARRAY['title','description','location','category','start_at','end_at','registration_deadline'] LOOP
   IF pg_catalog.jsonb_typeof(input->field)<>'string' THEN RAISE EXCEPTION USING ERRCODE='W1015',MESSAGE='Invalid field type'; END IF;
  END LOOP;
- v_title:=btrim(input->>'title');v_description:=btrim(input->>'description');v_location:=btrim(input->>'location');v_category:=btrim(input->>'category');
+ v_title:=wms.trim_input(input->>'title');v_description:=wms.trim_input(input->>'description');v_location:=wms.trim_input(input->>'location');v_category:=wms.trim_input(input->>'category');
  IF char_length(v_title) NOT BETWEEN 1 AND 200 OR char_length(v_description) NOT BETWEEN 1 AND 10000
  OR char_length(v_location) NOT BETWEEN 1 AND 200 OR char_length(v_category) NOT BETWEEN 1 AND 100
  THEN RAISE EXCEPTION USING ERRCODE='W1015',MESSAGE='Invalid text length'; END IF;
@@ -40,7 +41,7 @@ BEGIN
   IF input ? field AND input->field<>'null'::jsonb AND pg_catalog.jsonb_typeof(input->field)<>'string'
   THEN RAISE EXCEPTION USING ERRCODE='W1015',MESSAGE='Invalid optional type'; END IF;
  END LOOP;
- v_speaker:=btrim(input->>'speaker');v_eligibility:=nullif(btrim(input->>'eligibility_notes'),'');
+ v_speaker:=wms.trim_input(input->>'speaker');v_eligibility:=nullif(wms.trim_input(input->>'eligibility_notes'),'');
  IF v_speaker IS NOT NULL AND char_length(v_speaker) NOT BETWEEN 1 AND 200 THEN RAISE EXCEPTION USING ERRCODE='W1015',MESSAGE='Invalid speaker'; END IF;
  PERFORM wms.parse_eligibility(v_eligibility);
  IF pg_catalog.jsonb_typeof(input->'capacity')<>'number' OR (input->>'capacity')::numeric<>pg_catalog.trunc((input->>'capacity')::numeric)
@@ -82,5 +83,15 @@ BEGIN
  RETURN wms.project_workshop(workshop,decision_at);
 END $body$;
 ALTER FUNCTION wms.set_workshop_banner(uuid,bigint,text) OWNER TO wms_mutation_owner;
-REVOKE ALL ON FUNCTION wms.get_my_profile(uuid),wms.assert_workshop_owner(uuid,bigint),wms.create_workshop(uuid,jsonb),wms.set_workshop_banner(uuid,bigint,text) FROM PUBLIC,anon,authenticated;
+REVOKE ALL ON FUNCTION wms.get_my_profile(uuid),wms.assert_workshop_owner(uuid,bigint),wms.create_workshop(uuid,jsonb),wms.set_workshop_banner(uuid,bigint,text) FROM PUBLIC,anon,authenticated,wms_app_runtime;
 GRANT EXECUTE ON FUNCTION wms.get_my_profile(uuid),wms.assert_workshop_owner(uuid,bigint),wms.create_workshop(uuid,jsonb),wms.set_workshop_banner(uuid,bigint,text) TO wms_app_runtime;
+
+DO $acl$
+BEGIN
+ IF EXISTS(SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+ CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+ WHERE n.nspname='wms' AND p.proname IN ('get_my_profile','assert_workshop_owner','create_workshop','set_workshop_banner')
+ AND (a.grantee NOT IN (p.proowner,(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='wms_app_runtime'))
+ OR a.is_grantable AND a.grantee<>p.proowner)) THEN RAISE EXCEPTION 'Unexpected entry point ACL'; END IF;
+END $acl$;
+COMMIT;
