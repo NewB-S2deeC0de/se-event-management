@@ -68,5 +68,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $body$
  FROM public.workshops w WHERE w.id=workshop;
 $body$;
 ALTER FUNCTION wms.project_workshop(bigint,timestamptz) OWNER TO wms_read_owner;
+-- Native internal bigint output; public consumers must cast nested IDs to text.
+CREATE FUNCTION wms.active_queue_rank(workshop bigint) RETURNS TABLE(registration_id bigint, queue_position bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $body$
+ SELECT q.registration_id,pg_catalog.row_number() OVER (ORDER BY q.joined_at,q.id)
+ FROM public.waiting_list q JOIN public.registrations r ON r.id=q.registration_id
+ WHERE q.workshop_id=workshop AND r.status='waiting';
+$body$;
+ALTER FUNCTION wms.active_queue_rank(bigint) OWNER TO wms_read_owner;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA wms FROM PUBLIC,anon,authenticated,wms_app_runtime;
-GRANT EXECUTE ON FUNCTION wms.assert_actor_role(uuid,text),wms.parse_eligibility(text),wms.project_workshop(bigint,timestamptz) TO wms_mutation_owner;
+GRANT EXECUTE ON FUNCTION wms.assert_actor_role(uuid,text),wms.parse_eligibility(text),wms.project_workshop(bigint,timestamptz),wms.active_queue_rank(bigint) TO wms_mutation_owner;
