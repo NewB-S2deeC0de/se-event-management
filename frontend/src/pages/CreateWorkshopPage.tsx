@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { verificationDetails } from "../lib/verificationDetails";
 import { browserMutationJournal } from "../lib/mutationJournal";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "../auth/AuthProvider";
@@ -52,6 +54,7 @@ export function CreateWorkshopPage() {
   const [errors, setErrors] = useState<CreateErrors>({});
   const [file, setFile] = useState<File | null>(null);
   const [reconcileError, setReconcileError] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
   useEffect(() => {
     if (!workflow) return;
     setSubmission(workflow.snapshot());
@@ -147,6 +150,20 @@ export function CreateWorkshopPage() {
           )}
         </div>
       )}
+      {submission.phase === "uncertain" && <aside className="my-4 rounded-lg border border-border p-4">
+        <h2 className="font-bold">Kết quả cần được xác minh</h2>
+        <p className="my-2">{submission.workshopId
+          ? `Workshop ${submission.workshopId} đã được ghi nhận; kết quả banner chưa chắc chắn. Banner có thể đã được lưu. Không tải lại trước khi xác minh.`
+          : 'Workshop có thể đã được lưu dù trình duyệt không nhận được kết quả. Không tạo lại để tránh trùng workshop.'}</p>
+        <p>Nhờ người được ủy quyền xác minh bản ghi và thao tác còn đang chạy. Danh sách trống hoặc chờ lâu không chứng minh thao tác thất bại.</p>
+        <button type="button" className="my-3 min-h-11 rounded-lg border border-border px-4" onClick={() => {
+          void Promise.resolve().then(() => navigator.clipboard.writeText(verificationDetails(userId!, submission)))
+            .then(() => setCopyStatus('Đã sao chép thông tin xác minh tối thiểu.'))
+            .catch(() => setCopyStatus('Không thể sao chép; xem actor/intent/thời điểm trong mục xác minh.'));
+        }}>Sao chép thông tin xác minh</button>
+        {copyStatus && <p role="status">{copyStatus}</p>}
+        <nav className="flex flex-wrap gap-4"><Link to="/">Xem workshop công khai</Link><Link to="/auth">Tài khoản</Link></nav>
+      </aside>}
       {submission.phase === "banner-retry" && (
         <p role="status" className="mb-5">
           Workshop đã tạo. Bạn có thể chọn ảnh và chỉ thử tải banner lại; không
