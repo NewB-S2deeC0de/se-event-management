@@ -83,14 +83,61 @@ async function suite(url,mode){
    }finally{await admin.query('RESET ROLE')}
    for(const role of ['anon','authenticated']){await admin.query(`SET ROLE ${role}`);try{await denied(admin.query('SELECT wms.backfill_profiles(false)'));await denied(admin.query('SELECT * FROM public.users'))}finally{await admin.query('RESET ROLE')}}
   });
-  await check(`${mode} local deployment owner transfer remains executable after temporary rights revoked`,async()=>{
+  await check(`${mode} actual creator global default leak, atomic revoke and owner transfer ACL`,async()=>{
    await admin.query("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='wms_local_deployer') THEN CREATE ROLE wms_local_deployer LOGIN NOINHERIT; END IF; END $$");
-   await admin.query('GRANT wms_read_owner TO wms_local_deployer; GRANT USAGE,CREATE ON SCHEMA wms TO wms_local_deployer; GRANT CREATE ON SCHEMA wms TO wms_read_owner');
-   const deploymentUrl=new URL(url);deploymentUrl.username='wms_local_deployer';const deployment=new pg.Client({connectionString:deploymentUrl.href});await deployment.connect();
-   try{await deployment.query("CREATE FUNCTION wms.transfer_probe() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path='' AS 'SELECT 1'; ALTER FUNCTION wms.transfer_probe() OWNER TO wms_read_owner")}
-   finally{await deployment.end();await admin.query('REVOKE wms_read_owner FROM wms_local_deployer; REVOKE CREATE ON SCHEMA wms FROM wms_local_deployer,wms_read_owner')}
-   await admin.query('REVOKE ALL ON FUNCTION wms.transfer_probe() FROM PUBLIC; GRANT EXECUTE ON FUNCTION wms.transfer_probe() TO wms_app_runtime');
-   assert.equal((await runtime.query('SELECT wms.transfer_probe() AS n')).rows[0].n,1);await admin.query('DROP FUNCTION wms.transfer_probe()');
+   // Demonstrate the original bug using the actual maintenance creator: schema REVOKE
+   // cannot remove global PUBLIC default. Roll back the deliberately unsafe probe.
+   await admin.query('BEGIN');
+   try{
+    await admin.query("ALTER DEFAULT PRIVILEGES IN SCHEMA wms REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC; CREATE FUNCTION wms.default_leak() RETURNS int LANGUAGE sql AS 'SELECT 1'");
+    assert.equal((await admin.query("SELECT has_function_privilege('wms_app_runtime','wms.default_leak()','EXECUTE') AS leak")).rows[0].leak,true);
+   }finally{await admin.query('ROLLBACK')}
+   for(const creator of ['postgres','wms_local_deployer','wms_read_owner','wms_mutation_owner','wms_provision_owner']){
+    await admin.query(`GRANT USAGE,CREATE ON SCHEMA wms TO ${creator}`);
+    if(creator==='wms_local_deployer')await admin.query('GRANT wms_read_owner TO wms_local_deployer; GRANT CREATE ON SCHEMA wms TO wms_read_owner');
+    const deploymentUrl=new URL(url);deploymentUrl.username=creator;
+    // NOLOGIN approved function owners can only create via explicit SET ROLE maintenance.
+    const deployment=new pg.Client({connectionString:creator.endsWith('_owner')?url:deploymentUrl.href});await deployment.connect();
+    try{
+     await deployment.query('BEGIN');if(creator.endsWith('_owner'))await deployment.query(`SET LOCAL ROLE ${creator}`);
+     await deployment.query("CREATE FUNCTION wms.transfer_probe() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path='' AS 'SELECT 1'; REVOKE ALL ON FUNCTION wms.transfer_probe() FROM PUBLIC,anon,authenticated,wms_app_runtime");
+     if(creator==='wms_local_deployer')await deployment.query('ALTER FUNCTION wms.transfer_probe() OWNER TO wms_read_owner');
+     await deployment.query('COMMIT');
+    }finally{await deployment.end()}
+    for(const role of ['wms_app_runtime','anon','authenticated']){
+     assert.equal((await admin.query("SELECT has_function_privilege($1,'wms.transfer_probe()','EXECUTE') AS ok",[role])).rows[0].ok,false);
+     await admin.query(`SET ROLE ${role}`);try{await denied(admin.query('SELECT wms.transfer_probe()'))}finally{await admin.query('RESET ROLE')}
+    }
+    await admin.query('GRANT EXECUTE ON FUNCTION wms.transfer_probe() TO wms_app_runtime');
+    if(creator==='wms_local_deployer')await admin.query('REVOKE wms_read_owner FROM wms_local_deployer');
+    await admin.query(`REVOKE CREATE ON SCHEMA wms FROM ${creator==='postgres'?'wms_local_deployer':creator}`);
+    assert.equal((await runtime.query('SELECT wms.transfer_probe() AS n')).rows[0].n,1);
+    await admin.query('DROP FUNCTION wms.transfer_probe()');
+   }
+   await admin.query('REVOKE CREATE ON SCHEMA wms FROM wms_read_owner,wms_mutation_owner,wms_provision_owner');
+  });
+  await check(`${mode} JS whitespace/code-point eligibility/provision/backfill parity`,async()=>{
+   const {validEligibility}=await import('../dist/modules/workshop-management/schemas.js');
+   const whitespace='\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+   for(const char of [...whitespace,'\u0085','\u200b','😀']){
+    assert.equal((await admin.query('SELECT wms.trim_input($1) AS v',[char+'X'+char])).rows[0].v,(char+'X'+char).trim());
+    const raw='FACULTY='+char,accepted=validEligibility(raw.trim());
+    if(accepted)await admin.query('SELECT wms.parse_eligibility($1)',[raw]);else await denied(admin.query('SELECT wms.parse_eligibility($1)',[raw]),'W1015');
+    const name=char+'Tên'+char;
+    assert.equal((await admin.query('SELECT wms.profile_display_name($1) AS v',[{display_name:name}])).rows[0].v,name.trim());
+   }
+   for(const raw of [null,'',' ALL ','FACULTY=\t','FACULTY=\nX\u00a0','FACULTY=X;FACULTY=Y',' FACULTY=X','FACULTY=X; STUDENT_PREFIX=A','STUDENT_PREFIX=Ab','STUDENT_PREFIX='+'😀'.repeat(500)]){
+    const trimmed=raw?.trim()??'',ok=[...trimmed].length<=1000&&validEligibility(trimmed);
+    if(ok)await admin.query('SELECT wms.parse_eligibility($1)',[raw]);else await denied(admin.query('SELECT wms.parse_eligibility($1)',[raw]),'W1015');
+   }
+   for(const count of [100,101])assert.equal((await admin.query('SELECT wms.profile_display_name($1) AS v',[{display_name:'\t'+'😀'.repeat(count)+'\u00a0'}])).rows[0].v,count===100?'😀'.repeat(100):'Sinh viên');
+   const id='44444444-4444-4444-8444-444444444444';
+   await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[id,{display_name:'\t\u00a0'}]);
+   assert.equal((await admin.query('SELECT full_name FROM public.users WHERE id=$1',[id])).rows[0].full_name,'Sinh viên');
+   await admin.query('ALTER TABLE auth.users DISABLE TRIGGER on_auth_user_created');
+   try{await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',['55555555-5555-4555-8555-555555555555',{display_name:'\nBackfill\ufeff'}])}finally{await admin.query('ALTER TABLE auth.users ENABLE TRIGGER on_auth_user_created')}
+   await admin.query('SELECT wms.backfill_profiles(false)');
+   assert.equal((await admin.query("SELECT full_name FROM public.users WHERE id='55555555-5555-4555-8555-555555555555'")).rows[0].full_name,'Backfill');
   });
   const issueFile=new URL('../../database/drafts/issue3/040_routines.sql',import.meta.url);
   if(process.argv.includes('--issue3')){
@@ -137,11 +184,34 @@ try{
  await admin.query('CREATE DATABASE clean');await admin.query('CREATE DATABASE upgrade');await admin.end();startupAdmin=undefined;
  const cleanUrl=new URL(base);cleanUrl.pathname='/clean';const upgradeUrl=new URL(base);upgradeUrl.pathname='/upgrade';
  const clean=await suite(cleanUrl.href,'clean');const upgrade=await suite(upgradeUrl.href,'upgrade');
- await check('existing elevated owner drift is rejected before schema/grants',async()=>{
-  const operator=new pg.Client({connectionString:base});await operator.connect();try{
-   await operator.query('ALTER ROLE wms_read_owner LOGIN');
-   await assert.rejects(operator.query(await sql('database/drafts/foundation/010_roles_acl.sql')),/role drift/);
-  }finally{await operator.query('ALTER ROLE wms_read_owner NOLOGIN');await operator.end()}
+ await check('adversarial preexisting role attributes, memberships, ownership and effective ACL fail closed',async()=>{
+  const operator=new pg.Client({connectionString:base});await operator.connect();
+  try{
+   await operator.query('CREATE TABLE public.drift_probe(id int,confirmed_count int); CREATE ROLE drift_bridge NOLOGIN');
+   const cases=[
+    ['ALTER ROLE wms_read_owner LOGIN','ALTER ROLE wms_read_owner NOLOGIN'],
+    ['ALTER ROLE wms_read_owner INHERIT','ALTER ROLE wms_read_owner NOINHERIT'],
+    ['ALTER ROLE wms_read_owner IN DATABASE postgres SET statement_timeout=0','ALTER ROLE wms_read_owner IN DATABASE postgres RESET ALL'],
+    ['ALTER ROLE wms_read_owner REPLICATION','ALTER ROLE wms_read_owner NOREPLICATION'],
+    ['ALTER ROLE wms_app_runtime CONNECTION LIMIT 1','ALTER ROLE wms_app_runtime CONNECTION LIMIT -1'],
+    ["ALTER ROLE wms_read_owner SET search_path=public",'ALTER ROLE wms_read_owner RESET ALL'],
+    ['GRANT wms_mutation_owner TO authenticated WITH INHERIT FALSE, SET TRUE','REVOKE wms_mutation_owner FROM authenticated'],
+    ['GRANT wms_read_owner TO drift_bridge; GRANT drift_bridge TO anon','REVOKE drift_bridge FROM anon; REVOKE wms_read_owner FROM drift_bridge'],
+    ['GRANT drift_bridge TO wms_app_runtime','REVOKE drift_bridge FROM wms_app_runtime'],
+    ['GRANT UPDATE(confirmed_count) ON public.drift_probe TO wms_mutation_owner','REVOKE UPDATE(confirmed_count) ON public.drift_probe FROM wms_mutation_owner'],
+    ['GRANT ALL ON public.drift_probe TO wms_read_owner','REVOKE ALL ON public.drift_probe FROM wms_read_owner'],
+    ['GRANT SELECT(id) ON public.drift_probe TO PUBLIC','REVOKE SELECT(id) ON public.drift_probe FROM PUBLIC'],
+    ['ALTER TABLE public.drift_probe OWNER TO wms_read_owner','ALTER TABLE public.drift_probe OWNER TO postgres'],
+    ["CREATE FUNCTION public.drift_fn() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'",'DROP FUNCTION public.drift_fn()'],
+    ["CREATE FUNCTION public.drift_fn() RETURNS int LANGUAGE sql AS 'SELECT 1'; REVOKE ALL ON FUNCTION public.drift_fn() FROM PUBLIC; GRANT EXECUTE ON FUNCTION public.drift_fn() TO wms_read_owner",'DROP FUNCTION public.drift_fn()'],
+   ];
+   for(const [inject,undo] of cases){
+    await operator.query(inject);
+    try{await assert.rejects(operator.query(await sql('database/drafts/foundation/010_roles_acl.sql')),/role drift/)}
+    finally{await operator.query('ROLLBACK');await operator.query(undo)}
+    assert.equal((await operator.query("SELECT to_regnamespace('wms') AS ns")).rows[0].ns,null);
+   }
+  }finally{await operator.end()}
  });
  assert.deepEqual(clean,upgrade);results.push({name:'clean/upgrade column snapshot parity',status:'PASS LOCAL'});
  console.log(JSON.stringify({status:'PASS LOCAL',image,postgres:version,checks:results,remote:'BLOCKED: no approved Supabase TEST',g2:'NOT CERTIFIED'}));
