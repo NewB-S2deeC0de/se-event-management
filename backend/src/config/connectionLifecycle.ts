@@ -6,15 +6,17 @@ export function ordinaryServerError(error: unknown): boolean {
   return /^W10(?:0[1-9]|1[0-5])$/.test(code) ||
     /^(22|23|42)[0-9A-Z]{3}$/.test(code) || code === "57014";
 }
-const lifetimes = new WeakMap<pg.ClientBase, { ended: boolean; terminated: Promise<void>; notify: Set<() => void> }>();
+const lifetimes = new WeakMap<pg.ClientBase, { ended: boolean; broken: boolean; terminated: Promise<void>; notify: Set<() => void> }>();
 /** Install during onConnect, before role preflight/checkout can race socket end. */
 export function trackConnection(client: pg.ClientBase) {
   let state = lifetimes.get(client);
   if (!state) {
     let resolve!: () => void;
-    state = { ended: false, terminated: new Promise<void>(done => { resolve = done; }), notify: new Set() };
+    state = { ended: false, broken: false, terminated: new Promise<void>(done => { resolve = done; }), notify: new Set() };
     const lifetime = state;
-    client.once('end', () => { lifetime.ended = true; resolve(); for (const listener of lifetime.notify) listener(); });
+    const fault = () => { lifetime.broken = true; for (const listener of lifetime.notify) listener(); };
+    client.on('error', fault);
+    client.once('end', () => { lifetime.ended = true; client.off('error', fault); resolve(); for (const listener of lifetime.notify) listener(); });
     lifetimes.set(client, lifetime);
   }
   return state;
@@ -31,12 +33,12 @@ export function observeConnection(client: pg.PoolClient) {
   lifetime.notify.add(end); client.on("error", error); client.once("drain", drain);
   return {
     async idleBefore(deadline: number) {
-      if (!drained && !lifetime.ended && !broken) await new Promise<void>(resolve => {
+      if (!drained && !lifetime.ended && !lifetime.broken && !broken) await new Promise<void>(resolve => {
         const timer = setTimeout(finish, Math.max(0, deadline - Date.now()));
         function finish() { clearTimeout(timer); changed = undefined; resolve(); }
         changed = finish;
       });
-      return drained && !lifetime.ended && !broken && client.getTransactionStatus() === "I";
+      return drained && !lifetime.ended && !lifetime.broken && !broken && client.getTransactionStatus() === "I";
     },
     async retire() {
       // Exactly one pool-owned release; observe actual local end, not the void
