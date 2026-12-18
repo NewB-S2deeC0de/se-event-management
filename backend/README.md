@@ -14,6 +14,10 @@
   - [5.4. HTTP-to-RPC inventory (Proposed signatures)](#54-http-to-rpc-inventory-proposed-signatures)
   - [5.5. Internal SQL helper contracts cần đóng băng](#55-internal-sql-helper-contracts-cần-đóng-băng)
   - [5.6. Error mapping registry (Proposed allocation)](#56-error-mapping-registry-proposed-allocation)
+- [6. Issue #3 integration status](#6-issue-3-integration-status)
+  - [6.1. Dependency and migration handoff](#61-dependency-and-migration-handoff)
+  - [6.2. Verification commands](#62-verification-commands)
+  - [6.3. PR #25 remediation: activation, durable state and image safety](#63-pr-25-remediation-activation-durable-state-and-image-safety)
 
 
 <a id="backend-setup"></a>
@@ -294,3 +298,99 @@ Một registry duy nhất ở backend/shared/errors và SQL documentation; các 
 | unrecognized | 500 | INTERNAL_ERROR |
 
 HTTP-only: 401 UNAUTHENTICATED, 415 UNSUPPORTED_MEDIA_TYPE, 413 FILE_TOO_LARGE; 413 PAYLOAD_TOO_LARGE (JSON >256 KiB) đã có trong API Contract sau #20. R-D01: bổ sung literal `PAYLOAD_TOO_LARGE` vào `frontend/src/types/api.ts` (ApiErrorCode) trong shared alignment; không cần reopen #6. Preserve safe messages/details; no raw DB errors/SQL/PII to clients. Business failure after tentative writes must raise and escape transaction, not return error object; no caught exception followed by commit of partial changes. Retry handling explicitly follows operation semantics; no blind retry on unknown commit.
+
+## 6. Issue #3 integration status
+
+Baseline `8b468c606d571a587b975bbefa45d5b0e5d6a1de`. The project user approved an implementation freeze **for Issue #3 only** on 17/12/2026: VerifiedIdentity/ActorContext, paired route manifest, the three RPC signatures in §5.4, JSONB/text bigint IDs, and W1001–W1015 in §5.6. This does not certify all G0 interfaces, team cross-review or runtime readiness.
+
+The additional frozen adapter contract is:
+
+- `wms.get_my_profile(actor uuid)` returns a JSONB object `{id, display_name, role}` or SQL NULL when absent. The backend combines it with verified Auth email; NULL becomes 403, unexpected DB errors become generic 500. It never provisions a profile.
+- `wms.assert_workshop_owner(actor uuid, workshop bigint) RETURNS void` checks role → existence/non-draft → ownership. Wrong role/owner raises W1013; absent/draft raises W1014. It returns no business data or PII and performs no mutation.
+- `wms.create_workshop(actor uuid, input jsonb)` and `wms.set_workshop_banner(actor uuid, workshop bigint, banner_path text)` return the internal full Workshop JSONB, using nullable `banner_path` instead of `banner_url`. Every bigint ID must already be text. `WorkshopRow`/`workshopRowSchema` in `src/modules/workshop-management/repository.ts` define this internal projection; it is not a public API type.
+- Public create still returns the full Workshop; public banner returns only `{data: {workshop_id, banner_url}}`. Shared `resolveBannerUrl(path, supabase)` in `src/shared/storage/bannerUrl.ts`, reused by `createBannerStorage().publicUrl`, resolves nonempty paths through the SDK and short-circuits NULL/empty paths. No path/internal outcome is exposed.
+- The ownership guard never replaces the mutation's transactional recheck. Foundation must supply the shared lock protocol; no lock mode was frozen by this approval.
+
+`createIssue3App` composes the injected auth, repository and Storage adapters. `server.ts` keeps `/health` independent and creates one shared database pool only when `WMS_ISSUE3_ENABLED=true`, with shutdown handling. Leave the flag **false** until the approved Foundation routines, owners/grants/RLS, provisioning and relevant PoCs are available. Enabling it with absent RPCs fails closed; there is no direct-table/admin/service-role fallback. The server Supabase client is used for Auth verification and Storage only.
+
+### 6.1. Dependency and migration handoff
+
+No migrations or schema changes are delivered by this independent track. Test catalog inventory on 17/12/2026 found PostgreSQL 17.12, RLS enabled on all four business tables, no named Foundation roles, no `wms` routines and no user provisioning trigger on `auth.users`. The supplied inventory connection was not `wms_app_runtime`; this is catalog evidence, not a runtime-login PoC.
+
+Required order, to be coordinated with the Foundation owner:
+
+1. Inventory/review existing migrations and drift, then deliver one Foundation package: schema/NOLOGIN owners, runtime login provisioned outside migrations, minimal column ACL/RLS/default EXECUTE restrictions, trusted provisioning/backfill and shared helpers.
+2. Verify POC-01–03 under actual runtime/owner roles and POC-04 Auth provisioning/AS-33. Freeze the shared eligibility/projection/lock implementation and migration ordering with consumers. `FOR NO KEY UPDATE` remains conditional on POC-06 DB compatibility.
+3. The owning database implementation supplies the #3 read/guard/create/banner routines with the frozen signatures/output above, new ordered migration IDs and synchronized schema snapshot. Create must perform all validation and the insert atomically using DB time; banner must recheck role/owner/lifecycle after the shared lock, then use `decision_at`. No direct counter/queue writes. Do not edit the three already-applied migration files or retire transitional grants before replacement verification.
+4. Verify POC-06 **Storage** separately from its **DB lock/trigger/ACL** subcheck; only then enable integration and execute #3 runtime acceptance. POC-05/#9 and full FIFO/#11 are not prerequisites for the independent code track.
+
+Runtime receives only explicit EXECUTE on reviewed entry points, no direct business SELECT/DML/auth.users access or SET ROLE to owners. Passwords never belong in SQL/source. Provisioning remains Foundation-owned; public signup must create only student and rollback on provisioning failure. These requirements remain BLOCKED, not implemented by the TypeScript adapters.
+
+### 6.2. Verification commands
+
+Use Node 24 (the locked Supabase SDK requires Node >=22). From `backend/`:
+
+```bash
+npm ci
+npm run build
+npm test
+# Read-only TEST catalog only; requires local test env and explicit opt-in.
+WMS_ALLOW_TEST_INVENTORY=true npm run test:runtime:preflight
+# Opt-in isolated TEST mutations; blocked until all variables/prerequisites are supplied.
+npm run test:runtime
+```
+
+`test:runtime` requires `WMS_TEST_RUNTIME_DB_URL`, `WMS_TEST_PROJECT_REF`, `WMS_TEST_SUPABASE_URL`, `WMS_TEST_SUPABASE_ANON_KEY`, distinct student/organizer fixture IDs and TEST tokens, `WMS_ALLOW_TEST_MUTATIONS=true` and `WMS_TEST_FOUNDATION_VERIFIED=true`. It rejects `WMS_TEST_API_URL`: it launches a dedicated loopback app using the exact validated DB/Auth pair instead of trusting an existing localhost server. Do not paste them into reports or command lines; provide through a protected environment. The scaffold proves only its checked HTTP/runtime subset, leaves a named isolated fixture for authorized maintenance cleanup, and cannot establish AS-33, all ACL negatives or shared concurrency compatibility by itself.
+
+The unit/HTTP suite uses injected fakes. A known allowlisted business SQL exception confirms rollback for compensation; connection errors, lost responses or invalid output after the call do not. Unknown commit retains the uploaded object and emits a server-side reconciliation notice; do not delete it until a trusted owner verifies the database reference. Cleanup failures also emit a notice. This implementation does not add a background cleanup feature or a new read/idempotency API.
+
+Frontend commands: `npm ci`, `npm run typecheck`, `npm test`, `npm run build` from `frontend/`. `npm run test:browser` uses a dedicated local Chromium CDP port 9223 and a local Vite server configured with explicit **fixture** `VITE_WMS_ISSUE3_ENABLED=true`, **fake** `VITE_SUPABASE_URL=https://auth.wms.test`, `VITE_SUPABASE_ANON_KEY=local-browser-fixture`, `VITE_USE_MOCK=true` on port 5174. It intercepts fake Auth/API HTTP and blocks unrelated origins; these tests do not use real Auth/DB. See `frontend/test/browser-auth.mjs`.
+
+Frontend protected consumers should use `useAuth()`'s verified API profile and current scoped signal. The provider immediately clears private state/aborts the old scope on logout or account change; profile generations reject late replies. Route guards are UI only. Create/banner do not use mock success, registration idempotency keys or automatic retries. A definite banner rejection preserves the created string ID for banner-only retry; uncertain create/banner outcomes block resubmission and require trusted/manual reconciliation. Durable per-actor markers and Web Locks now preserve that warning/known ID across reload, navigation and logout; see §6.3 for approved remediation and limitations.
+
+
+### 6.3. PR #25 remediation: activation, durable state and image safety
+
+The project user approved these bounded operational changes for F01–F06 on 17/12/2026; both earlier scoped IC freezes, HTTP API Contract, SQL ownership and Foundation gates remain unchanged.
+
+**Activation (F01).** Both `VITE_WMS_ISSUE3_ENABLED` and `WMS_ISSUE3_ENABLED` default false. Frontend startup and each SDK signIn/signUp action require a fresh, strict, no-store activation handshake at `GET /config/issue3` (outside `/api/v1`). It returns only `{enabled: boolean}`; unavailable, malformed or >3s handshake fails closed. `/health` semantics do not change. Logout remains available for a cached provider session even while the gate is disabled. Frontend gating is deployment/UX control, not a security boundary or proof of Foundation readiness. Operators must disable/isolate public signup in the real Supabase provider until trusted provisioning is verified; this PR does not change provider configuration.
+
+**Unresolved intent (F02).** The UI persists only version, intent identifier, marker revision, phase, technical start time and known workshop ID under `wms:mutation:v1:<actor>:create-workshop`. No token, email, password, form body or verification-reference text is stored. An actor-specific Web Lock covers the mutation workflow; the marker is re-read after acquisition and written before each network mutation. A click captures the observed intent/phase/ID/revision; under the lock any mismatch refreshes the UI and requires a fresh explicit action. Reconciliation and new-intent reset compare that exact observed marker too; a stale same-intent phase or revision cannot downgrade newer state. Legacy v1 markers without revision remain readable; each subsequent write increments revision. Pending/interrupted markers restore as uncertain. Successful create ID is durable before optional banner upload; confirmed banner failure can retry banner only. Missing/blocked storage or Web Locks sends no mutation. Markers are not expired or deleted by reload/logout. Verified complete state permits an explicit new-intent action; unresolved state requires the visible manual reconciliation procedure and authorized verification reference. A known ID cannot be reset into a fresh create. Manual confirmation is a user attestation to outside trusted verification, not a newly invented business API or cryptographic proof. Client storage/Web Locks do not guarantee server exactly-once across devices, tampering or cleared site data; no Idempotency-Key was added.
+
+**Logout (F03/F06).** A versioned durable logout-suspension marker is written before SDK signOut; private state and scoped requests are invalidated immediately. Failed logout has a retry control even after profile failure/reload. Suspension synchronizes across tabs and prevents SDK refresh events or cached tokens from restoring application access. Token helpers also bind cached SDK identity to the current verified application actor. Only confirmed local-scope SDK signOut/cleanup clears its matching marker; a stale completion cannot clear a newer logout request. Peers acknowledge the initiating tab’s confirmed marker removal without a second SDK signOut. They remain guest until explicit local sign-in, suppressing cached SDK auth events/refresh; reload reads shared SDK storage afresh. This avoids a delayed peer cleanup destroying or re-suspending a replacement login (including the same actor). Async UI completion also checks its local operation generation. No token or identity is added to logout markers and no new shared auth lock/interface is introduced. The UI does not claim outstanding access JWTs are revoked before expiry. Navbar has one HTML alert and no HTML inside SVG. Provider-session success with profile failure is described separately from application access.
+
+**Runtime isolation (F04).** Test DB identity is matched exactly: `db.<ref>.supabase.co` with the allowed login, or a supported Supabase pooler host with exact `<login>.<ref>` username. Auth URL must be exactly the same HTTPS project. Query overrides, lookalike suffixes and arbitrary existing HTTP servers are rejected before connections/mutations. The dedicated app receives the same validated runtime DB instance and Auth client; supplied TEST fixture IDs are checked against server-verified Auth users before mutation. Explicit opt-in and Foundation verification remain required. No runtime mutations were run for review remediation.
+
+**Image validation (F05).** Approved pinned `sharp@0.35.6`/libvips fully decodes pixel data and all available frames with `failOn: "warning"`. Supported upload MIME/formats and the 5 MiB file threshold remain unchanged. The approved additional safety budget is **16,000,000 total pixels across frames**, checked before raw allocation and enforced by `limitInputPixels`. All APNG (`acTL`/`fcTL`/`fdAT`) is rejected because the PNG loader cannot prove complete animation decoding, including one-frame animation distinct from the default image. Decoded raw width, stacked height, pages and byte length must match metadata exactly. PNG CRC/chunk completion is checked in addition to decoding because libpng can otherwise tolerate a damaged IEND. PNG animation is rejected if the decoder cannot account for all declared frames. Original bytes are uploaded unchanged; decoded output is discarded, not resized/re-encoded or used as the upload.
+
+The entire multipart/decode/Storage/RPC request holds one admission permit: at most **2 active requests**, **2 queued**, **2 seconds queue wait**. Queued requests are not buffered in application memory. Active multipart buffers are capped at 5 MiB plus 64 KiB framing per admitted request and released after downstream work settles. A dedicated decoder child process is killed on the **5-second** hard deadline; admission is released only after that process exits, never on an early Promise.race. Native cache is off and each child has a bounded JS heap; native pixel allocation remains bounded by the shared total-pixel budget. This is an operational safety limit, not a Foundation/concurrency certification.
+
+Oversized file -> 413; wrong MIME/unsupported/corrupt/pixel or content decode-time budget -> 415. Queue saturation/wait, dependency load/startup, native crash or unknown infrastructure faults -> generic 500. Raw sharp/libvips diagnostics are not exposed. POC-06 actual bucket/access/compensation and DB locking remain separate and BLOCKED.
+
+For browser re-review use dedicated Chromium CDP 9223, an enabled fixture Vite on 5174 (above) and a second SDK-configured Vite on 5175 with `VITE_WMS_ISSUE3_ENABLED=false`; run `node test/browser-review.mjs` from frontend. It intercepts Auth/activation/API and blocks unrelated origins. The original `npm run test:browser` suite is retained. Neither browser suite proves real Supabase readiness.
+
+Main integration preserves PR #21 public catalog/detail and explicit mock booking/waitlist demo. Real registration feedback, ticket, modal and pending state remount by verified actor/role; requests carry an AbortSignal and late responses are ignored after logout/account switch/route teardown. Guests and organizers cannot submit real registration through this UI; server authority remains required. This is account isolation, not full Issue #10 or FIFO implementation.
+
+Operational hardening (R25-07/08): multipart body has **15s total / 5s inactivity** from admission, independent of 2s queue wait and 5s decode deadline. Incomplete timed-out bodies are destroyed, so an HTTP response is not promised on that closed socket. Oversize input remains 413; malformed input 400; server deadline uses generic 500 when a response is possible. No unbounded drain, decode, upload or RPC after incomplete input. Timers/listeners are removed and admission released only after body handling stops.
+
+Storage uses the locked SDK’s custom fetch (upload/remove have no direct signal option), with **15s upload / 5s cleanup**, including bounded response-body consumption (1 MiB JSON response cap), actual AbortController transport cancellation and awaited reader termination. It retains `upsert:false`, no automatic retry. Client disconnect aborts upload and prevents a later DB stage; cleanup after confirmed RPC rollback runs independently even if the HTTP client disconnected. Upload abort/timeout remains `upload-uncertain`; cleanup failure remains `cleanup-failed`; no deletion after uncertain commit. Shutdown aborts currently active HTTP provider transports, then allows in-flight DB work/required compensation to settle.
+
+Node-postgres has **10s client query deadline**, including runtime-role preflight, plus existing **5s connection acquisition**. Ordinary genuine PostgreSQL ErrorResponse may reuse a connection only after driver drain and idle transaction status within the original query deadline. Timeout, transport/FATAL/PANIC/class08/terminating or ambiguous errors use pool-owned `release(true)` exactly once and await the observed local `end` event; no manual `client.end()` plus second release. Connection disposition is separate from the unchanged W1001–W1015 rollback allowlist. Query-level timeout overrides URL query-timeout settings. No Promise.race cancellation. A timeout/disconnect is generic 500/uncertain, never a confirmed rollback; no retry or automatic Storage delete. **Server-side `statement_timeout` / CancelRequest and remote Supabase pooler cancellation remain BLOCKED** pending owner/isolated TEST verification. No unverified startup options, SET/session mutations, migrations or grants are applied. Local socket retirement cannot guarantee a remote statement stopped or did not commit.
+
+Defaults are configurable via WMS_BODY_TOTAL_MS, WMS_BODY_IDLE_MS, WMS_STORAGE_UPLOAD_MS, WMS_STORAGE_CLEANUP_MS, WMS_DB_QUERY_MS (integer 1..120000; invalid values fail startup). Independent stage bounds compose sequentially, not one overall request SLA. A stage already in progress keeps its admission until local transport settles/connection retires. Real Auth/Storage/PG/pooler/Render capacity validation is still pending; no production-readiness claim.
+
+### 6.4. Reviewer follow-up: connection recovery and development isolation
+
+R25-11 uses locked pg8.23.1 DatabaseError origin/severity/class plus driver recovery, not a five-character-code heuristic (EPIPE is transport). Recognized ordinary W1001–W1015,22xxx,23xxx,42xxx and server57014 errors can reuse only after drain/idle; delayed ReadyForQuery retains pool ownership. A client timeout never proves server cancellation/rollback. Track the public end event during onConnect before role validation/checkout; per-query error/drain/recovery observers attach before submission and are removed afterward. A connection that ended before checkout remains known, so retirement does not wait on a missed event. Wire tests repeat30 rejections with one connection/one role preflight, exercise late ReadyForQuery, fatal/class08/unsafe transaction/disconnect/timeout replacement, listener cleanup and exact release ownership. Remote pooler/statement proof remains BLOCKED.
+
+R25-12 keeps one public Navbar/Footer/main outside organizer authorization, while sidebar and private children stay inside RoleGuard. R25-15 explains unknown create vs known-ID/unknown banner and copies only actor/intent/time/ID on user action. No journal reset, force unlock, extra network receipt or weaker trusted reconciliation was added.
+
+R25-13 preview is separate from verified auth: only DEV + VITE_USE_MOCK=true + real FE gate false/absent + explicit VITE_WMS_DEV_PREVIEW_ROLE=student|organizer. Default role is absent. Example local fixture-only command (no Supabase credentials required):
+
+```sh
+VITE_USE_MOCK=true VITE_WMS_ISSUE3_ENABLED=false VITE_WMS_DEV_PREVIEW_ROLE=organizer npm run dev --prefix frontend -- --host 127.0.0.1
+```
+
+Navbar labels Dữ liệu mẫu / DEV preview and links only the selected role’s `/dev-preview/organizer/workshops` + roster scaffold(#8/#9), or `/dev-preview/my-workshops`(#10). These are placeholders for consumer-owned fixture adapters, not implementation of their features. Normal `/organizer/workshops/new` remains guarded; preview cannot call real API or create an SDK client, even when credentials are configured. Real auth state is never fabricated. Production builds ignore preview; conflicting/malformed flags fail closed. Keep previews on an isolated localhost origin; do not mix live credentials or use them as a demonstration of runtime readiness. Consumer interface agreement still requires cross-review.
+
+R25-14 child env stays allowlisted: PATH/NODE_ENV/LANG on Linux; on Windows add only SystemRoot/WINDIR/TEMP/TMP, normalize case and emit PATH once. Never pass NODE_OPTIONS/DB/Auth credentials. Targeted windows-latest Node24 CI runs actual image worker decode/corrupt/timeout/budget cases and native import. Linux-only env unit tests do not establish native Windows success; use exact-head CI result.
