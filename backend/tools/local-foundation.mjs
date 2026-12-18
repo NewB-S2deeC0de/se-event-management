@@ -213,6 +213,20 @@ try{
    }
   }finally{await operator.end()}
  });
+ await check('unexpected creator global default grant rejects helper transaction before publication',async()=>{
+  const operator=new pg.Client({connectionString:base});await operator.connect();
+  try{await operator.query('CREATE DATABASE creator_acl_drift')}finally{await operator.end()}
+  const candidateUrl=new URL(base);candidateUrl.pathname='/creator_acl_drift';
+  const candidate=new pg.Client({connectionString:candidateUrl.href});await candidate.connect();
+  try{
+   // Local disposable actual creator only: model inherited Supabase creator defaults.
+   // Original schema-local REVOKE + named REVOKE would preserve this unexpected ACL.
+   await candidate.query('ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO drift_bridge');
+   await assert.rejects(baseline(candidate,'clean'),/Unexpected effective private routine ACL/);
+   await candidate.query('ROLLBACK');
+   assert.equal((await candidate.query("SELECT to_regprocedure('wms.trim_input(text)') AS routine")).rows[0].routine,null);
+  }finally{await candidate.end()}
+ });
  assert.deepEqual(clean,upgrade);results.push({name:'clean/upgrade column snapshot parity',status:'PASS LOCAL'});
  console.log(JSON.stringify({status:'PASS LOCAL',image,postgres:version,checks:results,remote:'BLOCKED: no approved Supabase TEST',g2:'NOT CERTIFIED'}));
 }catch(error){console.error(JSON.stringify({status:'FAIL LOCAL',test:active,code:error.code??error.name,message:error.message}));process.exitCode=1}
