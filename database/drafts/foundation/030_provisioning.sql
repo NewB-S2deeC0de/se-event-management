@@ -21,7 +21,7 @@ CREATE FUNCTION wms.backfill_profiles(dry_run boolean DEFAULT true) RETURNS bigi
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $body$
 DECLARE missing bigint;
 BEGIN
- IF dry_run THEN SELECT count(*) INTO missing FROM auth.users a WHERE NOT EXISTS (SELECT FROM public.users u WHERE u.id=a.id); RETURN missing; END IF;
+ IF dry_run IS DISTINCT FROM false THEN SELECT count(*) INTO missing FROM auth.users a WHERE NOT EXISTS (SELECT FROM public.users u WHERE u.id=a.id); RETURN missing; END IF;
  INSERT INTO public.users(id,full_name,role)
  SELECT a.id,wms.profile_display_name(a.raw_user_meta_data),'student' FROM auth.users a
  ON CONFLICT(id) DO NOTHING;

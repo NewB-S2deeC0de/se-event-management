@@ -77,4 +77,4 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $body$
 $body$;
 ALTER FUNCTION wms.active_queue_rank(bigint) OWNER TO wms_read_owner;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA wms FROM PUBLIC,anon,authenticated,wms_app_runtime;
-GRANT EXECUTE ON FUNCTION wms.assert_actor_role(uuid,text),wms.parse_eligibility(text),wms.project_workshop(bigint,timestamptz),wms.active_queue_rank(bigint) TO wms_mutation_owner;
+GRANT EXECUTE ON FUNCTION wms.assert_actor_role(uuid,text),wms.parse_eligibility(text),wms.evaluate_eligibility(text,text,text),wms.project_workshop(bigint,timestamptz),wms.active_queue_rank(bigint) TO wms_mutation_owner;

@@ -53,6 +53,7 @@ async function suite(url,mode){
   await check(`${mode} trusted backfill dry run/idempotency/preserve roles`,async()=>{
    await admin.query('ALTER TABLE auth.users DISABLE TRIGGER on_auth_user_created');await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES ($1,$2)',[uuid.other,{display_name:'Backfill',role:'organizer'}]);await admin.query('ALTER TABLE auth.users ENABLE TRIGGER on_auth_user_created');
    assert.equal((await admin.query('SELECT wms.backfill_profiles(true) AS n')).rows[0].n,'1');
+   assert.equal((await admin.query('SELECT wms.backfill_profiles(NULL) AS n')).rows[0].n,'1');
    assert.equal((await admin.query('SELECT wms.backfill_profiles(false) AS n')).rows[0].n,'1');assert.equal((await admin.query('SELECT wms.backfill_profiles(false) AS n')).rows[0].n,'0');
    assert.equal((await admin.query('SELECT role FROM public.users WHERE id=$1',[uuid.organizer])).rows[0].role,'organizer');
    await denied(runtime.query('SELECT wms.backfill_profiles(false)'));
@@ -64,6 +65,8 @@ async function suite(url,mode){
    for(const x of ['ALL;FACULTY=X','FACULTY=X;FACULTY=Y','STUDENT_PREFIX=','UNKNOWN=X'])await denied(parse(x),'W1015');
    assert.equal((await admin.query("SELECT wms.evaluate_eligibility('FACULTY=CÔNG NGHỆ;STUDENT_PREFIX=Ab','công nghệ','Ab123') AS ok")).rows[0].ok,true);
    assert.equal((await admin.query("SELECT wms.evaluate_eligibility('STUDENT_PREFIX=Ab',NULL,'ab123') AS ok")).rows[0].ok,false);
+   await admin.query('SET ROLE wms_mutation_owner');try{assert.equal((await admin.query("SELECT wms.evaluate_eligibility('ALL',NULL,NULL) AS ok")).rows[0].ok,true)}finally{await admin.query('RESET ROLE')}
+   await denied(runtime.query("SELECT wms.evaluate_eligibility('ALL',NULL,NULL)"));
   });
   await check(`${mode} private active rank and projection share full queue before consumer filters`,async()=>{
    const workshop=(await admin.query("INSERT INTO public.workshops(organizer_id,title,description,location,category,capacity,status,registration_enabled,registration_opens_at,registration_closes_at,starts_at,ends_at) VALUES($1,'Rank fixture','D','L','C',2,'published',true,now(),now()+interval '1 day',now()+interval '2 day',now()+interval '3 day') RETURNING id::text",[uuid.organizer])).rows[0].id;
