@@ -3,7 +3,7 @@ GRANT USAGE ON SCHEMA auth TO wms_provision_owner;
 GRANT SELECT (id,raw_user_meta_data) ON auth.users TO wms_provision_owner;
 CREATE FUNCTION wms.profile_display_name(metadata jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE SET search_path='' AS $body$
- SELECT CASE WHEN char_length(btrim(metadata->>'display_name')) BETWEEN 1 AND 100
+ SELECT CASE WHEN pg_catalog.jsonb_typeof(metadata->'display_name')='string' AND char_length(btrim(metadata->>'display_name')) BETWEEN 1 AND 100
              THEN btrim(metadata->>'display_name') ELSE 'Sinh viên' END;
 $body$;
 ALTER FUNCTION wms.profile_display_name(jsonb) OWNER TO wms_provision_owner;

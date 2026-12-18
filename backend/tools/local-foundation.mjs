@@ -40,6 +40,7 @@ async function suite(url,mode){
    await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES ($1,$2),($3,$4)',[uuid.student,{display_name:'  Local Student  ',role:'organizer',student_code:'forged',faculty_name:'forged'},uuid.organizer,{display_name:'x'.repeat(101)}]);
    const rows=(await admin.query('SELECT id,full_name,role,student_code,faculty_name FROM public.users ORDER BY id')).rows;
    assert.equal(rows[0].role,'student');assert.equal(rows[0].full_name,'Local Student');assert.equal(rows[0].student_code,null);assert.equal(rows[0].faculty_name,null);assert.equal(rows[1].full_name,'Sinh viên');
+   for(const metadata of [{display_name:42},{display_name:{}},{display_name:'   '},{display_name:'😀'.repeat(101)}])assert.equal((await admin.query('SELECT wms.profile_display_name($1::jsonb) AS name',[JSON.stringify(metadata)])).rows[0].name,'Sinh viên');
    await admin.query("UPDATE public.users SET role='organizer' WHERE id=$1",[uuid.organizer]);
   });
   await check(`${mode} local Auth-table insert rolls back on provisioning failure (not actual AS-33)`,async()=>{
