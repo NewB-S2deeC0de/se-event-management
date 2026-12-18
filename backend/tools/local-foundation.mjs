@@ -71,6 +71,15 @@ async function suite(url,mode){
    }finally{await admin.query('RESET ROLE')}
    for(const role of ['anon','authenticated']){await admin.query(`SET ROLE ${role}`);try{await denied(admin.query('SELECT wms.backfill_profiles(false)'));await denied(admin.query('SELECT * FROM public.users'))}finally{await admin.query('RESET ROLE')}}
   });
+  await check(`${mode} local deployment owner transfer remains executable after temporary rights revoked`,async()=>{
+   await admin.query("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='wms_local_deployer') THEN CREATE ROLE wms_local_deployer LOGIN NOINHERIT; END IF; END $$");
+   await admin.query('GRANT wms_read_owner TO wms_local_deployer; GRANT USAGE,CREATE ON SCHEMA wms TO wms_local_deployer; GRANT CREATE ON SCHEMA wms TO wms_read_owner');
+   const deploymentUrl=new URL(url);deploymentUrl.username='wms_local_deployer';const deployment=new pg.Client({connectionString:deploymentUrl.href});await deployment.connect();
+   try{await deployment.query("CREATE FUNCTION wms.transfer_probe() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path='' AS 'SELECT 1'; ALTER FUNCTION wms.transfer_probe() OWNER TO wms_read_owner")}
+   finally{await deployment.end();await admin.query('REVOKE wms_read_owner FROM wms_local_deployer; REVOKE CREATE ON SCHEMA wms FROM wms_local_deployer,wms_read_owner')}
+   await admin.query('REVOKE ALL ON FUNCTION wms.transfer_probe() FROM PUBLIC; GRANT EXECUTE ON FUNCTION wms.transfer_probe() TO wms_app_runtime');
+   assert.equal((await runtime.query('SELECT wms.transfer_probe() AS n')).rows[0].n,1);await admin.query('DROP FUNCTION wms.transfer_probe()');
+  });
   const issueFile=new URL('../../database/drafts/issue3/040_routines.sql',import.meta.url);
   if(process.argv.includes('--issue3')){
    await check(`${mode} Issue #3 draft routines apply`,async()=>admin.query(await readFile(issueFile,'utf8')));
@@ -84,6 +93,22 @@ async function suite(url,mode){
    await denied(runtime.query('SELECT pg_sleep(1)'),'57014');
    assert.equal((await runtime.query('SELECT pg_backend_pid() AS pid')).rows[0].pid,pid);
    assert.equal((await runtime.query('SHOW statement_timeout')).rows[0].statement_timeout,'100ms');
+  });
+  await check(`${mode} actual local CancelRequest interrupts own statement and connection recovers`,async()=>{
+   await admin.query("ALTER ROLE wms_app_runtime IN DATABASE "+mode+" SET statement_timeout='0'");
+   const target=new pg.Client({connectionString:runtimeUrl.href});await target.connect();const canceler=new pg.Client({connectionString:runtimeUrl.href});
+   let fallback=false;let timer;
+   try{
+    const pid=(await target.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    const query=new pg.Query('SELECT pg_sleep(5)');
+    const outcome=new Promise((resolve,reject)=>{query.once('error',reject);query.once('end',resolve)});target.query(query);
+    // Install rejection observer immediately, then independently observe own local activity.
+    const expected=denied(outcome,'57014');
+    for(let i=0;i<100;i++){const active=(await admin.query("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pid=$1 AND state='active' AND query LIKE 'SELECT pg_sleep%') AS active",[pid])).rows[0].active;if(active)break;await new Promise(r=>setTimeout(r,10))}
+    timer=setTimeout(()=>{fallback=true;void admin.query('SELECT pg_cancel_backend($1)',[pid])},2000);
+    canceler.cancel(target,query);await expected;clearTimeout(timer);assert.equal(fallback,false,'CancelRequest must work without observer fallback');
+    assert.equal((await target.query('SELECT 1 AS n')).rows[0].n,1);
+   }finally{clearTimeout(timer);await target.end()}
   });
   return (await admin.query("SELECT table_name,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position")).rows;
  }finally{await runtime?.close();await admin.end()}
