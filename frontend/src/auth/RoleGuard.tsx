@@ -26,7 +26,7 @@ export function RoleGuard({ role }: { role: UserRole }) {
     return (
       <div className="p-8">
         <h1 className="text-xl font-bold">Phiên chưa khả dụng</h1>
-        <p role={state.status === "logout-failed" ? "alert" : "status"}>
+        <p role="status">
           {state.status === "signing-out" ? "Đang đăng xuất…" : state.message}
         </p>
         {canLogout && (

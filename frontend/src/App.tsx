@@ -40,7 +40,6 @@ export function App() {
                 />
               }
             />
-          </Route>
 
           <Route element={<RoleGuard role="organizer" />}>
             <Route path="/organizer" element={<OrganizerLayout />}>
@@ -66,6 +65,7 @@ export function App() {
                 }
               />
             </Route>
+          </Route>
           </Route>
         </Routes>
       </BrowserRouter>
