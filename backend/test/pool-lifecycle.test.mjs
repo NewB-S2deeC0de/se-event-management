@@ -4,7 +4,7 @@ import net from 'node:net';
 import {once,EventEmitter} from 'node:events';
 import pg from 'pg';
 import {createDatabase} from '../dist/config/db.js';
-import {ordinaryServerError,observeConnection} from '../dist/config/connectionLifecycle.js';
+import {ordinaryServerError,observeConnection,trackConnection} from '../dist/config/connectionLifecycle.js';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function message(t,body){const b=Buffer.alloc(body.length+5);b.write(t);b.writeInt32BE(body.length+4,1);body.copy(b,5);return b;}
 function ready(s,status='I'){s.write(message('Z',Buffer.from(status)))}
@@ -67,4 +67,11 @@ test('R25-11 pool release(true) exactly once waits actual end and removes lifecy
  assert.equal(client.listenerCount('end')+client.listenerCount('error')+client.listenerCount('drain'),0);
  const already=new EventEmitter();already.release=()=>{};already.getTransactionStatus=()=>null;
  const observed=observeConnection(already);already.emit('end');await observed.retire();observed.dispose();
+});
+
+test('R25-11 connection end observed during preflight remains known before checkout observer attaches',async()=>{
+ const client=new EventEmitter();let releases=0;client.release=()=>{releases++};client.getTransactionStatus=()=> 'I';
+ trackConnection(client);client.emit('end');
+ const observation=observeConnection(client);assert.equal(await observation.idleBefore(Date.now()+50),false);
+ await observation.retire();observation.dispose();assert.equal(releases,1);assert.equal(client.listenerCount('end'),0);
 });
