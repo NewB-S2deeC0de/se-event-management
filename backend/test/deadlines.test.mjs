@@ -13,6 +13,7 @@ import { MutationFailure } from '../dist/modules/workshop-management/repository.
 import { ApiError } from '../dist/middleware/errorHandler.js';
 import { createDatabase } from '../dist/config/db.js';
 import { abortActiveTransports } from '../dist/shared/transport/fetch.js';
+import { readBoundedBody } from '../dist/shared/transport/body.js';
 import { milliseconds } from '../dist/config/deadlines.js';
 import fixtures from './fixtures/banner-images.json' with {type:'json'};
 const wait = ms => new Promise(r=>setTimeout(r,ms));
@@ -160,4 +161,27 @@ test('R25-08 pg query deadline retires actual socket and never reuses uncertain 
 test('R25-07/08 deadline configuration rejects zero, infinite, negative and out-of-range budgets',()=>{
   for(const n of [0,-1,Infinity,NaN,120001,''])assert.throws(()=>milliseconds(n,1));
   assert.equal(milliseconds(undefined,15000),15000);
+});
+
+
+test('T28-02 multipart overflow discard is byte/time bounded and retains admission until actual close',async()=>{
+ const app=express();let calls=0;
+ app.post('/',async(req,res,next)=>{try{await bannerRequestBudget.run(()=>readBoundedBody(req,res,64,{total:180,idle:70}));calls++;res.json({ok:true})}catch(e){next(e)}});
+ app.use((e,_req,res,_next)=>{if(!res.destroyed)res.status(e.status??500).json({error:{code:e.code??'INTERNAL_ERROR'}})});
+ const server=http.createServer(app),base=await listen(server);
+ try{
+  const full=await fetch(base,{method:'POST',body:Buffer.alloc(96)});assert.equal(full.status,413);assert.equal((await full.json()).error.code,'FILE_TOO_LARGE');
+  // Beyond the finite discard cap is explicitly a transport abort, no promised HTTP status.
+  const closed=new Promise(resolve=>{
+   const req=http.request(base,{method:'POST'},res=>{res.resume();res.once('end',()=>resolve('response'))});
+   req.on('error',e=>resolve(e.code));req.end(Buffer.alloc(200));
+  });
+  assert.notEqual(await closed,'response');await until(()=>bannerRequestBudget.snapshot().active===0);
+  let request;const stalled=new Promise(resolve=>{
+   request=http.request(base,{method:'POST'},res=>{res.resume();res.once('end',()=>resolve('response'))});request.on('error',e=>resolve(e.code));request.on('close',()=>resolve('closed'));request.write(Buffer.alloc(65));
+  });
+  await until(()=>bannerRequestBudget.snapshot().active===1);assert.equal(calls,0);
+  assert.notEqual(await stalled,'response');await until(()=>bannerRequestBudget.snapshot().active===0);request.destroy();
+  assert.equal(calls,0);assert.deepEqual(bannerRequestBudget.snapshot(),{active:0,queued:0});
+ }finally{await stop(server)}
 });
