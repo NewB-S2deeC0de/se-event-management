@@ -24,4 +24,4 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm ci --prefix backend
       - run: npm run build --prefix backend
-      - run: node backend/tools/local-foundation.mjs
+      - run: node backend/tools/local-foundation.mjs --managed-candidate
