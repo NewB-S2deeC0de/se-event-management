@@ -1,5 +1,7 @@
 name: Disposable Foundation drafts
 on:
+  push:
+    branches: [draft/database-foundation-review]
   pull_request:
     paths:
       - 'database/drafts/foundation/**'
