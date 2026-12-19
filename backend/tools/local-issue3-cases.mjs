@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {waitForBlocked} from './local-lock-wait.mjs';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {createIssue3App} from '../dist/application.js';
@@ -41,6 +42,20 @@ export async function issue3Suite({admin,runtime,url,uuid,check,denied,mode}){
   const rounded=(await admin.query("SELECT to_char('2099-01-02T00:00:00.1234567Z'::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS value")).rows[0].value;assert.equal(rounded,'2099-01-02T00:00:00.123457Z');
   const locale=(await admin.query("SELECT datcollate,datctype FROM pg_database WHERE datname=current_database()")).rows[0];assert.ok(locale.datcollate&&locale.datctype);
  });
+ await check(`${mode} T28-05 timestamp current-behavior parity matrix, proposal not frozen`,async()=>{
+  const {createWorkshopSchema}=await import('../dist/modules/workshop-management/schemas.js');
+  const cases=[
+   ['Z','2099-01-02T00:00:00Z','2099-01-02T01:00:00Z',true,true],
+   ['plus-zero','2099-01-02T00:00:00+00:00','2099-01-02T01:00:00+00:00',false,true],
+   ['minus-zero','2099-01-02T00:00:00-00:00','2099-01-02T01:00:00-00:00',false,true],
+   ['minute','2099-01-02T00:00Z','2099-01-02T01:00Z',false,false],
+   ...[1,3,6,7].map(n=>['fraction-'+n,'2099-01-02T00:00:00.'+'1'.repeat(n)+'Z','2099-01-02T01:00:00.'+'1'.repeat(n)+'Z',true,true]),
+   ['submicrosecond-collapse','2099-01-02T00:00:00.1234561Z','2099-01-02T00:00:00.1234562Z',true,false],
+   ['invalid-calendar','2099-02-30T00:00:00Z','2099-03-01T01:00:00Z',false,false],
+  ];
+  for(const [label,start_at,end_at,ts,sql] of cases){const value={...input,start_at,end_at};assert.equal(createWorkshopSchema.safeParse(value).success,ts,label);if(sql)await create(uuid.organizer,value);else await denied(create(uuid.organizer,value),'W1015')}
+  const equal={...input,registration_deadline:input.start_at};assert.equal(createWorkshopSchema.safeParse(equal).success,true);await create(uuid.organizer,equal);
+ });
  await check(`${mode} guard role/resource/owner precedence and atomic banner lifecycle recheck`,async()=>{
   await denied(runtime.query('SELECT wms.assert_workshop_owner($1,$2)',[uuid.student,'9999999']),'W1013');
   await denied(runtime.query('SELECT wms.assert_workshop_owner($1,$2)',[uuid.organizer,'9999999']),'W1014');
@@ -49,6 +64,9 @@ export async function issue3Suite({admin,runtime,url,uuid,check,denied,mode}){
   await denied(banner(uuid.organizer,workshop.id,'https://unsafe'),'W1015');
   const path=`workshops/${workshop.id}/11111111-1111-4111-8111-111111111111.png`;
   assert.equal((await banner(uuid.organizer,workshop.id,path)).rows[0].data.banner_path,path);
+  const before=(await admin.query('SELECT banner_path,updated_at::text FROM public.workshops WHERE id=$1',[workshop.id])).rows[0];
+  await denied(banner(uuid.other,workshop.id,`workshops/${workshop.id}/22222222-2222-4222-8222-222222222222.webp`),'W1013');
+  assert.deepEqual((await admin.query('SELECT banner_path,updated_at::text FROM public.workshops WHERE id=$1',[workshop.id])).rows[0],before);
   await admin.query("UPDATE public.workshops SET status='draft' WHERE id=$1",[workshop.id]);await denied(banner(uuid.organizer,workshop.id,path),'W1014');
   await admin.query("UPDATE public.workshops SET status='cancelled' WHERE id=$1",[workshop.id]);await denied(banner(uuid.organizer,workshop.id,path),'W1003');
   await admin.query("UPDATE public.workshops SET status='published',registration_opens_at=now()-interval '3 day',registration_closes_at=now()-interval '2 day',starts_at=now()-interval '1 day',ends_at=now()+interval '1 day' WHERE id=$1",[workshop.id]);await denied(banner(uuid.organizer,workshop.id,path),'W1002');
@@ -72,13 +90,16 @@ export async function issue3Suite({admin,runtime,url,uuid,check,denied,mode}){
   for(const lock of ['UPDATE','NO KEY UPDATE']){
    const row=(await create(uuid.organizer,{...input,capacity:1})).rows[0].data;
    await admin.query('BEGIN');await admin.query('SET LOCAL ROLE wms_mutation_owner');await admin.query(`SELECT id FROM public.workshops WHERE id=$1 FOR ${lock}`,[row.id]);
-   const writer=new pg.Client({connectionString:url});await writer.connect();try{
-    let settled=false;const write=writer.query("INSERT INTO public.registrations(user_id,workshop_id,status) VALUES($1,$2,'confirmed')",[uuid.student,row.id]).then(()=>{settled=true});
-    await new Promise(r=>setTimeout(r,80));assert.equal(settled,false);await admin.query('COMMIT');await write;
+   await admin.query('RESET ROLE'); // local observer regains catalog visibility; transaction keeps the lock
+   const blocker=(await admin.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+   const writer=new pg.Client({connectionString:url});await writer.connect();let write;try{
+    const pid=(await writer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    write=writer.query("INSERT INTO public.registrations(user_id,workshop_id,status) VALUES($1,$2,'confirmed')",[uuid.student,row.id]);write.catch(()=>{});
+    await waitForBlocked(admin,pid,blocker);await admin.query('COMMIT');await write;
     assert.equal((await admin.query('SELECT confirmed_count FROM public.workshops WHERE id=$1',[row.id])).rows[0].confirmed_count,1);
     await denied(writer.query("INSERT INTO public.registrations(user_id,workshop_id,status) VALUES($1,$2,'confirmed')",[uuid.other,row.id]),'23514');
     assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.registrations WHERE workshop_id=$1',[row.id])).rows[0].n,1);
-   }finally{await admin.query('ROLLBACK');await writer.end()}
+   }finally{await admin.query('ROLLBACK');await write?.catch(()=>{});await writer.end()}
   }
  });
  await check(`${mode} bigint JSONB projection above2^53 and maximum signed64 remains text`,async()=>{
@@ -88,13 +109,22 @@ export async function issue3Suite({admin,runtime,url,uuid,check,denied,mode}){
   }
  });
  await check(`${mode} actual local HTTP+runtime RPC integration with explicit fake Auth/Storage fixtures`,async()=>{
-  const objects=new Map(),notices=[];let flip=false,corruptOutput=false;
-  const dbPort={query:async(...args)=>{const result=await runtime.query(...args);return corruptOutput&&args[0].includes('set_workshop_banner')?{...result,rows:[{data:{id:'broken'}}]}:result}};
+  const objects=new Map(),notices=[];let flip=false,corruptOutput=false,createCalls=0;
+  const dbPort={query:async(...args)=>{if(args[0].includes('wms.create_workshop'))createCalls++;const result=await runtime.query(...args);return corruptOutput&&args[0].includes('set_workshop_banner')?{...result,rows:[{data:{id:'broken'}}]}:result}};
   const app=createIssue3App({auth:{getUser:async token=>token==='local-organizer'?{data:{user:{id:uuid.organizer,email:'fixture@example.test'}},error:null}:{data:{user:null},error:Error('fixture-invalid')},...createProfileRepository(runtime)},workshops:createWorkshopRepository(dbPort),storage:{upload:async(path,file)=>{objects.set(path,file);if(flip){const id=path.split('/')[1];await admin.query("UPDATE public.workshops SET status='cancelled' WHERE id=$1",[id])}},remove:async path=>{objects.delete(path)},publicUrl:path=>path?`https://fixture.invalid/${path}`:null},recordCleanup:n=>notices.push(n)});
   const server=createServer(app);server.listen(0,'127.0.0.1');await once(server,'listening');const base=`http://127.0.0.1:${server.address().port}/api/v1`;
   try{
    assert.equal((await fetch(`${base}/auth/me`)).status,401);
    const me=await fetch(`${base}/auth/me`,{headers:{Authorization:'Bearer local-organizer'}});assert.equal(me.status,200);assert.equal((await me.json()).data.role,'organizer');
+   const before=(await admin.query('SELECT count(*)::int AS n FROM public.workshops')).rows[0].n;
+   for(const key of ['title','description','location','category','speaker','eligibility_notes'])for(const invalid of ['x\0y','x\ud800y','x\udfffy']){
+    const value=key==='eligibility_notes'?'FACULTY='+invalid:invalid;
+    const response=await fetch(`${base}/workshops`,{method:'POST',headers:{Authorization:'Bearer local-organizer','Content-Type':'application/json'},body:JSON.stringify({...input,[key]:value})});
+    assert.equal(response.status,400,`${key} invalid Unicode`);assert.equal((await response.json()).error.code,'VALIDATION_ERROR');
+   }
+   assert.equal(createCalls,0);assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.workshops')).rows[0].n,before);
+   const emoji=await fetch(`${base}/workshops`,{method:'POST',headers:{Authorization:'Bearer local-organizer','Content-Type':'application/json'},body:JSON.stringify({...input,title:'😀 Tiếng Việt',speaker:null})});
+   assert.equal(emoji.status,201);assert.equal((await emoji.json()).data.title,'😀 Tiếng Việt');assert.equal(createCalls,1);
    const created=await fetch(`${base}/workshops`,{method:'POST',headers:{Authorization:'Bearer local-organizer','Content-Type':'application/json'},body:JSON.stringify(input)});assert.equal(created.status,201);const data=(await created.json()).data;assert.equal(data.banner_url,null);assert.ok(!('banner_path' in data));
    const {readFile}=await import('node:fs/promises');const fixture=JSON.parse(await readFile(new URL('../test/fixtures/banner-images.json',import.meta.url),'utf8'));
    const form=()=>{const body=new FormData();body.append('file',new Blob([Buffer.from(fixture.png,'base64')],{type:'image/png'}),'ok.png');return body};

@@ -28,3 +28,11 @@ Read-only PoC approval now binds `commit` to the actual git checkout, exact proj
 
 
 U28-03: ordinary `npm run build` is Git-independent and cleans all dist output, including any old receipt, before tsc. Use `npm run build:verified --prefix backend` explicitly for approved operator tools from a clean committed Git checkout. It runs the same clean ordinary build, then records provenance; a recording failure leaves no receipt. Ordinary tests/deployment/archive builds do not authorize read-only PoCs. Rebuild with the verified command after any ordinary build or checkout/source change. Missing/stale/tampered/dirty provenance continues to reject before DB/Auth transport; no override or remote test authorization is introduced.
+
+## Trang review follow-up (2026-12-19)
+
+T28-01 application validation is proposed separately in PR #29 from merged main74e4070, then copied into this draft stack for actual local HTTP→SQL regression. NUL/unpaired UTF-16 surrogates in all six create text fields reject400 before create RPC; emoji/null/trim remain valid. This is a general HTTP fix, not an unpublished SQL-only workaround or blanket22P05 remapping. Auth metadata validation/provider behavior is a separate review item, not certified here.
+
+T28-02 multipart cases are split/labeled and consume responses, with Windows HTTP CI on Node24.16.0 and supported Node24. No ECONNRESET retry/swallow, resource-limit relaxation or invented application transport fix. T28-03 direct mutation as another organizer must leave banner_path/updated_at unchanged. T28-04 observes writer PID blocked by the exact transaction via pg_blocking_pids for both candidate lock modes; no80ms scheduling assumption. Managed CREATEROLE/owner transfer/Auth-trigger privilege PoCs remain local Foundation evidence.
+
+T28-05 proposal only: canonical new timestamp input UTC Z, explicit seconds, optional1–6 fractional digits. No validation/SQL/API tightening is applied before owner/consumer approval. Current-behavior matrix records Z/zero-offset/minute/fraction0/1/3/6/7, submicrosecond order collapse, deadline=start and invalid calendar so differences remain visible. Shared profile lock grant, projection helper candidate and ownership are still awaiting team approval. Full FIFO and remote Supabase verification remain out of scope/blocked.
