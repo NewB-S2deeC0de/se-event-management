@@ -6,6 +6,14 @@ on:
     paths:
       - 'database/drafts/foundation/**'
       - 'backend/tools/local-foundation.mjs'
+      - 'backend/tools/managed-deployment-candidate.mjs'
+      - 'backend/tools/local-lock-wait.mjs'
+      - 'database/schema.sql'
+      - 'supabase/migrations/**'
+      - 'backend/src/**'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - 'backend/tsconfig.json'
       - '.github/workflows/foundation-drafts.yml'
 permissions:
   contents: read
