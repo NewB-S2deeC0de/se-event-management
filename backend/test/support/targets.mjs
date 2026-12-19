@@ -116,3 +116,16 @@ export function integrationConfig(env) {
     });
   return target;
 }
+
+// Operator tools require a reviewed TLS policy and exact physical transport target.
+// Keep the broader historical fixture parser separate; this performs no connection.
+export function reviewedTestTarget(options) {
+  const target=verifiedTestTarget(options),db=new URL(options.databaseUrl);
+  const tls=db.searchParams.getAll('sslmode');
+  if(tls.length!==1||tls[0]!=='verify-full'||!options.authUrl)
+    throw Object.assign(new Error('Reviewed TEST TLS policy required.'),{code:'TEST_TLS_POLICY_MISMATCH'});
+  return {...target,databaseHost:db.hostname,databasePort:db.port||'5432',tlsPolicy:'verify-full'};
+}
+export function matchesReviewedTarget(evidence,target) {
+  return ['project','transport','databaseHost','databasePort','tlsPolicy'].every(key=>evidence?.[key]===target[key]);
+}
