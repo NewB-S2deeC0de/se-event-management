@@ -390,7 +390,7 @@ try {
   for(const send of heldRegistrations.splice(0)) {try{await send()}catch{ /* aborted request */ }}
   assert.equal(await p.evaluate('document.body.innerText.includes("PRIVATE-A-TICKET")'),false);
   state.registrationMode='ok';state.full=true;
-  await p.goto('/workshops/101');await p.until('document.body.innerText.includes("Đăng ký vào danh sách chờ")');
+  await p.goto('/workshops/101');await p.until(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Đăng ký vào danh sách chờ'&&!b.disabled)`);
   const beforeConsent=state.registrations;
   await p.click('Đăng ký vào danh sách chờ');
   await p.until('document.body.innerText.includes("Đồng ý vào hàng chờ")');

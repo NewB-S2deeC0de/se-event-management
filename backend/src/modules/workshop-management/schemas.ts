@@ -1,8 +1,8 @@
 import { compareUtc } from "../../shared/validation/timestamps.js";
+import { databaseTextSchema } from "../../shared/validation/text.js";
 import { z } from "zod";
 const text = (max: number) =>
-  z
-    .string()
+  databaseTextSchema
     .trim()
     .refine(
       (v) => [...v].length >= 1 && [...v].length <= max,
@@ -38,8 +38,7 @@ export const createWorkshopSchema = z
     end_at: timestamp,
     registration_deadline: timestamp,
     speaker: text(200).nullable().optional(),
-    eligibility_notes: z
-      .string()
+    eligibility_notes: databaseTextSchema
       .trim()
       .refine((v) => [...v].length <= 1000)
       .refine(validEligibility, "Điều kiện không hợp lệ.")
