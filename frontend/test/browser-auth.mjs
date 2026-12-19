@@ -14,6 +14,8 @@ const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r, { once: true }));
 let seq = 0;
 const pending = new Map();
+const loaded = new Set(), cancelledNetwork = new Set();
+let cancelledFixtureRequests = 0;
 let creates = 0;
 let banners = 0;
 let role = "organizer";
@@ -57,10 +59,12 @@ ws.addEventListener("message", async (event) => {
     }
     return;
   }
+  if (message.method === "Page.lifecycleEvent" && message.params.name === "load") loaded.add(message.params.loaderId);
+  if (message.method === "Network.loadingFailed" && message.params.canceled === true) cancelledNetwork.add(message.params.requestId);
   if (message.method === "Runtime.exceptionThrown")
     browserErrors.push(message.params.exceptionDetails.text);
   if (message.method !== "Fetch.requestPaused") return;
-  const { requestId, request } = message.params;
+  const { requestId, request, networkId } = message.params;
   const url = new URL(request.url);
   let status = 200;
   let body = {};
@@ -158,8 +162,18 @@ ws.addEventListener("message", async (event) => {
           : Buffer.from(JSON.stringify(body)).toString("base64"),
     });
   } catch (error) {
+    let protocol;
+    try { protocol = JSON.parse(error.message); } catch { /* non-protocol errors remain failures */ }
+    if (networkId && protocol?.code === -32602 && /^Invalid InterceptionId\.$/i.test(protocol.message)) {
+      // A navigation/AbortController may cancel this exact request before the
+      // fixture response arrives. Require independent Network cancellation proof.
+      for (let i = 0; i < 20 && !cancelledNetwork.has(networkId); i++) await new Promise(r => setTimeout(r, 10));
+      if (cancelledNetwork.has(networkId)) { cancelledFixtureRequests++; return; }
+    }
     browserErrors.push(error.message);
-    await cdp("Fetch.failRequest", { requestId, errorReason: "Failed" });
+    // Keep both errors observable; never issue an unhandled second rejection.
+    try { await cdp("Fetch.failRequest", { requestId, errorReason: "Failed" }); }
+    catch (cleanupError) { browserErrors.push(cleanupError.message); }
   }
 });
 async function evaluate(expression) {
@@ -179,8 +193,10 @@ async function until(expression) {
   throw Error("Timed out: " + expression);
 }
 async function navigate(path) {
-  await cdp("Page.navigate", { url: base + path });
-  await until('document.readyState === "complete"');
+  const navigation = await cdp("Page.navigate", { url: base + path });
+  assert.equal(navigation.errorText, undefined);
+  for (let i = 0; i < 160 && !loaded.has(navigation.loaderId); i++) await new Promise(r => setTimeout(r, 50));
+  assert.ok(loaded.has(navigation.loaderId), "new document load must finish");
 }
 async function click(text) {
   await evaluate(
@@ -194,6 +210,8 @@ async function fill(name, value) {
 }
 await cdp("Page.enable");
 await cdp("Runtime.enable");
+await cdp("Network.enable");
+await cdp("Page.setLifecycleEventsEnabled", { enabled: true });
 await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
 try {
   await navigate("/auth");
@@ -323,6 +341,7 @@ try {
       ],
       creates,
       banners,
+      cancelledFixtureRequests,
     }),
   );
 } catch (error) {
