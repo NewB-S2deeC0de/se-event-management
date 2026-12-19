@@ -522,6 +522,24 @@ test("eligibility, bigint and SQLSTATE boundaries", () => {
   for (const code of ["23505", "23514", "W9999", "constructor", "toString"])
     assert.equal(mapDatabaseError({ code }).code, "INTERNAL_ERROR");
 });
+test("create rejects NUL and unpaired surrogates in every text field before RPC", async () => {
+  const {deps,state}=fixtures();
+  await withServer(createIssue3App(deps),async base=>{
+    for(const key of ['title','description','location','category','speaker','eligibility_notes']){
+      for(const invalid of ['x\0y','x\ud800y','x\udfffy','\ud800','\udc00']){
+        const value=key==='eligibility_notes'?'FACULTY='+invalid:invalid;
+        const body={...input,[key]:value};assert.equal(createWorkshopSchema.safeParse(body).success,false,`${key}: invalid Unicode`);
+        await error(await fetch(base+'/api/v1/workshops',{method:'POST',headers:{...auth('owner'),'Content-Type':'application/json'},body:JSON.stringify(body)}),400,'VALIDATION_ERROR');
+      }
+    }
+    assert.equal(state.creates,0);
+    const valid={...input,title:'  😀 Tiếng Việt  ',speaker:null,eligibility_notes:'FACULTY=😀'};
+    assert.ok(createWorkshopSchema.safeParse(valid).success);
+    const response=await fetch(base+'/api/v1/workshops',{method:'POST',headers:{...auth('owner'),'Content-Type':'application/json'},body:JSON.stringify(valid)});
+    assert.equal(response.status,201);await response.json();assert.equal(state.creates,1);assert.equal(state.saved[0].data.title,'😀 Tiếng Việt');
+  });
+});
+
 test("null banner URL short-circuits SDK getter", () => {
   const adapter = createBannerStorage({
     get banners() {
@@ -532,45 +550,29 @@ test("null banner URL short-circuits SDK getter", () => {
   assert.equal(adapter.publicUrl(""), null);
 });
 
-test("maximum-size image and over-framing limit, query/media precedence, truncated images", async () => {
-  const { deps, state } = fixtures();
-  await withServer(createIssue3App(deps), async (base) => {
-    const upload = (body, path = "1", headers = auth("owner")) => {
-      const [id, query] = path.split("?");
-      return fetch(
-        base + `/api/v1/workshops/${id}/banner${query ? "?" + query : ""}`,
-        { method: "POST", headers, body },
-      );
-    };
-    await error(
-      await upload("invalid", "1?unknown=true"),
-      415,
-      "UNSUPPORTED_MEDIA_TYPE",
-    );
-    await error(
-      await upload(form(), "1?unknown=true"),
-      400,
-      "VALIDATION_ERROR",
-    );
-    for (const [format, mime] of [
-      ["jpeg", "image/jpeg"],
-      ["webp", "image/webp"],
-    ]) {
-      const response = await upload(
-        form(Buffer.from(imageFixtures[format], "base64"), mime),
-      );
-      assert.equal(response.status, 201, `valid ${format} fixture`);
-    }
-    await error(
-      await upload(form(png.subarray(0, 24))),
-      415,
-      "UNSUPPORTED_MEDIA_TYPE",
-    );
-    await error(
-      await upload(form(Buffer.from([255, 216, 255, 217]), "image/jpeg")),
-      415,
-      "UNSUPPORTED_MEDIA_TYPE",
-    );
+async function multipartUpload(base, body, label, path="1", headers=auth("owner")) {
+ const [id,query]=path.split('?');
+ try { return await fetch(base+`/api/v1/workshops/${id}/banner${query?'?'+query:''}`,{method:'POST',headers,body}); }
+ catch(cause){throw new Error(`multipart ${label} transport failed on ${process.platform} ${process.version}: ${cause.cause?.code??cause.code??cause.name}`,{cause});}
+}
+test("multipart media and query precedence",async()=>{
+ const {deps}=fixtures();await withServer(createIssue3App(deps),async base=>{
+  await error(await multipartUpload(base,'invalid','media precedence','1?unknown=true'),415,'UNSUPPORTED_MEDIA_TYPE');
+  await error(await multipartUpload(base,form(),'query precedence','1?unknown=true'),400,'VALIDATION_ERROR');
+ });
+});
+for(const [format,mime] of [['jpeg','image/jpeg'],['webp','image/webp']])test(`multipart valid ${format} consumes complete response`,async()=>{
+ const {deps}=fixtures();await withServer(createIssue3App(deps),async base=>{
+  const response=await multipartUpload(base,form(Buffer.from(imageFixtures[format],'base64'),mime),format);assert.equal(response.status,201);await response.json();
+ });
+});
+test("multipart truncated PNG and JPEG return 415",async()=>{
+ const {deps}=fixtures();await withServer(createIssue3App(deps),async base=>{
+  for(const [bytes,mime,label] of [[png.subarray(0,24),'image/png','truncated PNG'],[Buffer.from([255,216,255,217]),'image/jpeg','truncated JPEG']])await error(await multipartUpload(base,form(bytes,mime),label),415,'UNSUPPORTED_MEDIA_TYPE');
+ });
+});
+test("multipart exact 5 MiB image is accepted",async()=>{
+ const {deps,state}=fixtures();await withServer(createIssue3App(deps),async base=>{
     // Valid ancillary PNG text chunk extends a real 1px PNG to exactly the contract limit.
     const { crc32 } = await import("node:zlib");
     const length = 5242880 - png.length - 12;
@@ -586,15 +588,17 @@ test("maximum-size image and over-framing limit, query/media precedence, truncat
       png.subarray(-12),
     ]);
     assert.equal(exact.length, 5242880);
-    const accepted = await upload(form(exact));
+    const accepted = await multipartUpload(base,form(exact),"exact-5MiB");
     assert.equal(accepted.status, 201);
     assert.equal(state.uploads.at(-1).file.bytes.length, 5242880);
-    await error(
-      await upload(form(Buffer.alloc(6 * 1024 * 1024))),
-      413,
-      "FILE_TOO_LARGE",
-    );
-  });
+    await accepted.json();
+ });
+});
+test("multipart oversized complete file and over-framing return 413",async()=>{
+ const {deps,state}=fixtures();await withServer(createIssue3App(deps),async base=>{
+  for(const [bytes,label] of [[Buffer.alloc(5242881),'file-5MiB-plus-one'],[Buffer.alloc(6*1024*1024),'body-over-framing']])await error(await multipartUpload(base,form(bytes),label),413,'FILE_TOO_LARGE');
+  assert.equal(state.uploads.length,0);
+ });
 });
 
 test("concurrent authenticated requests retain distinct request-scoped identities", async () => {
