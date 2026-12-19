@@ -13,7 +13,7 @@ const exec=promisify(execFileCallback),root=fileURLToPath(new URL('../../',impor
 const image='postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49';
 const name=`wms-local-draft-${randomUUID()}`;let created=false; let startupAdmin;
 const docker=(...args)=>exec('docker',['--host','unix:///var/run/docker.sock',...args],{maxBuffer:2*1024*1024});
-const results=[];let active='container startup';
+const results=[];let managedCreatorMembership;let active='container startup';
 const check=async(name,work)=>{active=name;await work();results.push({name,status:'PASS LOCAL'})};
 const sql=path=>readFile(new URL(path,`file://${root}/`),'utf8');
 const baseline=async(admin,mode)=>{
@@ -238,8 +238,9 @@ try{
   const managedUrl=new URL(base);managedUrl.username='wms_managed_creator';const managed=new pg.Client({connectionString:managedUrl.href});await managed.connect();
   try{
    await managed.query('CREATE ROLE wms_read_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS');
-   const grants=(await admin.query("SELECT admin_option,inherit_option,set_option FROM pg_auth_members WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='wms_read_owner') AND member=(SELECT oid FROM pg_roles WHERE rolname='wms_managed_creator')")).rows;
-   assert.equal(grants.length,1);assert.equal(grants[0].admin_option,true);
+   const grants=(await admin.query("SELECT grantor::regrole::text AS grantor,admin_option,inherit_option,set_option FROM pg_auth_members WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='wms_read_owner') AND member=(SELECT oid FROM pg_roles WHERE rolname='wms_managed_creator')")).rows;
+   assert.equal(grants.length,1);assert.equal(grants[0].admin_option,true);managedCreatorMembership=grants[0];
+   assert.equal(typeof managedCreatorMembership.grantor,'string');assert.equal(typeof managedCreatorMembership.inherit_option,'boolean');assert.equal(typeof managedCreatorMembership.set_option,'boolean');
    await assert.rejects(admin.query(await sql('database/drafts/foundation/010_roles_acl.sql')),/role drift/);await admin.query('ROLLBACK');
    assert.equal((await admin.query("SELECT to_regnamespace('wms') AS ns")).rows[0].ns,null);
   }finally{await managed.end();await admin.query('DROP ROLE wms_read_owner; DROP ROLE wms_managed_creator')}
@@ -291,6 +292,6 @@ try{
   }finally{await candidate.end()}
  });
  assert.deepEqual(clean,upgrade);results.push({name:'clean/upgrade column snapshot parity',status:'PASS LOCAL'});
- console.log(JSON.stringify({status:'PASS LOCAL',image,postgres:version,checks:results,remote:'BLOCKED: no approved Supabase TEST',g2:'NOT CERTIFIED'}));
+ console.log(JSON.stringify({status:'PASS LOCAL',image,postgres:version,managedCreatorMembership,checks:results,remote:'BLOCKED: no approved Supabase TEST',g2:'NOT CERTIFIED'}));
 }catch(error){console.error(JSON.stringify({status:'FAIL LOCAL',test:active,code:error.code??error.name,message:error.message}));process.exitCode=1}
 finally{await startupAdmin?.end().catch(()=>{});if(created)await docker('rm','--force',name).catch(()=>{})}
