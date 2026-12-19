@@ -633,7 +633,7 @@ Snapshot: main57b3591, PR#25 application track; #3/#7–15 open, #5/#6 closed. F
 | IC-04 | Four #3 entry signatures approved; other issue RPCs proposed | each owner+Foundation; freeze arguments/projections before consumer integration |
 | IC-05 | W1001–W1015 scoped approved, rollback allowlist unchanged | shared/#11 →all; connection reuse is not rollback proof |
 | IC-06 | NEEDS TEAM DECISION / remote BLOCKED | proposed Foundation; owner roles/ACL/RLS transfer and actual POC-01–03 |
-| IC-07 | Draft parser/projection/profile-lock contracts | proposed Foundation+#5/#7/#11 →#8/#9/#10; review `database/drafts/foundation`, grammar/snapshot/counter ACL and UPDATE(full_name) lock privilege |
+| IC-07 | Trang scoped T26-01/04 agreement at91772f9 ([review](https://github.com/NewB-S2deeC0de/se-event-management/pull/26#issuecomment-7867295931)); other parser/projection/lock consumers remain pending | proposed Foundation+#5/#7/#11 →#8/#9/#10; review `database/drafts/foundation`, grammar/snapshot/counter ACL and UPDATE(full_name) lock privilege |
 | IC-08 | promote_waitlist remains proposed; no engine implementation here | #11 with#8/#10; profile lock order, caller lock and AS-26; no dependency cycle with#7 |
 | IC-09 | Minimal email projection remains#9 gate | Foundation/#9; POC-05 not#3 prerequisite |
 | IC-10 | #3 banner_path/URL/compensation scoped approved; consumer preview pending review | #3/#8+FE; separate POC-06 Storage vs DB, stale-state/manual reconciliation limits |

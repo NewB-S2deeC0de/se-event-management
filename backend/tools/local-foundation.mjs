@@ -13,7 +13,7 @@ const exec=promisify(execFileCallback),root=fileURLToPath(new URL('../../',impor
 const image='postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49';
 const name=`wms-local-draft-${randomUUID()}`;let created=false; let startupAdmin;
 const docker=(...args)=>exec('docker',['--host','unix:///var/run/docker.sock',...args],{maxBuffer:2*1024*1024});
-const results=[];let managedCreatorMembership;let active='container startup';
+const results=[];let managedCandidate;let managedCreatorMembership;let active='container startup';
 const check=async(name,work)=>{active=name;await work();results.push({name,status:'PASS LOCAL'})};
 const sql=path=>readFile(new URL(path,`file://${root}/`),'utf8');
 const baseline=async(admin,mode)=>{
@@ -291,7 +291,9 @@ try{
    assert.equal((await candidate.query("SELECT to_regprocedure('wms.trim_input(text)') AS routine")).rows[0].routine,null);
   }finally{await candidate.end()}
  });
+ if(process.argv.includes('--managed-candidate')){const {managedDeploymentCandidate}=await import('./managed-deployment-candidate.mjs');managedCandidate=await managedDeploymentCandidate({base,pg,sql})}
  assert.deepEqual(clean,upgrade);results.push({name:'clean/upgrade column snapshot parity',status:'PASS LOCAL'});
- console.log(JSON.stringify({status:'PASS LOCAL',image,postgres:version,managedCreatorMembership,checks:results,remote:'BLOCKED: no approved Supabase TEST',g2:'NOT CERTIFIED'}));
+ if(managedCandidate?.status==='BLOCKED CANDIDATE')process.exitCode=2;
+ console.log(JSON.stringify({status:managedCandidate?.status==='BLOCKED CANDIDATE'?'BLOCKED CANDIDATE':'PASS LOCAL',foundationChecks:'PASS LOCAL',image,postgres:version,managedCreatorMembership,managedCandidate,checks:results,remote:'BLOCKED: no approved Supabase TEST',g2:'NOT CERTIFIED'}));
 }catch(error){console.error(JSON.stringify({status:'FAIL LOCAL',test:active,code:error.code??error.name,message:error.message}));process.exitCode=1}
 finally{await startupAdmin?.end().catch(()=>{});if(created)await docker('rm','--force',name).catch(()=>{})}
