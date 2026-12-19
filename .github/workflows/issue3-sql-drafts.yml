@@ -4,6 +4,17 @@ on:
     paths:
       - 'database/drafts/**'
       - 'backend/tools/local-foundation.mjs'
+      - 'backend/tools/managed-deployment-candidate.mjs'
+      - 'backend/tools/local-lock-wait.mjs'
+      - 'database/schema.sql'
+      - 'supabase/migrations/**'
+      - 'backend/src/**'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - 'backend/tsconfig.json'
+      - 'backend/tools/clean-build.mjs'
+      - 'backend/tools/build-provenance.mjs'
+      - 'backend/test/fixtures/banner-images.json'
       - 'backend/tools/local-issue3-cases.mjs'
       - '.github/workflows/issue3-sql-drafts.yml'
 permissions:
