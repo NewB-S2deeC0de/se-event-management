@@ -72,7 +72,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $body$
   'created_at',pg_catalog.to_char(w.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'updated_at',pg_catalog.to_char(w.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
   'eligibility_notes',w.eligibility_notes)
- FROM public.workshops w WHERE w.id=workshop;
+ -- T26-01 candidate: private v1 projection omits draft; owner freeze pending.
+ FROM public.workshops w WHERE w.id=workshop AND w.status<>'draft';
 $body$;
 ALTER FUNCTION wms.project_workshop(bigint,timestamptz) OWNER TO wms_read_owner;
 -- Native internal bigint output; public consumers must cast nested IDs to text.

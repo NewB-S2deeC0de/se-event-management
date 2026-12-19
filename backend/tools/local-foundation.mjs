@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import assert from 'node:assert/strict';
+import {waitForBlocked} from './local-lock-wait.mjs';
 import {createDatabase} from '../dist/config/db.js';
 const require=createRequire(new URL('../package.json',import.meta.url));const pg=require('pg');
 const exec=promisify(execFileCallback),root=fileURLToPath(new URL('../../',import.meta.url));
@@ -70,18 +71,69 @@ async function suite(url,mode){
   });
   await check(`${mode} private active rank and projection share full queue before consumer filters`,async()=>{
    const workshop=(await admin.query("INSERT INTO public.workshops(organizer_id,title,description,location,category,capacity,status,registration_enabled,registration_opens_at,registration_closes_at,starts_at,ends_at) VALUES($1,'Rank fixture','D','L','C',2,'published',true,now(),now()+interval '1 day',now()+interval '2 day',now()+interval '3 day') RETURNING id::text",[uuid.organizer])).rows[0].id;
-   await admin.query("INSERT INTO public.registrations(user_id,workshop_id,status) VALUES($1,$3,'waiting'),($2,$3,'waiting')",[uuid.student,uuid.other,workshop]);
+   const regs=(await admin.query("INSERT INTO public.registrations(user_id,workshop_id,status) VALUES($1,$3,'waiting'),($2,$3,'waiting') RETURNING id::text,user_id",[uuid.student,uuid.other,workshop])).rows;
+   const first=regs.find(r=>r.user_id===uuid.other).id,last=regs.find(r=>r.user_id===uuid.student).id;
+   assert.ok(BigInt(first)>BigInt(last));
+   await admin.query('DELETE FROM public.waiting_list WHERE workshop_id=$1',[workshop]);
+   await admin.query('INSERT INTO public.waiting_list(registration_id,workshop_id) VALUES($1,$3),($2,$3)',[first,last,workshop]);
    await admin.query("UPDATE public.waiting_list SET joined_at='2026-01-01T00:00:00Z' WHERE workshop_id=$1",[workshop]);
-   const rows=(await admin.query('SELECT * FROM wms.active_queue_rank($1)',[workshop])).rows;assert.deepEqual(rows.map(r=>r.queue_position),['1','2']);
+   const rows=(await admin.query('SELECT * FROM wms.active_queue_rank($1)',[workshop])).rows;assert.deepEqual(rows,[{registration_id:first,queue_position:'1'},{registration_id:last,queue_position:'2'}]);
    const projection=(await admin.query('SELECT wms.project_workshop($1,clock_timestamp()) AS data',[workshop])).rows[0].data;assert.equal(projection.waitlist_count,2);assert.equal(projection.is_registration_available,true);
    await denied(runtime.query('SELECT * FROM wms.active_queue_rank($1)',[workshop]));
+   await admin.query("UPDATE public.registrations SET status='cancelled',cancelled_at=now(),cancellation_reason='student_cancelled' WHERE id=$1",[first]);
+   assert.deepEqual((await admin.query('SELECT * FROM wms.active_queue_rank($1)',[workshop])).rows,[{registration_id:last,queue_position:'1'}]);
+   // Adversarial stale queue row: inactive registration must still be excluded.
+   await admin.query('INSERT INTO public.waiting_list(registration_id,workshop_id) VALUES($1,$2)',[first,workshop]);
+   assert.deepEqual((await admin.query('SELECT * FROM wms.active_queue_rank($1)',[workshop])).rows,[{registration_id:last,queue_position:'1'}]);
+   assert.deepEqual((await admin.query('SELECT * FROM wms.active_queue_rank($1)',[-1])).rows,[]);
+   await admin.query('DELETE FROM public.waiting_list WHERE registration_id=$1',[first]);
   });
   await check(`${mode} column counter ACL and helper deny matrix`,async()=>{
    await admin.query('SET ROLE wms_mutation_owner');try{
     await denied(admin.query('UPDATE public.workshops SET confirmed_count=1'));
     await denied(admin.query("UPDATE public.users SET role='organizer'"));
    }finally{await admin.query('RESET ROLE')}
+   const insert="INSERT INTO public.workshops(organizer_id,title,description,location,category,capacity,status,registration_enabled,registration_opens_at,registration_closes_at,starts_at,ends_at";
+   const values=" VALUES($1,'Counter ACL','D','L','C',2,'published',true,now(),now()+interval '1 day',now()+interval '2 day',now()+interval '3 day'";
+   const count=async()=>(await admin.query('SELECT count(*)::int AS n FROM public.workshops')).rows[0].n;
+   const before=await count();await admin.query('SET ROLE wms_mutation_owner');
+   try{
+    for(const n of [0,1])await denied(admin.query(insert+',confirmed_count)'+values+','+n+')',[uuid.organizer]));
+    const row=(await admin.query(insert+')'+values+') RETURNING id::text,confirmed_count',[uuid.organizer])).rows[0];assert.equal(row.confirmed_count,0);
+   }finally{await admin.query('RESET ROLE')}
+   assert.equal(await count(),before+1);
    for(const role of ['anon','authenticated']){await admin.query(`SET ROLE ${role}`);try{await denied(admin.query('SELECT wms.backfill_profiles(false)'));await denied(admin.query('SELECT * FROM public.users'))}finally{await admin.query('RESET ROLE')}}
+  });
+  await check(`${mode} T26-01 candidate private projection excludes draft, absent NULL and keeps cancelled`,async()=>{
+   const id=(await admin.query('SELECT id::text FROM public.workshops ORDER BY id LIMIT 1')).rows[0].id;
+   assert.equal((await admin.query('SELECT wms.project_workshop(-1,now()) AS data')).rows[0].data,null);
+   await admin.query("UPDATE public.workshops SET status='draft' WHERE id=$1",[id]);assert.equal((await admin.query('SELECT wms.project_workshop($1,now()) AS data',[id])).rows[0].data,null);
+   await admin.query("UPDATE public.workshops SET status='cancelled' WHERE id=$1",[id]);assert.equal((await admin.query('SELECT wms.project_workshop($1,now()) AS data',[id])).rows[0].data.event_status,'cancelled');
+   await admin.query("UPDATE public.workshops SET status='published' WHERE id=$1",[id]);assert.equal((await admin.query('SELECT wms.project_workshop($1,now()) AS data',[id])).rows[0].data.event_status,'active');
+  });
+  await check(`${mode} T26-04 profile SHARE blocks actual profile update until release`,async()=>{
+   const blocker=(await admin.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+   const writer=new pg.Client({connectionString:url});await writer.connect();let pending;
+   try{
+    const pid=(await writer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    await admin.query('BEGIN');await admin.query('SET LOCAL ROLE wms_mutation_owner');await admin.query("SELECT wms.lock_actor($1,'organizer')",[uuid.organizer]);await admin.query('RESET ROLE');
+    pending=writer.query("UPDATE public.users SET full_name='Profile lock fixture' WHERE id=$1",[uuid.organizer]);pending.catch(()=>{});
+    await waitForBlocked(admin,pid,blocker);await admin.query('ROLLBACK');await pending;
+    assert.equal((await admin.query('SELECT full_name FROM public.users WHERE id=$1',[uuid.organizer])).rows[0].full_name,'Profile lock fixture');
+   }finally{await admin.query('ROLLBACK');await pending?.catch(()=>{});await writer.end()}
+  });
+  await check(`${mode} D26-02 managed Auth trigger creation requires TRIGGER and EXECUTE`,async()=>{
+   await admin.query("DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='wms_trigger_installer') THEN CREATE ROLE wms_trigger_installer NOLOGIN NOINHERIT; CREATE ROLE wms_auth_dispatcher NOLOGIN NOINHERIT; END IF; END $$");
+   await admin.query('GRANT USAGE ON SCHEMA auth,wms TO wms_trigger_installer; GRANT TRIGGER ON auth.users TO wms_trigger_installer');
+   await admin.query('SET ROLE wms_trigger_installer');try{await denied(admin.query('CREATE TRIGGER managed_probe AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION wms.on_auth_user_created()'))}finally{await admin.query('RESET ROLE')}
+   await admin.query('GRANT EXECUTE ON FUNCTION wms.on_auth_user_created() TO wms_trigger_installer');
+   await admin.query('SET ROLE wms_trigger_installer');try{await admin.query('CREATE TRIGGER managed_probe AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION wms.on_auth_user_created()')}finally{await admin.query('RESET ROLE')}
+   await admin.query('DROP TRIGGER managed_probe ON auth.users; REVOKE EXECUTE ON FUNCTION wms.on_auth_user_created() FROM wms_trigger_installer; REVOKE TRIGGER ON auth.users FROM wms_trigger_installer');
+   await admin.query('GRANT USAGE ON SCHEMA auth TO wms_auth_dispatcher; GRANT INSERT(id,raw_user_meta_data) ON auth.users TO wms_auth_dispatcher');
+   const id='66666666-6666-4666-8666-666666666666';await admin.query('SET ROLE wms_auth_dispatcher');
+   try{await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[id,{display_name:'Managed trigger',role:'organizer'}])}finally{await admin.query('RESET ROLE')}
+   assert.equal((await admin.query('SELECT role FROM public.users WHERE id=$1',[id])).rows[0].role,'student');
+   await admin.query('REVOKE INSERT(id,raw_user_meta_data) ON auth.users FROM wms_auth_dispatcher');
   });
   await check(`${mode} actual creator global default leak, atomic revoke and owner transfer ACL`,async()=>{
    await admin.query("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='wms_local_deployer') THEN CREATE ROLE wms_local_deployer LOGIN NOINHERIT; END IF; END $$");
@@ -181,6 +233,17 @@ try{
  assert.ok(admin,'local PostgreSQL startup');startupAdmin=admin;
  const version=(await admin.query('SHOW server_version')).rows[0].server_version;
  await admin.query('CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN');
+ await check('D26-01 actual local non-super CREATEROLE automatic membership conflicts with strict draft inventory',async()=>{
+  await admin.query('CREATE ROLE wms_managed_creator LOGIN CREATEROLE NOINHERIT');
+  const managedUrl=new URL(base);managedUrl.username='wms_managed_creator';const managed=new pg.Client({connectionString:managedUrl.href});await managed.connect();
+  try{
+   await managed.query('CREATE ROLE wms_read_owner NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS');
+   const grants=(await admin.query("SELECT admin_option,inherit_option,set_option FROM pg_auth_members WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='wms_read_owner') AND member=(SELECT oid FROM pg_roles WHERE rolname='wms_managed_creator')")).rows;
+   assert.equal(grants.length,1);assert.equal(grants[0].admin_option,true);
+   await assert.rejects(admin.query(await sql('database/drafts/foundation/010_roles_acl.sql')),/role drift/);await admin.query('ROLLBACK');
+   assert.equal((await admin.query("SELECT to_regnamespace('wms') AS ns")).rows[0].ns,null);
+  }finally{await managed.end();await admin.query('DROP ROLE wms_read_owner; DROP ROLE wms_managed_creator')}
+ });
  await admin.query('CREATE DATABASE clean');await admin.query('CREATE DATABASE upgrade');await admin.end();startupAdmin=undefined;
  const cleanUrl=new URL(base);cleanUrl.pathname='/clean';const upgradeUrl=new URL(base);upgradeUrl.pathname='/upgrade';
  const clean=await suite(cleanUrl.href,'clean');const upgrade=await suite(upgradeUrl.href,'upgrade');
