@@ -20,6 +20,8 @@ export function readBoundedBody(
   const idleMs = milliseconds(bounds.idle, 5000);
   return new Promise((resolve, reject) => {
     let buffers: Buffer[] = [], size = 0, settled = false;
+    let oversized = false, discarded = 0;
+    const tooLarge = () => new ApiError(413, "FILE_TOO_LARGE", "Ảnh tối đa 5 MiB.");
     let idle: NodeJS.Timeout;
     const clear = () => {
       clearTimeout(total); clearTimeout(idle);
@@ -38,12 +40,26 @@ export function readBoundedBody(
     const timeout = () => fail(new ApiError(500, "INTERNAL_ERROR", "Hết thời gian đọc yêu cầu."), true);
     const arm = () => { clearTimeout(idle); idle = setTimeout(timeout, idleMs); };
     const data = (chunk: Buffer) => {
+      if (oversized) {
+        discarded += chunk.length;
+        if (discarded > limit) { fail(tooLarge(), true); return; }
+        arm(); return;
+      }
       size += chunk.length;
-      if (size > limit) { fail(new ApiError(413, "FILE_TOO_LARGE", "Ảnh tối đa 5 MiB."), false); return; }
+      if (size > limit) {
+        // Do not RST a finite oversized upload while the peer is still sending:
+        // Windows may lose the error response. Discard without buffering, with
+        // at most one body-budget of extra bytes and the ORIGINAL total/idle
+        // deadlines; admission stays held until complete or actual closure.
+        oversized = true; discarded = size - limit; buffers = [];
+        if (discarded > limit) { fail(tooLarge(), true); return; }
+        arm(); return;
+      }
       buffers.push(Buffer.from(chunk)); arm();
     };
     const end = () => {
       if (settled) return;
+      if (oversized) { fail(tooLarge(), false); return; }
       settled = true; clear(); resolve(Buffer.concat(buffers)); buffers = [];
     };
     const aborted = () => fail(new ApiError(400, "VALIDATION_ERROR", "Yêu cầu chưa hoàn tất."), true);
