@@ -141,7 +141,7 @@ Public; không query/body; liveness tối thiểu, không kiểm DB/readiness, k
 
 Trong bảng: R = luôn có trong response; C = bắt buộc khi create; U = được PATCH
 (optional nhưng không null). Field chỉ R là read-only; null chỉ được phép khi ghi rõ.
-Không có field tùy ý khác. Chuỗi input trim trước validation; đề xuất giới hạn theo
+Không có field tùy ý khác. Chuỗi văn bản nghiệp vụ trim trước validation; timestamp không trim và tuân theo §2. Giới hạn chuỗi theo
 số Unicode code point, cần đối chiếu SRS. Mọi object con dùng schema dưới đây.
 
 ### UserProfile
