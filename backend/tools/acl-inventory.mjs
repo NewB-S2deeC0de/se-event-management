@@ -1,4 +1,5 @@
 // DEC-06 PRE-INSTALL catalog inventory only. No RPC/Auth/Storage/data-row access.
+import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
@@ -26,7 +27,7 @@ const acl=`coalesce((SELECT jsonb_agg(jsonb_build_object('role',coalesce(g.rolna
 export async function collectCatalog(client,config){
  // caller owns the connection; transaction is always rolled back, including errors.
  const query=(text,values)=>client.query(text,values);
- await query('BEGIN READ ONLY');
+ await query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
  try{
   await query("SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='2s'; SET LOCAL search_path=pg_catalog");
   const identity=(await query("SELECT current_user,session_user,pg_catalog.current_setting('server_version_num') AS version,pg_catalog.pg_is_in_recovery() AS recovery")).rows[0];
@@ -47,6 +48,7 @@ export async function collectCatalog(client,config){
    ...(await query("SELECT r.rolname AS role,n.nspname||'.'||p.proname||'('||pg_catalog.pg_get_function_identity_arguments(p.oid)||')' AS object,'EXECUTE' AS kind FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE r.rolname=ANY($1) AND n.nspname IN ('public','auth','wms') AND pg_catalog.has_function_privilege(r.oid,p.oid,'EXECUTE')",[wms])).rows,
   ];
   const triggers=(await query("SELECT n.nspname||'.'||c.relname AS object,t.tgname,t.tgenabled,pn.nspname||'.'||p.proname AS function,o.rolname AS function_owner FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid JOIN pg_catalog.pg_namespace pn ON pn.oid=p.pronamespace JOIN pg_catalog.pg_roles o ON o.oid=p.proowner WHERE NOT t.tgisinternal AND n.nspname IN ('public','auth','wms')")).rows;
+  const migrationLedger=(await query("SELECT n.nspname||'.'||c.relname AS object,o.rolname AS owner,pg_catalog.has_table_privilege(current_user,c.oid,'SELECT') AS select_allowed,ARRAY(SELECT a.attname FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum) AS columns FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace JOIN pg_catalog.pg_roles o ON o.oid=c.relowner WHERE n.nspname='supabase_migrations' AND c.relname='schema_migrations'")).rows;
   const authority=roles.some(r=>r.rolname===config.maintenancePrincipal)?(await query("SELECT pg_catalog.has_database_privilege($1,pg_catalog.current_database(),'CREATE') AS database_create,pg_catalog.has_schema_privilege($1,'public','CREATE') AS public_create,NOT EXISTS(SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','auth') AND c.relkind IN ('r','p') AND NOT pg_catalog.pg_has_role($1,c.relowner,'SET')) AS can_set_table_owners",[config.maintenancePrincipal])).rows[0]:{};
   const drift=[...effective];
   for(const role of roles.filter(r=>wms.includes(r.rolname)))if(role.rolsuper||role.rolcreatedb||role.rolcreaterole||role.rolinherit||role.rolreplication||role.rolbypassrls||role.rolconnlimit!==-1||role.expires||role.setting_keys.length||role.rolcanlogin!==(role.rolname==='wms_app_runtime'))drift.push({role:role.rolname,kind:'ROLE_ATTRIBUTES'});
@@ -56,14 +58,14 @@ export async function collectCatalog(client,config){
   for(const object of [...columns,...defaults])for(const entry of object.acl)if(wms.includes(entry.role)||entry.role==='PUBLIC'&&columns.includes(object))drift.push({object:object.object??object.schema,...entry,kind:'COLUMN_OR_DEFAULT_ACL'});
   const maintenance=roles.find(r=>r.rolname===config.maintenancePrincipal),deployment=roles.find(r=>r.rolname===config.deploymentPrincipal);
   const sufficient=maintenance&&deployment&&(maintenance.rolsuper||maintenance.rolcreaterole)&&authority.database_create&&authority.public_create&&authority.can_set_table_owners&&!identity.recovery;
-  return {status:drift.length?'DRIFT':sufficient?'ELIGIBLE_FOR_POLICY_REVIEW':'INSUFFICIENT_AUTHORITY',observed:{identity,roles,settings,memberships,relations,columns,functions,schemas,database,defaults,triggers,effective,authority},drift,notVerified:['successful privileged operations','hosted deployment bootstrap/transfer','migration ledger contents/revision','actual Auth/Storage/runtime'],nextAction:drift.length?'Owner approval required for exact object/role/grantor remediation; no repair':'Owner/operator must verify concrete authority and rollout; no promotion'};
+  return {status:drift.length?'DRIFT':sufficient?'ELIGIBLE_FOR_POLICY_REVIEW':'INSUFFICIENT_AUTHORITY',observed:{identity,roles,settings,memberships,relations,columns,functions,schemas,database,defaults,triggers,migrationLedger,effective,authority},drift,notVerified:['successful privileged operations','hosted deployment bootstrap/transfer','migration ledger contents/revision','actual Auth/Storage/runtime'],nextAction:drift.length?'Owner approval required for exact object/role/grantor remediation; no repair':'Owner/operator must verify concrete authority and rollout; no promotion'};
  }finally{await query('ROLLBACK')}
 }
 export async function inventory(approval,env){
  const config=inventoryConfig(approval,env),provenance=executionProvenance();
  const client=new pg.Client({connectionString:config.connectionString,connectionTimeoutMillis:5000,query_timeout:12000});
  let transportError;client.on('error',error=>{transportError=error});
- try{await client.connect();const result=await collectCatalog(client,config);if(transportError)throw transportError;return {...result,target:config.target,sourceRevision:provenance.sourceRevision,observedAt:new Date().toISOString(),attested:{operator:approval.operator,maintenancePrincipal:config.maintenancePrincipal,deploymentPrincipal:config.deploymentPrincipal,migrationEvidencePresent:typeof approval.migrationEvidenceRef==='string'},mutations:'NONE',runtimeReadiness:'NOT CERTIFIED'};}catch(error){return {status:'INSUFFICIENT_AUTHORITY',code:error.code??'INVENTORY_FAILED',target:config.target,sourceRevision:provenance.sourceRevision,observedAt:new Date().toISOString(),observed:'INCOMPLETE',mutations:'NONE',runtimeReadiness:'NOT CERTIFIED'};}finally{await client.end()}
+ try{await client.connect();const result=await collectCatalog(client,config);if(transportError)throw transportError;return {...result,target:config.target,sourceRevision:provenance.sourceRevision,observedAt:new Date().toISOString(),attested:{operator:approval.operator,maintenancePrincipal:config.maintenancePrincipal,deploymentPrincipal:config.deploymentPrincipal,migrationEvidenceDigest:typeof approval.migrationEvidenceRef==='string'?createHash('sha256').update(approval.migrationEvidenceRef).digest('hex'):null,deployedDatabaseRevision:/^[a-f0-9]{40}$/.test(approval.deployedDatabaseRevision??'')?approval.deployedDatabaseRevision:null},mutations:'NONE',runtimeReadiness:'NOT CERTIFIED'};}catch(error){return {status:'INSUFFICIENT_AUTHORITY',code:error.code??'INVENTORY_FAILED',target:config.target,sourceRevision:provenance.sourceRevision,observedAt:new Date().toISOString(),observed:'INCOMPLETE',mutations:'NONE',runtimeReadiness:'NOT CERTIFIED'};}finally{await client.end()}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{if(!process.argv[2])reject('BLOCKED_TARGET');const approval=JSON.parse(await readFile(process.argv[2],'utf8'));console.log(JSON.stringify(await inventory(approval,process.env)))}
