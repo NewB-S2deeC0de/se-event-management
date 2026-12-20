@@ -540,6 +540,24 @@ test("create rejects NUL and unpaired surrogates in every text field before RPC"
   });
 });
 
+test("DEC-04 canonical timestamps reject before RPC and preserve microsecond order", async()=>{
+ const {validUtcTimestamp,compareUtc}=await import('../dist/shared/validation/timestamps.js');
+ const bad=['2099-01-02T00:00Z','2099-01-02T00:00:00+00:00','2099-01-02T00:00:00-00:00','2099-01-02T00:00:00z','2099-01-02T00:00:00.1234567Z','2099-01-02T00:00:00.Z','2099-02-30T00:00:00Z','2100-02-29T00:00:00Z','2099-01-02T24:00:00Z','2099-01-02T00:60:00Z','2099-01-02T00:00:60Z','0000-01-01T00:00:00Z','10000-01-01T00:00:00Z',' 2099-01-02T00:00:00Z','2099-01-02T00:00:00Z\n',null,42];
+ const {deps,state}=fixtures();await withServer(createIssue3App(deps),async base=>{
+  for(const field of ['start_at','end_at','registration_deadline'])for(const value of bad){
+   assert.equal(validUtcTimestamp(value),false);const body={...input,[field]:value};assert.equal(createWorkshopSchema.safeParse(body).success,false);
+   await error(await fetch(base+'/api/v1/workshops',{method:'POST',headers:{...auth('owner'),'Content-Type':'application/json'},body:JSON.stringify(body)}),400,'VALIDATION_ERROR');
+  }
+  assert.equal(state.creates,0);
+  for(const value of ['0001-01-01T00:00:00Z','9999-12-31T23:59:59.999999Z','2400-02-29T00:00:00Z',...['','.1','.123','.123456'].map(f=>'2099-01-02T00:00:00'+f+'Z')])assert.equal(validUtcTimestamp(value),true,value);
+  assert.equal(compareUtc('2099-01-02T00:00:00.1Z','2099-01-02T00:00:00.100000Z'),0);
+  assert.equal(compareUtc('2099-01-02T00:00:00.123456Z','2099-01-02T00:00:00.123457Z'),-1);
+  const body={...input,start_at:'2099-01-02T00:00:00.123456Z',end_at:'2099-01-02T00:00:00.123457Z',registration_deadline:'2099-01-02T00:00:00.123456Z'};
+  const response=await fetch(base+'/api/v1/workshops',{method:'POST',headers:{...auth('owner'),'Content-Type':'application/json'},body:JSON.stringify(body)});assert.equal(response.status,201);await response.json();assert.equal(state.creates,1);assert.equal(state.saved[0].data.end_at,body.end_at);
+  assert.equal(createWorkshopSchema.safeParse({...body,end_at:body.start_at}).success,false);
+ });
+});
+
 test("null banner URL short-circuits SDK getter", () => {
   const adapter = createBannerStorage({
     get banners() {
@@ -646,7 +664,7 @@ test("review: committed banner output must contain a URL; never compensate a com
   );
 });
 
-test("review: preserve sub-millisecond timestamp ordering without new contract restrictions", () => {
+test("DEC-04 preserve microsecond ordering and reject precision beyond six digits", () => {
   const start = "2099-01-02T00:00:00.123456Z";
   assert.ok(
     createWorkshopSchema.safeParse({
@@ -672,12 +690,13 @@ test("review: preserve sub-millisecond timestamp ordering without new contract r
     }).success,
     false,
   );
-  assert.ok(
+  assert.equal(
     createWorkshopSchema.safeParse({
       ...input,
       start_at: start,
       registration_deadline: "2099-01-02T00:00:00.1234560Z",
     }).success,
+    false,
   );
 });
 

@@ -1,4 +1,4 @@
-import { compareUtc } from "../../shared/validation/timestamps.js";
+import { compareUtc, utcTimestampSchema } from "../../shared/validation/timestamps.js";
 import { databaseTextSchema } from "../../shared/validation/text.js";
 import { z } from "zod";
 const text = (max: number) =>
@@ -26,7 +26,7 @@ export function validEligibility(value: string): boolean {
     return true;
   });
 }
-const timestamp = z.iso.datetime({ offset: false });
+const timestamp = utcTimestampSchema;
 export const createWorkshopSchema = z
   .strictObject({
     title: text(200),

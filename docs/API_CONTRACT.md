@@ -33,7 +33,7 @@ Các scenario bên dưới là expected, không chứng nhận runtime coverage.
   sai dạng/ngoài bigint/không tồn tại trả 404 theo precedence; không để lỗi cast thành 500.
   Không parse bigint qua JavaScript number rồi String(): giữ text/BigInt hoặc parser lossless
   ngay biên transport, cast text tại RPC/projection nếu PostgREST serialize bigint thành number.
-  Timestamp ISO 8601 UTC dạng `2026-12-10T02:00:00Z`; FE đổi múi giờ hiển thị.
+  Timestamp input theo DEC-04: `YYYY-MM-DDTHH:mm:ss[.ffffff]Z`, ASCII, UTC `Z` viết hoa, bắt buộc giây, fraction bỏ hẳn hoặc 1–6 chữ số; Gregorian hợp lệ, năm0001–9999. Không offsets (kể cả±00:00), minute-only, whitespace, lowercasez, >6 fraction, leap-second/24:00 hoặc ngày/giờ không hợp lệ; không tự trim/normalize/round input sai. Áp dụng cả các timestamp filter from/to khi consumer triển khai. So sánh chính xác microsecond, giữ deadline<=start và start<end. Ví dụ `2026-12-10T02:00:00Z`/`2026-12-10T02:00:00.123456Z`. FE hiển thị local và submit UTC canonical; không đổi server-generated timestamp/response projection. HTTP400 VALIDATION_ERROR; SQL input lỗi W1015.
   Server quyết định thời gian, gate và FIFO.
 - Thành công: `{"data": ...}`. List thêm `pagination` với `page`, `limit`, `total`
   là integer; total sau filter, trước phân trang. Empty/out-of-range page: 200, `[]`.
@@ -141,7 +141,7 @@ Public; không query/body; liveness tối thiểu, không kiểm DB/readiness, k
 
 Trong bảng: R = luôn có trong response; C = bắt buộc khi create; U = được PATCH
 (optional nhưng không null). Field chỉ R là read-only; null chỉ được phép khi ghi rõ.
-Không có field tùy ý khác. Chuỗi input trim trước validation; đề xuất giới hạn theo
+Không có field tùy ý khác. Chuỗi văn bản nghiệp vụ trim trước validation; timestamp không trim và tuân theo §2. Giới hạn chuỗi theo
 số Unicode code point, cần đối chiếu SRS. Mọi object con dùng schema dưới đây.
 
 ### UserProfile

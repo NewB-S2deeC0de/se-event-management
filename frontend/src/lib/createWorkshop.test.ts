@@ -33,7 +33,7 @@ it("validates Unicode, capacity, eligibility and times; local time is explicitly
     "start_at",
   );
   expect(localToUtc("invalid")).toBe("");
-  expect(localToUtc("2099-01-01T12:30")).toMatch(/Z$/);
+  expect(localToUtc("2099-01-01T12:30")).toMatch(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/);
 });
 it("keeps created bigint ID and retries only banner after definite failure", async () => {
   const port = {

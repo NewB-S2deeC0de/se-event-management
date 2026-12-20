@@ -291,7 +291,8 @@ try{
    assert.equal((await candidate.query("SELECT to_regprocedure('wms.trim_input(text)') AS routine")).rows[0].routine,null);
   }finally{await candidate.end()}
  });
- if(process.argv.includes('--managed-candidate')){const {managedDeploymentCandidate}=await import('./managed-deployment-candidate.mjs');managedCandidate=await managedDeploymentCandidate({base,pg,sql})}
+ if(process.argv.includes('--managed-candidate')){const {managedDeploymentCandidate}=await import('./managed-deployment-candidate.mjs');const issue3Extension=process.argv.includes('--issue3')?(await import('./local-issue3-cases.mjs')).managedIssue3Extension:undefined;managedCandidate=await managedDeploymentCandidate({base,pg,sql,issue3Extension})}
+ if(process.argv.includes('--inventory-candidate'))await (await import('./local-issue3-cases.mjs')).inventoryFixture({base,pg,sql,check})
  assert.deepEqual(clean,upgrade);results.push({name:'clean/upgrade column snapshot parity',status:'PASS LOCAL'});
  if(managedCandidate?.status==='BLOCKED CANDIDATE')process.exitCode=2;
  console.log(JSON.stringify({status:managedCandidate?.status==='BLOCKED CANDIDATE'?'BLOCKED CANDIDATE':'PASS LOCAL',foundationChecks:'PASS LOCAL',image,postgres:version,managedCreatorMembership,managedCandidate,checks:results,remote:'BLOCKED: no approved Supabase TEST',g2:'NOT CERTIFIED'}));
