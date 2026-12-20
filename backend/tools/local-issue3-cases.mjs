@@ -171,5 +171,34 @@ export async function inventoryFixture({base,pg,sql,check}){
    try{const drift=await collectCatalog(client,cfg);assert.equal(drift.status,'DRIFT');assert.ok(drift.drift.some(d=>d.object.includes('wms_set_updated_at')))}finally{await client.query('REVOKE EXECUTE ON FUNCTION public.wms_set_updated_at() FROM PUBLIC')}
    assert.equal((await collectCatalog(client,cfg)).status,'ELIGIBLE_FOR_POLICY_REVIEW');
   });
+  const inspect=()=>collectCatalog({query:(text,values)=>{
+   assert.match(text,/^(SELECT|WITH|BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY|SET LOCAL|ROLLBACK)/);return client.query(text,values);
+  }},cfg);
+  const rejected010=async()=>{await assert.rejects(client.query(await sql('database/drafts/foundation/010_roles_acl.sql')),e=>e.code==='P0001'&&e.message.includes('role drift'));await client.query('ROLLBACK')};
+  await check('I28-01 relation kinds, PUBLIC view and absent-role effects match accepted010',async()=>{
+   await client.query('CREATE VIEW public.inventory_view AS SELECT 1 AS value; CREATE MATERIALIZED VIEW public.inventory_materialized AS SELECT 1 AS value; CREATE FOREIGN DATA WRAPPER inventory_fdw; CREATE SERVER inventory_server FOREIGN DATA WRAPPER inventory_fdw; CREATE FOREIGN TABLE public.inventory_foreign(value int) SERVER inventory_server; GRANT SELECT ON public.inventory_view TO PUBLIC');
+   try{
+    let evidence=await inspect();assert.equal(evidence.status,'DRIFT');for(const kind of ['v','m','f'])assert.ok(evidence.observed.relations.some(r=>r.kind===kind));
+    assert.ok(evidence.drift.some(d=>d.object==='public.inventory_view'&&d.role==='PUBLIC'&&d.privilege==='SELECT'));await rejected010();
+    await client.query('ALTER ROLE wms_read_owner RENAME TO inventory_absent_owner');
+    try{evidence=await inspect();assert.ok(evidence.observed.rolePresence.some(r=>r.role==='wms_read_owner'&&!r.present));assert.ok(evidence.drift.some(d=>d.object==='public.inventory_view'&&d.affectedAbsentRoles?.includes('wms_read_owner')))}finally{await client.query('ALTER ROLE inventory_absent_owner RENAME TO wms_read_owner')}
+   }finally{await client.query('DROP VIEW public.inventory_view; DROP MATERIALIZED VIEW public.inventory_materialized; DROP FOREIGN TABLE public.inventory_foreign; DROP SERVER inventory_server; DROP FOREIGN DATA WRAPPER inventory_fdw')}
+  });
+  await check('I28-01 shared dependencies outside enumerated schemas have actionable evidence and guard rejection',async()=>{
+   await client.query('CREATE SCHEMA inventory_other; GRANT USAGE ON SCHEMA inventory_other TO wms_read_owner');
+   try{const evidence=await inspect();assert.equal(evidence.status,'DRIFT');assert.ok(evidence.drift.some(d=>d.kind==='SHARED_DEPENDENCY'&&d.role==='wms_read_owner'&&d.dependency==='a'&&d.object.includes('inventory_other')));await rejected010()}finally{await client.query('DROP SCHEMA inventory_other')}
+  });
+  await check('I28-01 explicit browser business column/private EXECUTE deny; legitimate Auth grants separate',async()=>{
+   await client.query('GRANT SELECT(title) ON public.workshops TO anon; GRANT SELECT ON public.workshops TO authenticated; GRANT EXECUTE ON FUNCTION public.wms_set_updated_at() TO authenticated; GRANT SELECT ON auth.users TO authenticated');
+   try{const evidence=await inspect();assert.equal(evidence.status,'DRIFT');assert.ok(evidence.observed.browserDrift.some(d=>d.role==='anon'&&d.object==='public.workshops'&&d.column==='title'&&d.privilege==='SELECT'));assert.ok(evidence.observed.browserDrift.some(d=>d.role==='authenticated'&&d.object==='public.workshops'&&d.kind==='RELATION_PRIVILEGE'&&d.privilege==='SELECT'));assert.ok(evidence.observed.browserDrift.some(d=>d.role==='authenticated'&&d.privilege==='EXECUTE'));assert.ok(!evidence.observed.browserDrift.some(d=>d.object==='auth.users'));
+    assert.equal((await client.query("SELECT has_column_privilege('anon','public.workshops','title','SELECT') AS forbidden")).rows[0].forbidden,true);
+   }finally{await client.query('REVOKE SELECT(title) ON public.workshops FROM anon; REVOKE SELECT ON public.workshops FROM authenticated; REVOKE EXECUTE ON FUNCTION public.wms_set_updated_at() FROM authenticated; REVOKE SELECT ON auth.users FROM authenticated')}
+  });
+  await check('I28-01 missing visibility and identity mismatch fail closed; collector remains read-only',async()=>{
+   const missing={query:(text,values)=>text.includes("AS dependencies,")?Promise.resolve({rows:[{dependencies:false,memberships:true,settings:true}]}):client.query(text,values)};
+   assert.equal((await collectCatalog(missing,cfg)).status,'INSUFFICIENT_AUTHORITY');
+   await assert.rejects(collectCatalog(client,{...cfg,target:{principal:'not_the_connected_role'}}),e=>e.code==='PRINCIPAL_MISMATCH');
+   assert.equal((await inspect()).status,'ELIGIBLE_FOR_POLICY_REVIEW');
+  });
  }finally{await client.end()}
 }
