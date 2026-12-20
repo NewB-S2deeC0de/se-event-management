@@ -664,7 +664,7 @@ test("review: committed banner output must contain a URL; never compensate a com
   );
 });
 
-test("review: preserve sub-millisecond timestamp ordering without new contract restrictions", () => {
+test("DEC-04 preserve microsecond ordering and reject precision beyond six digits", () => {
   const start = "2099-01-02T00:00:00.123456Z";
   assert.ok(
     createWorkshopSchema.safeParse({
@@ -690,12 +690,13 @@ test("review: preserve sub-millisecond timestamp ordering without new contract r
     }).success,
     false,
   );
-  assert.ok(
+  assert.equal(
     createWorkshopSchema.safeParse({
       ...input,
       start_at: start,
       registration_deadline: "2099-01-02T00:00:00.1234560Z",
     }).success,
+    false,
   );
 });
 
