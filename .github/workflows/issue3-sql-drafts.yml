@@ -16,6 +16,7 @@ on:
       - 'backend/tools/build-provenance.mjs'
       - 'backend/test/fixtures/banner-images.json'
       - 'backend/tools/local-issue3-cases.mjs'
+      - 'backend/tools/acl-inventory.mjs'
       - '.github/workflows/issue3-sql-drafts.yml'
 permissions:
   contents: read
@@ -34,4 +35,4 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm ci --prefix backend
       - run: npm run build --prefix backend
-      - run: node backend/tools/local-foundation.mjs --issue3 --managed-candidate
+      - run: node backend/tools/local-foundation.mjs --issue3 --managed-candidate --inventory-candidate

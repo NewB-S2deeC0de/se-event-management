@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {createIssue3App} from '../dist/application.js';
 import {createProfileRepository} from '../dist/modules/auth/repository.js';
+import {createDatabase} from '../dist/config/db.js';
 import {createWorkshopRepository} from '../dist/modules/workshop-management/repository.js';
 export async function issue3Suite({admin,runtime,url,uuid,check,denied,mode}){
  const input={title:'Local SQL fixture',description:'Description',location:'Room',category:'Free text',capacity:2,start_at:'2099-01-02T00:00:00Z',end_at:'2099-01-02T01:00:00Z',registration_deadline:'2099-01-01T00:00:00Z'};
@@ -34,26 +35,29 @@ export async function issue3Suite({admin,runtime,url,uuid,check,denied,mode}){
    const value={...input,[key]:'😀'.repeat(n)},valid=createWorkshopSchema.safeParse(value).success;assert.equal(valid,n===max);
    if(valid)assert.equal((await create(uuid.organizer,value)).rows[0].data[key],value[key]);else await denied(create(uuid.organizer,value),'W1015');
   }
-  // Lossless common precision. Extra fractional digits are reviewed/documented,
-  // not silently restricted or claimed to preserve precision beyond PostgreSQL.
+  // DEC-04 lossless microsecond input; finer fractions are rejected before cast.
   const precise={...input,start_at:'2099-01-02T00:00:00.123456Z',end_at:'2099-01-02T00:00:00.123457Z'};
   assert.equal(createWorkshopSchema.safeParse(precise).success,true);
   const row=(await create(uuid.organizer,precise)).rows[0].data;assert.equal(row.start_at,precise.start_at);assert.equal(row.end_at,precise.end_at);
-  const rounded=(await admin.query("SELECT to_char('2099-01-02T00:00:00.1234567Z'::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS value")).rows[0].value;assert.equal(rounded,'2099-01-02T00:00:00.123457Z');
   const locale=(await admin.query("SELECT datcollate,datctype FROM pg_database WHERE datname=current_database()")).rows[0];assert.ok(locale.datcollate&&locale.datctype);
  });
- await check(`${mode} T28-05 timestamp current-behavior parity matrix, proposal not frozen`,async()=>{
+ await check(`${mode} DEC-04 required timestamp parity matrix`,async()=>{
   const {createWorkshopSchema}=await import('../dist/modules/workshop-management/schemas.js');
   const cases=[
    ['Z','2099-01-02T00:00:00Z','2099-01-02T01:00:00Z',true,true],
-   ['plus-zero','2099-01-02T00:00:00+00:00','2099-01-02T01:00:00+00:00',false,true],
-   ['minus-zero','2099-01-02T00:00:00-00:00','2099-01-02T01:00:00-00:00',false,true],
+   ['plus-zero','2099-01-02T00:00:00+00:00','2099-01-02T01:00:00+00:00',false,false],
+   ['minus-zero','2099-01-02T00:00:00-00:00','2099-01-02T01:00:00-00:00',false,false],
    ['minute','2099-01-02T00:00Z','2099-01-02T01:00Z',false,false],
-   ...[1,3,6,7].map(n=>['fraction-'+n,'2099-01-02T00:00:00.'+'1'.repeat(n)+'Z','2099-01-02T01:00:00.'+'1'.repeat(n)+'Z',true,true]),
-   ['submicrosecond-collapse','2099-01-02T00:00:00.1234561Z','2099-01-02T00:00:00.1234562Z',true,false],
+   ...[1,3,6,7].map(n=>['fraction-'+n,'2099-01-02T00:00:00.'+'1'.repeat(n)+'Z','2099-01-02T01:00:00.'+'1'.repeat(n)+'Z',n<=6,n<=6]),
+   ['submicrosecond-collapse','2099-01-02T00:00:00.1234561Z','2099-01-02T00:00:00.1234562Z',false,false],
    ['invalid-calendar','2099-02-30T00:00:00Z','2099-03-01T01:00:00Z',false,false],
+   ...['2100-02-29T00:00:00Z','2099-01-02T24:00:00Z','2099-01-02T00:00:60Z','2099-01-02T00:00:00z','2099-01-02T00:00:00Z\n',' 2099-01-02T00:00:00Z','0000-01-02T00:00:00Z','10000-01-02T00:00:00Z',null,42].map(x=>['invalid-'+String(x),x,input.end_at,false,false]),
+   ['leap','2400-02-29T00:00:00Z','2400-03-01T00:00:00Z',true,true],
+   ['max-year','9999-01-02T00:00:00Z','9999-12-31T23:59:59.999999Z',true,true],
+   ['equal-trailing-zeros','2099-01-02T00:00:00.1Z','2099-01-02T00:00:00.100000Z',false,false],
   ];
-  for(const [label,start_at,end_at,ts,sql] of cases){const value={...input,start_at,end_at};assert.equal(createWorkshopSchema.safeParse(value).success,ts,label);if(sql)await create(uuid.organizer,value);else await denied(create(uuid.organizer,value),'W1015')}
+  for(const [label,start_at,end_at,ts,sql] of cases){const value={...input,start_at,end_at};assert.equal(createWorkshopSchema.safeParse(value).success,ts,label);if(sql)await create(uuid.organizer,value);else {const before=(await admin.query('SELECT count(*)::int AS n FROM public.workshops')).rows[0].n;await denied(create(uuid.organizer,value),'W1015');assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.workshops')).rows[0].n,before,label)}}
+  assert.equal((await admin.query("SELECT to_char('0001-01-01T00:00:00Z'::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD') AS day")).rows[0].day,'0001-01-01');
   const equal={...input,registration_deadline:input.start_at};assert.equal(createWorkshopSchema.safeParse(equal).success,true);await create(uuid.organizer,equal);
  });
  await check(`${mode} guard role/resource/owner precedence and atomic banner lifecycle recheck`,async()=>{
@@ -122,9 +126,12 @@ export async function issue3Suite({admin,runtime,url,uuid,check,denied,mode}){
     const response=await fetch(`${base}/workshops`,{method:'POST',headers:{Authorization:'Bearer local-organizer','Content-Type':'application/json'},body:JSON.stringify({...input,[key]:value})});
     assert.equal(response.status,400,`${key} invalid Unicode`);assert.equal((await response.json()).error.code,'VALIDATION_ERROR');
    }
+   for(const field of ['start_at','end_at','registration_deadline'])for(const invalid of ['2099-01-02T00:00:00.1234567Z','2099-01-02T00:00:00+00:00','2099-01-02T00:00Z','2099-01-02T00:00:00z','2099-02-30T00:00:00Z','2099-01-02T24:00:00Z','0000-01-02T00:00:00Z',null,42]){
+    const response=await fetch(`${base}/workshops`,{method:'POST',headers:{Authorization:'Bearer local-organizer','Content-Type':'application/json'},body:JSON.stringify({...input,[field]:invalid})});assert.equal(response.status,400);assert.equal((await response.json()).error.code,'VALIDATION_ERROR');
+   }
    assert.equal(createCalls,0);assert.equal((await admin.query('SELECT count(*)::int AS n FROM public.workshops')).rows[0].n,before);
-   const emoji=await fetch(`${base}/workshops`,{method:'POST',headers:{Authorization:'Bearer local-organizer','Content-Type':'application/json'},body:JSON.stringify({...input,title:'😀 Tiếng Việt',speaker:null})});
-   assert.equal(emoji.status,201);assert.equal((await emoji.json()).data.title,'😀 Tiếng Việt');assert.equal(createCalls,1);
+   const emoji=await fetch(`${base}/workshops`,{method:'POST',headers:{Authorization:'Bearer local-organizer','Content-Type':'application/json'},body:JSON.stringify({...input,title:'😀 Tiếng Việt',speaker:null,start_at:'2099-01-02T00:00:00.123456Z',end_at:'2099-01-02T00:00:00.123457Z',registration_deadline:'2099-01-02T00:00:00.123456Z'})});
+   assert.equal(emoji.status,201);const precise=(await emoji.json()).data;assert.equal(precise.title,'😀 Tiếng Việt');assert.equal(precise.start_at,'2099-01-02T00:00:00.123456Z');assert.equal(precise.end_at,'2099-01-02T00:00:00.123457Z');assert.equal(createCalls,1);
    const created=await fetch(`${base}/workshops`,{method:'POST',headers:{Authorization:'Bearer local-organizer','Content-Type':'application/json'},body:JSON.stringify(input)});assert.equal(created.status,201);const data=(await created.json()).data;assert.equal(data.banner_url,null);assert.ok(!('banner_path' in data));
    const {readFile}=await import('node:fs/promises');const fixture=JSON.parse(await readFile(new URL('../test/fixtures/banner-images.json',import.meta.url),'utf8'));
    const form=()=>{const body=new FormData();body.append('file',new Blob([Buffer.from(fixture.png,'base64')],{type:'image/png'}),'ok.png');return body};
@@ -135,4 +142,34 @@ export async function issue3Suite({admin,runtime,url,uuid,check,denied,mode}){
    assert.ok(objects.has((await admin.query('SELECT banner_path FROM public.workshops WHERE id=$1',[data.id])).rows[0].banner_path));
   }finally{server.closeAllConnections();await new Promise(r=>server.close(r))}
  });
+}
+
+
+export async function managedIssue3Extension({admin,url,pg,check}){
+ const uuid={student:'11111111-1111-4111-8111-111111111111',organizer:'22222222-2222-4222-8222-222222222222',other:'33333333-3333-4333-8333-333333333333'};
+ await admin.query('INSERT INTO auth.users(id) VALUES($1),($2),($3)',[uuid.student,uuid.organizer,uuid.other]);
+ await admin.query("UPDATE public.users SET role='organizer' WHERE id=$1",[uuid.organizer]);
+ const runtimeUrl=new URL(url);runtimeUrl.username='wms_app_runtime';const runtime=createDatabase(runtimeUrl.href,2000);
+ try{
+  for(const fn of ['wms.get_my_profile(uuid)','wms.assert_workshop_owner(uuid,bigint)','wms.create_workshop(uuid,jsonb)','wms.set_workshop_banner(uuid,bigint,text)']){
+   const row=(await admin.query("SELECT has_function_privilege('wms_app_runtime',$1,'EXECUTE') AS runtime,has_function_privilege('anon',$1,'EXECUTE') AS anon,has_function_privilege('authenticated',$1,'EXECUTE') AS authenticated",[fn])).rows[0];assert.deepEqual(row,{runtime:true,anon:false,authenticated:false});
+  }
+  for(const statement of ['SELECT * FROM public.users',"SELECT wms.parse_eligibility('ALL')",'UPDATE public.workshops SET confirmed_count=0'])await assert.rejects(runtime.query(statement),e=>e.code==='42501');
+  await issue3Suite({admin,runtime,url,uuid,check,denied:(work,code='42501')=>assert.rejects(work,e=>e.code===code),mode:'runtime-after-managed-cleanup'});
+ }finally{await runtime.close()}
+}
+
+export async function inventoryFixture({base,pg,sql,check}){
+ const {collectCatalog}=await import('./acl-inventory.mjs');
+ const bootstrap=new pg.Client({connectionString:base});await bootstrap.connect();await bootstrap.query('CREATE DATABASE inventory_fixture');await bootstrap.end();
+ const url=new URL(base);url.pathname='/inventory_fixture';const client=new pg.Client({connectionString:url.href});await client.connect();
+ try{await client.query("CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,raw_user_meta_data jsonb DEFAULT '{}'::jsonb)");await client.query(await sql('database/schema.sql'));
+  const cfg={target:{principal:'postgres'},maintenancePrincipal:'postgres',deploymentPrincipal:'postgres'};
+  await check('DEC-06 actual local read-only catalog shape/target-independent classification (NOT remote evidence)',async()=>{
+   assert.equal((await collectCatalog(client,cfg)).status,'ELIGIBLE_FOR_POLICY_REVIEW');
+   await client.query('GRANT EXECUTE ON FUNCTION public.wms_set_updated_at() TO PUBLIC');
+   try{const drift=await collectCatalog(client,cfg);assert.equal(drift.status,'DRIFT');assert.ok(drift.drift.some(d=>d.object.includes('wms_set_updated_at')))}finally{await client.query('REVOKE EXECUTE ON FUNCTION public.wms_set_updated_at() FROM PUBLIC')}
+   assert.equal((await collectCatalog(client,cfg)).status,'ELIGIBLE_FOR_POLICY_REVIEW');
+  });
+ }finally{await client.end()}
 }
