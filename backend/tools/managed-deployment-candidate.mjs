@@ -154,9 +154,14 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
    await attempt(`REVOKE CREATE ON DATABASE ${database} FROM ${owner}`);
    const residual=(await admin.query("SELECT pg_has_role($1,$2,'MEMBER') AS member",[deployer,owner])).rows[0].member;
    const wmsEdges=(await admin.query("SELECT count(*)::int AS n FROM pg_auth_members WHERE roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime')) OR member IN (SELECT oid FROM pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime'))")).rows[0].n;
-   if(fail040&&schema)evidence.failed040RolledBack=(await admin.query("SELECT to_regprocedure('wms.create_workshop(uuid,jsonb)') IS NULL AS absent")).rows[0].absent;
+   if(fail040&&schema)evidence.failed040RolledBack=(await admin.query("SELECT NOT EXISTS(SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='wms' AND p.proname IN ('get_my_profile','assert_workshop_owner','create_workshop','set_workshop_banner')) AS absent")).rows[0].absent;
    if(injectFailure&&schema){evidence.rollbackProbeAbsent=(await admin.query("SELECT to_regprocedure('wms.candidate_rollback_probe()') IS NULL AS absent")).rows[0].absent;}
-   if(install040)await attempt(`ALTER ROLE ${deployer} NOCREATEROLE`);
+   if(install040){
+    await attempt(`ALTER ROLE ${deployer} NOCREATEROLE`);
+    evidence.finalDeployerRole=(await admin.query('SELECT rolcanlogin,rolcreaterole,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=$1',[deployer])).rows[0];
+    if(evidence.finalDeployerRole.rolcreaterole||evidence.finalDeployerRole.rolsuper||evidence.finalDeployerRole.rolbypassrls)failures.push('RESIDUAL_DEPLOYER_AUTHORITY');
+    evidence.maintenanceSchemas=(await admin.query('SELECT nspname FROM pg_namespace WHERE nspowner=(SELECT oid FROM pg_roles WHERE rolname=$1) ORDER BY nspname',[owner])).rows.map(r=>r.nspname);
+   }
    evidence.cleanup={residualMaintenanceMembership:residual,wmsMembershipEdges:wmsEdges};
    if(schema){evidence.cleanup.deployerSchemaCreate=(await admin.query("SELECT has_schema_privilege($1,'wms','CREATE') AS allowed",[deployer])).rows[0].allowed;if(evidence.cleanup.deployerSchemaCreate)failures.push('RESIDUAL_CREATE')}
    cleanup=failures.length||residual||wmsEdges||(injectFailure&&!evidence.rollbackProbeAbsent)||(fail040&&!evidence.failed040RolledBack)?'BLOCKED; disposable container teardown required':'TEMPORARY RIGHTS REVOKED';
