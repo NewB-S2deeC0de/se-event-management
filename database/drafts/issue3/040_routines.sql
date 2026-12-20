@@ -49,7 +49,7 @@ BEGIN
  v_capacity:=(input->>'capacity')::numeric::integer;
  IF v_capacity<1 THEN RAISE EXCEPTION USING ERRCODE='W1015',MESSAGE='Invalid capacity'; END IF;
  FOREACH field IN ARRAY ARRAY['start_at','end_at','registration_deadline'] LOOP
-  IF (input->>field) !~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]00:00)$'
+  IF (input->>field) !~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?Z$' OR pg_catalog.substr(input->>field,1,4)='0000' OR pg_catalog.right(input->>field,1)<>'Z'
   THEN RAISE EXCEPTION USING ERRCODE='W1015',MESSAGE='UTC timestamp required'; END IF;
  END LOOP;
  v_start:=(input->>'start_at')::timestamptz;v_end:=(input->>'end_at')::timestamptz;v_deadline:=(input->>'registration_deadline')::timestamptz;
