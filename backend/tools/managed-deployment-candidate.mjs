@@ -1,18 +1,20 @@
 // LOCAL CANDIDATE ONLY. Invoked only inside the existing disposable Docker harness.
 // Maintenance pre-provisions roles; accepted role/membership guard is unchanged.
 import assert from 'node:assert/strict';
-async function runCandidate({base,pg,sql},policy,injectFailure=false) {
- const suffix=(policy==='owner-acl'?'owner_acl':'exact_deny')+(injectFailure?'_failure':''),database=`managed_candidate_${suffix}`;
+import {readdir} from 'node:fs/promises';
+async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=false,mode='clean',install040=false,fail040=false) {
+ const suffix=(policy==='owner-acl'?'owner_acl':'exact_deny')+(injectFailure?'_failure':'')+(install040?'_'+mode+'_040':'')+(fail040?'_failed':''),database=`managed_candidate_${suffix}`;
  const owner=`wms_candidate_${suffix}_owner`,deployer=`wms_candidate_${suffix}_deployer`;
  const bootstrap=new pg.Client({connectionString:base});await bootstrap.connect();
  let admin,actor,phase='bootstrap',cleanup='NOT RUN';const notices=[];
- const checks=[];const evidence={policy};let result;
+ const checks=[];const evidence={policy,mode,phaseLedger:[]};let result;
  try {
   await bootstrap.query(`CREATE DATABASE ${database};`);
   await bootstrap.query(`CREATE ROLE ${owner} NOLOGIN NOINHERIT; CREATE ROLE ${deployer} LOGIN CREATEROLE NOINHERIT`);
   const target=new URL(base);target.pathname='/'+database;admin=new pg.Client({connectionString:target.href});await admin.connect();
   await admin.query("CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,raw_user_meta_data jsonb DEFAULT '{}'::jsonb)");
-  await admin.query(await sql('database/schema.sql'));
+  if(mode==='clean')await admin.query(await sql('database/schema.sql'));
+  else for(const file of (await readdir(new URL('../../supabase/migrations/',import.meta.url))).filter(x=>x.endsWith('.sql')).sort())await admin.query(await sql(`supabase/migrations/${file}`));
   const initialColumns=(await admin.query("SELECT table_name,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position")).rows;
   const roles=await sql('database/drafts/foundation/010_roles_acl.sql');
   // Explicit authorized-maintenance provisioning avoids automatic creator ADMIN
@@ -66,7 +68,7 @@ async function runCandidate({base,pg,sql},policy,injectFailure=false) {
   // Keep its preflight intact, substitute the unsupported broad REVOKE with
   // explicit effective-deny assertions in this SAME deployment transaction.
   const candidateRoles=roles.replace(broad,assertDenied).replace(/COMMIT;\s*$/,assertDenied+'COMMIT;');
-  phase='isolated010 candidate, accepted guard unchanged';await actor.query(candidateRoles);
+  phase='isolated010 candidate, accepted guard unchanged';await actor.query(candidateRoles);evidence.phaseLedger.push('010-candidate');
   checks.push('candidate010 preflight and pre-commit effective deny assertions; accepted010 file unchanged');
   // The operator, not the managed LOGIN, authorizes this temporary installer
   // authority. INHERIT is deliberate and privileged, not a hidden guard bypass.
@@ -78,7 +80,7 @@ async function runCandidate({base,pg,sql},policy,injectFailure=false) {
   assert.equal(evidence.temporaryOwnerMemberships.length,3);for(const edge of evidence.temporaryOwnerMemberships)assert.deepEqual(edge,{grantor:(await admin.query('SELECT current_user AS name')).rows[0].name,admin_option:false,inherit_option:true,set_option:true});
   phase='accepted020/030 creator/transfer/trigger installation';
   for(const file of ['020_shared_helpers.sql','030_provisioning.sql']){
-   await actor.query(await sql(`database/drafts/foundation/${file}`));
+   await actor.query(await sql(`database/drafts/foundation/${file}`));evidence.phaseLedger.push(file.slice(0,3));
    if(injectFailure&&file==='020_shared_helpers.sql'){
     phase='expected failure after020 with open transaction';
     await actor.query("BEGIN; CREATE FUNCTION wms.candidate_rollback_probe() RETURNS int LANGUAGE sql AS 'SELECT 1'");
@@ -86,6 +88,11 @@ async function runCandidate({base,pg,sql},policy,injectFailure=false) {
    }
   }
   checks.push('non-super current-role020/030 atomic creation ownership transfer ACL and trigger');
+  if(install040){
+   phase='managed040 exact RPC ownership/grants';let draft=await sql('database/drafts/issue3/040_routines.sql');
+   if(fail040)draft=draft.replace(/COMMIT;\s*$/,"DO $fault$ BEGIN RAISE EXCEPTION USING ERRCODE='P0099',MESSAGE='Candidate040 injected failure'; END $fault$; COMMIT;");
+   await actor.query(draft);evidence.phaseLedger.push('040');checks.push('managed040 committed under non-super installer');
+  }
   await actor.query('RESET ROLE');
   phase='revoke temporary authority';
   for(const role of ['wms_read_owner','wms_mutation_owner','wms_provision_owner']){
@@ -98,6 +105,14 @@ async function runCandidate({base,pg,sql},policy,injectFailure=false) {
   await denied(actor.query('UPDATE public.workshops SET confirmed_count=1'));
   await denied(actor.query("CREATE FUNCTION wms.unapproved() RETURNS int LANGUAGE sql AS 'SELECT 1'"));
   checks.push('no residual owner SET ADMIN delegation DML or schema CREATE for managed LOGIN');
+  if(install040){
+   await admin.query(`ALTER ROLE ${deployer} NOCREATEROLE`);
+   evidence.deployerLifecycle=(await admin.query('SELECT rolcanlogin,rolsuper,rolcreaterole,rolcreatedb,rolbypassrls FROM pg_roles WHERE rolname=$1',[deployer])).rows[0];
+   assert.deepEqual(evidence.deployerLifecycle,{rolcanlogin:true,rolsuper:false,rolcreaterole:false,rolcreatedb:false,rolbypassrls:false});
+   evidence.residualMaintenanceOwnership={role:owner,roleCanLogin:(await admin.query('SELECT rolcanlogin FROM pg_roles WHERE rolname=$1',[owner])).rows[0].rolcanlogin,objects:(await admin.query("SELECT n.nspname||'.'||c.relname AS object FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_roles r ON r.oid=c.relowner WHERE r.rolname=$1 AND n.nspname IN ('public','auth','wms') ORDER BY object",[owner])).rows};
+   assert.equal(evidence.residualMaintenanceOwnership.roleCanLogin,false);
+   checks.push('local lifecycle revokes CREATEROLE; retained NOLOGIN maintenance ownership explicitly inventoried');
+  }
   const id='77777777-7777-4777-8777-777777777777';
   await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[id,{display_name:'Candidate',role:'organizer'}]);
   assert.equal((await admin.query('SELECT role FROM public.users WHERE id=$1',[id])).rows[0].role,'student');
@@ -122,8 +137,9 @@ async function runCandidate({base,pg,sql},policy,injectFailure=false) {
   evidence.schema=(await admin.query("SELECT table_name,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position")).rows;
   assert.deepEqual(evidence.schema,initialColumns,'public column snapshot unchanged');
   checks.push('trusted synthetic Auth trigger/backfill after cleanup; final RLS NOLOGIN owners and denied runtime/browser/counter/role ACL');
+  if(install040&&issue3Extension){phase='managed040 runtime regression after cleanup';await issue3Extension({admin,url:target.href,pg,check:async(name,work)=>{await work();checks.push(mode+' managed '+name)}})}
   result={status:'PASS LOCAL CANDIDATE',checks,evidence,notices,policy:'NEEDS OWNER/OPERATOR APPROVAL',remote:'NOT RUN',g2:'NOT CERTIFIED'};
- } catch(error) {result={status:injectFailure&&error.code==='CANDIDATE_FAILURE_INJECTION'?'EXPECTED FAILURE CANDIDATE':'BLOCKED CANDIDATE',phase,code:error.code??error.name,permissionDiagnostic:error.code==='42501'?error.message:undefined,checks,evidence,notices,policy:'NOT APPROVED',remote:'NOT RUN'};}
+ } catch(error) {result={status:(injectFailure&&error.code==='CANDIDATE_FAILURE_INJECTION'||fail040&&error.code==='P0099')?'EXPECTED FAILURE CANDIDATE':'BLOCKED CANDIDATE',phase,code:error.code??error.name,permissionDiagnostic:error.code==='42501'?error.message:undefined,checks,evidence,notices,policy:'NOT APPROVED',remote:'NOT RUN'};}
  finally {
   await actor?.query('ROLLBACK').catch(()=>{});await actor?.query('RESET ROLE').catch(()=>{});
   if(admin){
@@ -138,10 +154,12 @@ async function runCandidate({base,pg,sql},policy,injectFailure=false) {
    await attempt(`REVOKE CREATE ON DATABASE ${database} FROM ${owner}`);
    const residual=(await admin.query("SELECT pg_has_role($1,$2,'MEMBER') AS member",[deployer,owner])).rows[0].member;
    const wmsEdges=(await admin.query("SELECT count(*)::int AS n FROM pg_auth_members WHERE roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime')) OR member IN (SELECT oid FROM pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime'))")).rows[0].n;
+   if(fail040&&schema)evidence.failed040RolledBack=(await admin.query("SELECT to_regprocedure('wms.create_workshop(uuid,jsonb)') IS NULL AS absent")).rows[0].absent;
    if(injectFailure&&schema){evidence.rollbackProbeAbsent=(await admin.query("SELECT to_regprocedure('wms.candidate_rollback_probe()') IS NULL AS absent")).rows[0].absent;}
+   if(install040)await attempt(`ALTER ROLE ${deployer} NOCREATEROLE`);
    evidence.cleanup={residualMaintenanceMembership:residual,wmsMembershipEdges:wmsEdges};
    if(schema){evidence.cleanup.deployerSchemaCreate=(await admin.query("SELECT has_schema_privilege($1,'wms','CREATE') AS allowed",[deployer])).rows[0].allowed;if(evidence.cleanup.deployerSchemaCreate)failures.push('RESIDUAL_CREATE')}
-   cleanup=failures.length||residual||wmsEdges||(injectFailure&&!evidence.rollbackProbeAbsent)?'BLOCKED; disposable container teardown required':'TEMPORARY RIGHTS REVOKED';
+   cleanup=failures.length||residual||wmsEdges||(injectFailure&&!evidence.rollbackProbeAbsent)||(fail040&&!evidence.failed040RolledBack)?'BLOCKED; disposable container teardown required':'TEMPORARY RIGHTS REVOKED';
   }
   await actor?.end().catch(()=>{});await admin?.end().catch(()=>{});await bootstrap.end();
  }
@@ -151,7 +169,8 @@ async function runCandidate({base,pg,sql},policy,injectFailure=false) {
 
 export async function managedDeploymentCandidate(args){
  const variants=[];
- for(const policy of ['owner-acl','exact-deny'])variants.push(await runCandidate(args,policy));
- const failureProbe=await runCandidate(args,'owner-acl',true);
- return {status:failureProbe.status==='EXPECTED FAILURE CANDIDATE'&&failureProbe.cleanup==='TEMPORARY RIGHTS REVOKED'&&variants.every(v=>v.status==='PASS LOCAL CANDIDATE'&&v.cleanup==='TEMPORARY RIGHTS REVOKED')?'PASS LOCAL CANDIDATE':'BLOCKED CANDIDATE',variants,failureProbe,acceptedPolicy:'UNCHANGED; BOTH CANDIDATES REQUIRE OWNER APPROVAL',remote:'NOT RUN',g2:'NOT CERTIFIED'};
+ if(args.issue3Extension){for(const mode of ['clean','upgrade'])variants.push(await runCandidate(args,'exact-deny',false,mode,true));}
+ else for(const policy of ['owner-acl','exact-deny'])variants.push(await runCandidate(args,policy));
+ const failureProbe=args.issue3Extension?await runCandidate(args,'exact-deny',false,'upgrade',true,true):await runCandidate(args,'owner-acl',true);
+ return {status:failureProbe.status==='EXPECTED FAILURE CANDIDATE'&&failureProbe.cleanup==='TEMPORARY RIGHTS REVOKED'&&variants.every(v=>v.status==='PASS LOCAL CANDIDATE'&&v.cleanup==='TEMPORARY RIGHTS REVOKED')?'PASS LOCAL CANDIDATE':'BLOCKED CANDIDATE',variants,failureProbe,acceptedPolicy:'UNCHANGED; ACTUAL INVENTORY/AUTHORITY STILL REQUIRED',remote:'NOT RUN',g2:'NOT CERTIFIED'};
 }
