@@ -42,7 +42,7 @@ export async function runGateCli(args,write=console.log){
   if(args.length===1&&args[0]==='--plan'){write(JSON.stringify({status:'PREPARED_NOT_AUTHORIZED',stages}));return 0;}
   if(args.length!==5)fail();
   const [stage,approvalPath,manifestPath,artifactPath,source]=args;
-  const [approval,manifestBytes,artifactBytes]=await Promise.all([protectedBytes(approvalPath),protectedBytes(manifestPath),readFile(artifactPath)]);
+  const [approval,manifestBytes,artifactBytes]=await Promise.all([protectedBytes(approvalPath),protectedBytes(manifestPath),protectedBytes(artifactPath)]);
   const result=checkOperationRecord(parseStrictJson(approval.toString('utf8')),{stage,source,manifestBytes,artifactBytes});
   write(JSON.stringify(result));return 0;
  }catch{write(JSON.stringify({status:'BLOCKED_APPROVAL',code:'OPERATION_GATE_BLOCKED',execution:'NOT_RUN'}));return 2;}

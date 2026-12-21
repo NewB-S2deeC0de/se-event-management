@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {newOnlyProvisioning} from './foundation-policy-candidate.mjs';
 import {readdir} from 'node:fs/promises';
+import {waitForBlocked} from './local-lock-wait.mjs';
 async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=false,mode='clean',install040=false,fail040=false) {
  const suffix=(policy==='owner-acl'?'owner_acl':'exact_deny')+(injectFailure?'_failure':'')+(install040?'_'+mode+'_040':'')+(fail040?'_failed':''),database=`managed_candidate_${suffix}`;
  const owner=`wms_candidate_${suffix}_owner`,deployer=`wms_candidate_${suffix}_deployer`;
@@ -141,11 +142,46 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
   await admin.query('ALTER TABLE auth.users DISABLE TRIGGER on_auth_user_created');
   try{await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[missing,{display_name:'Backfill candidate',role:'organizer'}])}finally{await admin.query('ALTER TABLE auth.users ENABLE TRIGGER on_auth_user_created')}
   assert.equal((await admin.query('SELECT count(*)::text AS n FROM auth.users a WHERE NOT EXISTS(SELECT FROM public.users u WHERE u.id=a.id)')).rows[0].n,'1');
-  const backfill=()=>admin.query("WITH inserted AS (INSERT INTO public.users(id,full_name,role) SELECT a.id,wms.profile_display_name(a.raw_user_meta_data),'student' FROM auth.users a ON CONFLICT(id) DO NOTHING RETURNING id) SELECT count(*)::text AS n FROM inserted");
+  const backfillSql="WITH inserted AS (INSERT INTO public.users(id,full_name,role) SELECT a.id,wms.profile_display_name(a.raw_user_meta_data),'student' FROM auth.users a WHERE NOT EXISTS(SELECT FROM public.users u WHERE u.id=a.id) ON CONFLICT(id) DO NOTHING RETURNING id) SELECT count(*)::text AS n FROM inserted";
+  const backfill=()=>admin.query(backfillSql);
   assert.equal((await backfill()).rows[0].n,'1');assert.equal((await backfill()).rows[0].n,'0');
   assert.equal((await admin.query("SELECT has_schema_privilege('wms_provision_owner','auth','USAGE') AS usage,has_any_column_privilege('wms_provision_owner','auth.users','SELECT') AS read")).rows[0].read,false);
   checks.push('NEW-only owner Auth read denied; bridge absent; operator count/insert idempotent');
   assert.equal((await admin.query('SELECT role FROM public.users WHERE id=$1',[missing])).rows[0].role,'student');
+  phase='NEW-only concurrent signup and trusted operator backfill';
+  const concurrentSignup='61616161-6161-4161-8161-616161616161',historical='62626262-6262-4262-8262-626262626262',parallelHistorical='63636363-6363-4363-8363-636363636363';
+  const signup=new pg.Client({connectionString:target.href}),operator=new pg.Client({connectionString:target.href});
+  await signup.connect();await operator.connect();let pendingBackfill;
+  try{
+   await admin.query('ALTER TABLE auth.users DISABLE TRIGGER on_auth_user_created');
+   try{await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[historical,{display_name:'  Đồng bộ 🌱  ',role:'organizer'}])}finally{await admin.query('ALTER TABLE auth.users ENABLE TRIGGER on_auth_user_created')}
+   await admin.query("UPDATE public.users SET role='organizer' WHERE id=$1",[id]);
+   await signup.query('BEGIN');
+   await signup.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[concurrentSignup,{display_name:'  Đồng bộ 🌱  ',role:'organizer'}]);
+   assert.equal((await signup.query('SELECT count(*)::int AS n FROM public.users WHERE id=$1',[concurrentSignup])).rows[0].n,1);
+   assert.equal((await admin.query('SELECT count(*)::int AS n FROM auth.users WHERE id=$1',[concurrentSignup])).rows[0].n,0);
+   assert.equal((await operator.query('SELECT count(*)::text AS n FROM auth.users a WHERE NOT EXISTS(SELECT FROM public.users u WHERE u.id=a.id)')).rows[0].n,'1');
+   assert.equal((await operator.query(backfillSql)).rows[0].n,'1');
+   await signup.query('COMMIT');
+   assert.equal((await backfill()).rows[0].n,'0');
+   const normalized=(await admin.query('SELECT full_name,role FROM public.users WHERE id=ANY($1::uuid[]) ORDER BY id',[[concurrentSignup,historical]])).rows;
+   assert.deepEqual(normalized,[{full_name:'Đồng bộ 🌱',role:'student'},{full_name:'Đồng bộ 🌱',role:'student'}]);
+   assert.equal((await admin.query('SELECT role FROM public.users WHERE id=$1',[id])).rows[0].role,'organizer');
+   await admin.query('ALTER TABLE auth.users DISABLE TRIGGER on_auth_user_created');
+   try{await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[parallelHistorical,{display_name:'  Parallel 🌱  ',role:'organizer'}])}finally{await admin.query('ALTER TABLE auth.users ENABLE TRIGGER on_auth_user_created')}
+   await signup.query('BEGIN');assert.equal((await signup.query(backfillSql)).rows[0].n,'1');
+   const firstPid=(await signup.query('SELECT pg_backend_pid() AS pid')).rows[0].pid,secondPid=(await operator.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+   pendingBackfill=operator.query(backfillSql);pendingBackfill.catch(()=>{});
+   await waitForBlocked(admin,secondPid,firstPid);
+   await signup.query('COMMIT');assert.equal((await pendingBackfill).rows[0].n,'0');pendingBackfill=undefined;
+   assert.deepEqual((await admin.query('SELECT full_name,role FROM public.users WHERE id=$1',[parallelHistorical])).rows,[{full_name:'Parallel 🌱',role:'student'}]);
+   assert.equal((await backfill()).rows[0].n,'0');
+   evidence.provisioningConcurrency={signupUncommittedHidden:true,historicalCount:'1',firstInsert:'1',postSignupInsert:'0',concurrentOperatorCounts:['1','0'],organizerPreserved:true,barrier:'pg_blocking_pids exact writer/blocker'};
+   checks.push('concurrent NEW signup/operator backfill shared Unicode normalization student role and organizer preservation; simultaneous backfills wait exact lock then insert1/0');
+  }finally{
+   await signup.query('ROLLBACK').catch(()=>{});await pendingBackfill?.catch(()=>{});
+   await signup.end();await operator.end();
+  }
   const rls=(await admin.query("SELECT relrowsecurity FROM pg_class WHERE oid IN ('public.users'::regclass,'public.workshops'::regclass,'public.registrations'::regclass,'public.waiting_list'::regclass)")).rows;assert.equal(rls.length,4);assert.ok(rls.every(r=>r.relrowsecurity));
   assert.equal((await admin.query("SELECT has_column_privilege('wms_mutation_owner','public.workshops','confirmed_count','INSERT,UPDATE') AS counter,has_column_privilege('wms_mutation_owner','public.users','role','UPDATE') AS role")).rows[0].counter,false);
   assert.equal((await admin.query("SELECT has_column_privilege('wms_mutation_owner','public.users','role','UPDATE') AS role")).rows[0].role,false);
