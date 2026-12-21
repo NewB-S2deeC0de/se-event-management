@@ -23,7 +23,7 @@ try {
     "SELECT current_user='wms_app_runtime' AND session_user='wms_app_runtime' AS runtime, current_setting('server_version') AS version",
   );
   const roles = await connection.query(
-    "SELECT rolname, rolcanlogin, rolbypassrls, rolsuper FROM pg_catalog.pg_roles WHERE rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_auth_provision_owner') ORDER BY rolname",
+    "SELECT rolname, rolcanlogin, rolbypassrls, rolsuper FROM pg_catalog.pg_roles WHERE rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner') ORDER BY rolname",
   );
   const routines = await connection.query(
     "SELECT p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid) AS args, p.prosecdef, p.provolatile FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='wms' ORDER BY p.proname",

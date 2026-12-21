@@ -519,3 +519,21 @@ Trang T28 SQL clean/upgrade: invalid PostgreSQL text must return400 with no crea
 
 
 DEC-04 approved parity regression: public API/sharedTS/040 require uppercase UTCZ+seconds+optional1–6 fraction, valid Gregorian0001–9999; reject offsets/minute/lowercase/whitespace/7+ fractions/calendar/time/null/type errors. HTTP rejects before RPC/no new row; direct SQL clean/upgrade W1015/no new row; exact microsecond order/round-trip, equivalent trailing zero instants and deadline=start retained. from/to/edit and other modules receive shared-validator handoff, not claimed implemented. DEC-06 inventory config/provenance/target gates and local read-only catalog DRIFT classification are tested without remote access. Managed Exact-deny LOCAL CANDIDATE040 now joins010/020/030 on clean/upgrade, runtime-role HTTP+fake Auth/Storage after cleanup, phase ledger/failed040 rollback and residual lifecycle checks; actual hosted inventory/040/G2/G3 remain blocked.
+
+
+### Issue #3 candidate verification delta — 21/12/2026
+
+The completion review bundle is the per-run evidence source; historical green CI is not reused for the new source. Targeted strict JSON/manifest, helper-context, collector guards, gate records and rollback rehearsal tests precede final full regression. Full backend/frontend/build and four Chromium fixtures cover the accepted app slice; Chromium fake endpoints are not actual Auth/DB acceptance. Windows worker/two HTTP jobs require new exact-HEAD CI and cannot be certified from Linux. Default flags stay false.
+
+| Coverage | Local candidate assertion | Actual TEST status |
+|---|---|---|
+| L1/H04 | Restricted creator, exact four ADMIN-only edges, temporary authority cleanup and credential lifecycle | BLOCKED_AUTHORITY; fixture superuser is not a provider actor |
+| L2/H01 | Exact helper/body/context binding; changed wrapper/CREATE/claims/dependencies fail closed; raw DRIFT retained | E1.7.4 private body/path review required |
+| L3/H02 | Event analogue before/revoke/restore, exact PUBLIC-only projection and rollback rehearsal | Separate E4/E5 approvals, actual expected dependency/effective-right delta required |
+| L4/AS33 | NEW-only provisioning and local failed Auth-table insert rollback; forged role ignored | Actual provider failed-signup AS33 NOT_RUN |
+| L5 | Old true/NULL dry runs → trusted count-only SQL; false → separate operator insert/idempotency; private runtime/browser bridge absent | Backfill authorization and historical count/cleanup required |
+| L6 | Committed trigger compensation analogue is distinct from signup rollback | Supported actor over actual auth.users not proven |
+| L7/POC01–03 | Accepted and managed candidate clean/historical010→040; runtime RPC/ACL/counter/profile locks | G2 NOT_RUN |
+| POC04/06/B08/B09 | Existing local Auth/Storage transport, HTTP→RPC, lock/deadline tests reused | Provider signup/isolation, real Storage and pooler remote termination/visibility NOT_RUN |
+
+No test is relabeled as Hosted PASS. Global FIFO, other issue APIs and production/load acceptance remain with their original owners. See [operator handoff](../database/drafts/issue3/OPERATOR_HANDOFF.md#issue3-completion-candidate) and completion evidence for exact commands, failures and limitations.
