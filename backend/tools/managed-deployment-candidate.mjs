@@ -1,6 +1,7 @@
 // LOCAL CANDIDATE ONLY. Invoked only inside the existing disposable Docker harness.
 // Maintenance pre-provisions roles; accepted role/membership guard is unchanged.
 import assert from 'node:assert/strict';
+import {newOnlyProvisioning} from './foundation-policy-candidate.mjs';
 import {readdir} from 'node:fs/promises';
 async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=false,mode='clean',install040=false,fail040=false) {
  const suffix=(policy==='owner-acl'?'owner_acl':'exact_deny')+(injectFailure?'_failure':'')+(install040?'_'+mode+'_040':'')+(fail040?'_failed':''),database=`managed_candidate_${suffix}`;
@@ -80,7 +81,15 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
   assert.equal(evidence.temporaryOwnerMemberships.length,3);for(const edge of evidence.temporaryOwnerMemberships)assert.deepEqual(edge,{grantor:(await admin.query('SELECT current_user AS name')).rows[0].name,admin_option:false,inherit_option:true,set_option:true});
   phase='accepted020/030 creator/transfer/trigger installation';
   for(const file of ['020_shared_helpers.sql','030_provisioning.sql']){
-   await actor.query(await sql(`database/drafts/foundation/${file}`));evidence.phaseLedger.push(file.slice(0,3));
+   const original=await sql(`database/drafts/foundation/${file}`);
+   if(file==='030_provisioning.sql'){
+    await admin.query(`CREATE FUNCTION wms.backfill_profiles(boolean) RETURNS bigint LANGUAGE sql AS 'SELECT 0::bigint'; ALTER FUNCTION wms.backfill_profiles(boolean) OWNER TO ${owner}; CREATE VIEW public.fixture_backfill_dependency AS SELECT wms.backfill_profiles(true) AS n`);
+    await assert.rejects(actor.query(newOnlyProvisioning(original)),e=>e.code==='2BP01');await actor.query('ROLLBACK');
+    assert.notEqual((await admin.query("SELECT to_regprocedure('wms.backfill_profiles(boolean)') AS fn")).rows[0].fn,null);
+    await admin.query('DROP VIEW public.fixture_backfill_dependency; DROP FUNCTION wms.backfill_profiles(boolean) RESTRICT');
+    checks.push('legacy bridge retirement RESTRICT dependency fails atomically before retry');
+   }
+   await actor.query(file==='030_provisioning.sql'?newOnlyProvisioning(original):original);evidence.phaseLedger.push(file.slice(0,3));
    if(injectFailure&&file==='020_shared_helpers.sql'){
     phase='expected failure after020 with open transaction';
     await actor.query("BEGIN; CREATE FUNCTION wms.candidate_rollback_probe() RETURNS int LANGUAGE sql AS 'SELECT 1'");
@@ -116,8 +125,12 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
   const id='77777777-7777-4777-8777-777777777777';
   await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[id,{display_name:'Candidate',role:'organizer'}]);
   assert.equal((await admin.query('SELECT role FROM public.users WHERE id=$1',[id])).rows[0].role,'student');
+  const failedSignup='99999999-9999-4999-8999-999999999999';
+  await admin.query("ALTER TABLE public.users ADD CONSTRAINT fixture_signup_failure CHECK(full_name<>'AS33 injected') NOT VALID");
+  try{await assert.rejects(admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[failedSignup,{display_name:'AS33 injected'}]),e=>e.code==='23514');assert.equal((await admin.query('SELECT count(*)::int AS n FROM auth.users WHERE id=$1',[failedSignup])).rows[0].n,0)}finally{await admin.query('ALTER TABLE public.users DROP CONSTRAINT fixture_signup_failure')}
+  checks.push('NEW-only failed signup trigger rejects atomically; Auth row absent (AS33 local analogue)');
   for(const role of ['wms_app_runtime','anon','authenticated']){
-   const acl=(await admin.query("SELECT has_function_privilege($1,'wms.backfill_profiles(boolean)','EXECUTE') AS execute,has_any_column_privilege($1,'public.users','SELECT,INSERT,UPDATE') AS direct",[role])).rows[0];assert.deepEqual(acl,{execute:false,direct:false});
+   const acl=(await admin.query("SELECT to_regprocedure('wms.backfill_profiles(boolean)') IS NOT NULL AS execute,has_any_column_privilege($1,'public.users','SELECT,INSERT,UPDATE') AS direct",[role])).rows[0];assert.deepEqual(acl,{execute:false,direct:false});
   }
   const owners=(await admin.query("SELECT DISTINCT r.rolname,r.rolcanlogin,r.rolsuper,r.rolbypassrls,r.rolcreatedb,r.rolcreaterole,r.rolreplication,r.rolinherit FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_roles r ON r.oid=p.proowner WHERE n.nspname='wms'")).rows;
   assert.equal(owners.length,3);for(const r of owners)assert.ok(!r.rolcanlogin&&!r.rolsuper&&!r.rolbypassrls&&!r.rolcreatedb&&!r.rolcreaterole&&!r.rolreplication&&!r.rolinherit);
@@ -127,8 +140,11 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
   const missing='88888888-8888-4888-8888-888888888888';
   await admin.query('ALTER TABLE auth.users DISABLE TRIGGER on_auth_user_created');
   try{await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[missing,{display_name:'Backfill candidate',role:'organizer'}])}finally{await admin.query('ALTER TABLE auth.users ENABLE TRIGGER on_auth_user_created')}
-  assert.equal((await admin.query('SELECT wms.backfill_profiles(true) AS n')).rows[0].n,'1');
-  assert.equal((await admin.query('SELECT wms.backfill_profiles(false) AS n')).rows[0].n,'1');
+  assert.equal((await admin.query('SELECT count(*)::text AS n FROM auth.users a WHERE NOT EXISTS(SELECT FROM public.users u WHERE u.id=a.id)')).rows[0].n,'1');
+  const backfill=()=>admin.query("WITH inserted AS (INSERT INTO public.users(id,full_name,role) SELECT a.id,wms.profile_display_name(a.raw_user_meta_data),'student' FROM auth.users a ON CONFLICT(id) DO NOTHING RETURNING id) SELECT count(*)::text AS n FROM inserted");
+  assert.equal((await backfill()).rows[0].n,'1');assert.equal((await backfill()).rows[0].n,'0');
+  assert.equal((await admin.query("SELECT has_schema_privilege('wms_provision_owner','auth','USAGE') AS usage,has_any_column_privilege('wms_provision_owner','auth.users','SELECT') AS read")).rows[0].read,false);
+  checks.push('NEW-only owner Auth read denied; bridge absent; operator count/insert idempotent');
   assert.equal((await admin.query('SELECT role FROM public.users WHERE id=$1',[missing])).rows[0].role,'student');
   const rls=(await admin.query("SELECT relrowsecurity FROM pg_class WHERE oid IN ('public.users'::regclass,'public.workshops'::regclass,'public.registrations'::regclass,'public.waiting_list'::regclass)")).rows;assert.equal(rls.length,4);assert.ok(rls.every(r=>r.relrowsecurity));
   assert.equal((await admin.query("SELECT has_column_privilege('wms_mutation_owner','public.workshops','confirmed_count','INSERT,UPDATE') AS counter,has_column_privilege('wms_mutation_owner','public.users','role','UPDATE') AS role")).rows[0].counter,false);

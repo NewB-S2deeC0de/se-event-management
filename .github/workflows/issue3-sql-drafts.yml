@@ -3,7 +3,11 @@ on:
   pull_request:
     paths:
       - 'database/drafts/**'
-      - 'backend/tools/local-foundation.mjs'
+      - 'backend/tools/**'
+      - 'backend/test/foundation-policy-candidate.test.mjs'
+      - 'backend/test/hosted-policy-candidate.test.mjs'
+      - 'backend/test/strict-manifest.test.mjs'
+      - 'backend/test/strict-json.test.mjs'
       - 'backend/tools/managed-deployment-candidate.mjs'
       - 'backend/tools/local-lock-wait.mjs'
       - 'database/schema.sql'
