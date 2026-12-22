@@ -1,5 +1,5 @@
 // Isolated TEST rehearsal adapter. Always rollback; never commits.
-import {evidenceEligibility,decodeEvidencePacket} from './manifest-evidence.mjs';
+import {evidenceEligibility,decodeEvidencePacket,loadProtectedPhaseContext} from './manifest-evidence.mjs';
 import {policyBindingSql} from './catalog-policy.mjs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -26,7 +26,13 @@ export async function runH02Operator(args,{load=protectedBytes,connect,write=con
   fixedKeys(artifact,['version','operation','project','manifestCanonicalSha256','before','after',...(Object.hasOwn(artifact,'evidencePacket')?['evidencePacket']:[])]);
   if(artifact.version!==1||artifact.operation!=='H02_REVOKE_ROLLBACK_REHEARSAL_ONLY'||artifact.project!=='mvvrejbrsiqihxkgwmtd'||artifact.manifestCanonicalSha256!==fingerprint(manifest)||approval.actor!=='postgres')throw Error();
   verifyExpectedManifest(manifestBytes.toString(),artifact.manifestCanonicalSha256);
-  const eligibility=verifyEvidence(manifest,artifact);if(!eligibility?.eligible||(!localFixture&&eligibility.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))throw Error('SEMANTIC_EVIDENCE_REQUIRED');
+  let eligibility;
+  if(!localFixture&&artifact.evidencePacket){
+   const packet=decodeEvidencePacket(artifact.evidencePacket);
+   if(packet.phaseCaptures.length){if(!process.env.WMS_PHASE_CONTEXT_INDEX)throw Error('PROTECTED_PHASE_CONTEXT_REQUIRED');await loadProtectedPhaseContext(packet,process.env.WMS_PHASE_CONTEXT_INDEX);}
+   eligibility=evidenceEligibility(manifest,packet,{purpose:'E4'});
+  }else eligibility=await verifyEvidence(manifest,artifact);
+  if(!eligibility?.eligible||(!localFixture&&eligibility.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))throw Error('SEMANTIC_EVIDENCE_REQUIRED');
   if(artifact.evidencePacket){
    const context=decodeEvidencePacket(artifact.evidencePacket).lifecycle.e1.policy.functions.find(f=>f.identity==='public.rls_auto_enable()');if(!context)throw Error('H02_CONTEXT_REQUIRED');
    for(const raw of [artifact.before,artifact.after]){const snap=normalizeSnapshot(raw);if(canonical(snap.dependencies)!==canonical(context.dependencies)||canonical(snap.sharedDependencies)!==canonical(context.sharedDependencies))throw Error('H02_DEPENDENCY_BINDING');}

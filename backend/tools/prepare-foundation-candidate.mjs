@@ -1,6 +1,6 @@
 // Filesystem-only preparation. No SQL execution, no approval, no network.
 import {readFile,mkdir,writeFile,lstat,rm} from 'node:fs/promises';import {resolve,dirname,relative,join} from 'node:path';import {homedir} from 'node:os';import {fileURLToPath} from 'node:url';
-import {protectedBytes} from './test-operation-gates.mjs';import {parseStrictJson} from './strict-json.mjs';import {decodeEvidencePacket} from './manifest-evidence.mjs';import {materializeVerifiedFoundation} from './materialize-foundation-candidate.mjs';import {digest} from './realtime-scope.mjs';
+import {protectedBytes} from './test-operation-gates.mjs';import {parseStrictJson} from './strict-json.mjs';import {decodeEvidencePacket,loadProtectedPhaseContext} from './manifest-evidence.mjs';import {materializeVerifiedFoundation} from './materialize-foundation-candidate.mjs';import {digest} from './realtime-scope.mjs';
 export async function prepareCandidate(args,write=console.log){
  let created;
  try{
@@ -10,6 +10,10 @@ export async function prepareCandidate(args,write=console.log){
   const [manifestBytes,packetBytes]=await Promise.all([protectedBytes(manifestPath),protectedBytes(packetPath)]);
   if(!/^[a-f0-9]{64}$/u.test(packetRawSha)||digest(packetBytes)!==packetRawSha)throw Error();
   const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));if(packet.registerSha256!==registerSha)throw Error();
+  if(packet.register.provenance==='AUTHORIZED_CAPTURE'&&packet.phaseCaptures.length){
+   if(!process.env.WMS_PHASE_CONTEXT_INDEX)throw Error('PROTECTED_PHASE_CONTEXT_REQUIRED');
+   await loadProtectedPhaseContext(packet,process.env.WMS_PHASE_CONTEXT_INDEX);
+  }
   const manifest=parseStrictJson(manifestBytes.toString('utf8'));
   const sources=Object.fromEntries(await Promise.all([['roles','foundation/010_roles_acl.sql'],['helpers','foundation/020_shared_helpers.sql'],['provisioning','foundation/030_provisioning.sql'],['routines','issue3/040_routines.sql']].map(async([k,p])=>[k,await readFile(new URL('../../database/drafts/'+p,import.meta.url),'utf8')])));
   const result=materializeVerifiedFoundation({sources,manifestText:manifestBytes.toString('utf8'),expectedManifestSha256:manifestSha,evidencePacket:packet,policy:manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A'});

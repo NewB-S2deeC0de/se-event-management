@@ -51,7 +51,7 @@ export function makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan=null,observations
  const e6Expected=bootstrapPlan?projected(phaseNames.e6Expected,e4After,'EXPLICIT_MINIMAL_BOOTSTRAP',projectBootstrap(e4After.policy,bootstrapPlan)):pending(phaseNames.e6Expected);
  const e6=pick('e6');
  const postExpected=e6Expected.kind!=='PENDING'?projected(phaseNames.postExpected,e6Expected,'INSTALL_AND_CLEANUP',projectCleanup(e6Expected.policy,bootstrapPlan)):pending(phaseNames.postExpected);
- const plan={format:'wms-e2-plan/v1',transitionSources:Object.fromEntries(['evidence-phases.mjs','catalog-policy.mjs','semantic-coverage.mjs','manifest-evidence.mjs','realtime-deny.mjs'].map(n=>[n,digest(readFileSync(new URL(n,import.meta.url)))])),bootstrapPlan,e1,e4Before,e4After,e6Expected,postExpected};
+ const plan={format:'wms-e2-plan/v1',transitionSources:Object.fromEntries(['evidence-phases.mjs','catalog-policy.mjs','semantic-coverage.mjs','manifest-evidence.mjs','realtime-deny.mjs','test-operation-gates.mjs','prepare-foundation-candidate.mjs'].map(n=>[n,digest(readFileSync(new URL(n,import.meta.url)))])),bootstrapPlan,e1,e4Before,e4After,e6Expected,postExpected};
  return {format:'wms-lifecycle/v1',plan,planSha256:fingerprint(plan),realtimeResiduals:e6Expected.kind==='PENDING'?[]:realtimeResiduals(e6Expected.policy),e1,e4Before,e4After,e5,e6Expected,e6,postExpected,post:pick('post')};
 }
 export function validateLifecycle(life,{e1Policy,e1RawSha,observations=[],policy,purpose='REVIEW'}){

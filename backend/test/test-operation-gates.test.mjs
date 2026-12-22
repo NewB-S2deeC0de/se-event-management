@@ -4,7 +4,9 @@ import {createHash} from 'node:crypto';
 import {checkOperationRecord,checkPhaseCompletion,runGateCli,stages} from '../tools/test-operation-gates.mjs';
 const digest=x=>createHash('sha256').update(x).digest('hex');
 test('historical completion binds approved window, real query, actor and predecessor; fixture only',()=>{
- const {record,context}=fixture('E5');const approvalBytes=Buffer.from(JSON.stringify(record)),queryBytes=Buffer.from('SELECT current_user');
+ const {record,context}=fixture('E5');const queryBytes=Buffer.from('SELECT current_user');
+ context.artifactBytes=Buffer.from(JSON.stringify({format:'wms-phase-operation/v1',stage:'E5',source:context.source,project:record.project,actor:'fixture',operator:'fixture',querySha256:digest(queryBytes),queryVersion:'catalog-policy/v1'}));record.artifactSha256=digest(context.artifactBytes);
+ const approvalBytes=Buffer.from(JSON.stringify(record));
  const completion={version:1,kind:'OPERATION_COMPLETION',stage:'E5',operationReference:'fixture completion',approvalSha256:digest(approvalBytes),manifestSha256:digest(context.manifestBytes),artifactSha256:digest(context.artifactBytes),querySha256:digest(queryBytes),source:context.source,project:record.project,actor:'fixture',operator:'fixture',startedAt:'2026-12-21T07:30:00Z',completedAt:'2026-12-21T07:31:00Z',outcome:'SUCCEEDED',previousCompletionSha256:'a'.repeat(64)};
  const receipt={observedAt:'2026-12-21T08:00:00Z',querySha256:digest(queryBytes),authorizationRecordSha256:digest(approvalBytes),operationRecordSha256:'',authorizationReference:record.approvalReference,operationReference:completion.operationReference,windowStart:record.startsAt,windowEnd:record.expiresAt};
  const run=(c=completion,r=receipt)=>{const completionBytes=Buffer.from(JSON.stringify(c));return checkPhaseCompletion({...r,operationRecordSha256:digest(completionBytes)},{...context,approvalBytes,completionBytes,queryBytes,actor:'fixture',operator:'fixture',previousCompletionSha256:'a'.repeat(64),previousCompletedAt:'2026-12-21T07:29:00Z',now:Date.parse('2027-01-01T00:00:00Z')});};
