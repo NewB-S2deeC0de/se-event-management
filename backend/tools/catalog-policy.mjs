@@ -2,7 +2,7 @@
 import {acl} from './strict-manifest.mjs';
 import {assertMembershipPolicy} from './foundation-policy-candidate.mjs';
 import {doBlock} from './sql-quote.mjs';
-import {canonicalSet,fixedKeys} from './strict-json.mjs';
+import {canonical,canonicalSet,fixedKeys} from './strict-json.mjs';
 import {snapshotSql,normalizeSnapshot,snapshotBindingSql} from './h02-rehearsal.mjs';
 export const wmsRoles=['wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime'];
 export const helperSignatures=['auth.email()','auth.jwt()','auth.role()','auth.uid()'];
@@ -18,7 +18,7 @@ export function functionSnapshotSql(signature){return snapshotSql.replace("to_re
 
 export function contextSql(actors=[]){
  if(!Array.isArray(actors)||actors.some(x=>!/^\w{1,63}$/u.test(x)))throw Error('ACTOR_SET');
- const roles=[...new Set(['postgres','supabase_admin','anon','authenticated','service_role','dashboard_user','authenticator','supabase_auth_admin','supabase_realtime_admin',...wmsRoles,...actors])];
+ const roles=[...new Set(['postgres','supabase_admin','anon','authenticated','service_role','dashboard_user','authenticator','supabase_auth_admin','supabase_realtime_admin',...wmsRoles,...[...actors].sort()])];
  const names=roles.map(literal).join(','),targets=targetSignatures.map(oidLookup).join(',');
  return `WITH RECURSIVE reachable(oid) AS(SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN (${names}) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN reachable r ON m.member=r.oid), roles AS(SELECT * FROM pg_catalog.pg_roles WHERE oid IN(SELECT oid FROM reachable)), schemas AS(SELECT * FROM pg_catalog.pg_namespace WHERE nspname IN ('auth','public','realtime')) SELECT jsonb_build_object(
  'roles',COALESCE((SELECT jsonb_agg(jsonb_build_object('name',rolname,'login',rolcanlogin,'super',rolsuper,'bypass',rolbypassrls,'createRole',rolcreaterole,'createDb',rolcreatedb,'inherit',rolinherit,'replication',rolreplication,'config',rolconfig) ORDER BY rolname) FROM roles),'[]'::jsonb),
@@ -36,7 +36,7 @@ export function normalizeCatalogContext(c){
 
 export async function capturePolicy(client,actors=[]){const context=normalizeCatalogContext((await client.query(contextSql(actors))).rows[0].context);const functions=[];for(const signature of targetSignatures){const result=await client.query(functionSnapshotSql(signature));if(result.rows.length!==1)throw Error('INCOMPLETE_FUNCTION_CAPTURE');functions.push(normalizeSnapshot(result.rows[0].snapshot));}return {actors:[...actors].sort(),context,functions:canonicalSet(functions)};}
 function contextNorm(x){return `(SELECT jsonb_object_agg(key,(SELECT COALESCE(jsonb_agg(v ORDER BY v::text),'[]'::jsonb) FROM(SELECT CASE WHEN key='schemas' THEN (r-'acl')||jsonb_build_object('acl',(SELECT jsonb_agg(a ORDER BY a::text) FROM jsonb_array_elements(r->'acl') a)) WHEN key='defaultPrivileges' THEN (r-'acl')||jsonb_build_object('acl',(SELECT jsonb_agg(a ORDER BY a::text) FROM jsonb_array_elements(r->'acl') a)) ELSE r END v FROM jsonb_array_elements(value) r) q)) FROM jsonb_each(${x}))`;}
-export function policyBindingSql(policy){const c=normalizeCatalogContext(policy.context),json=literal(JSON.stringify(c));const sql=contextSql(policy.actors);return doBlock(` DECLARE actual jsonb; expected jsonb:=${json}::jsonb; BEGIN SELECT context INTO actual FROM(${sql}) q; IF ${contextNorm('actual')} IS DISTINCT FROM ${contextNorm('expected')} THEN RAISE EXCEPTION 'Catalog context mismatch'; END IF; END `)+'\n'+policy.functions.map(fn=>snapshotBindingSql(fn).replaceAll("to_regprocedure('public.rls_auto_enable()')",oidLookup(fn.identity.startsWith('realtime.')?'realtime.apply_rls(jsonb,integer)':fn.identity))).join('\n');}
+export function policyBindingSql(policy){const c=normalizeCatalogContext(policy.context),json=literal(canonical(c));const sql=contextSql(policy.actors);return doBlock(` DECLARE actual jsonb; expected jsonb:=${json}::jsonb; BEGIN SELECT context INTO actual FROM(${sql}) q; IF ${contextNorm('actual')} IS DISTINCT FROM ${contextNorm('expected')} THEN RAISE EXCEPTION 'Catalog context mismatch'; END IF; END `)+'\n'+canonicalSet(policy.functions.map(normalizeSnapshot)).map(fn=>snapshotBindingSql(fn).replaceAll("to_regprocedure('public.rls_auto_enable()')",oidLookup(fn.identity.startsWith('realtime.')?'realtime.apply_rls(jsonb,integer)':fn.identity))).join('\n');}
 export function assertPolicy(c,policy){
  normalizeCatalogContext(c.context);if(c.functions.length!==6||new Set(c.functions.map(f=>f.identity)).size!==6||c.functions.some(f=>!targetSignatures.includes(f.identity.startsWith('realtime.')?'realtime.apply_rls(jsonb,integer)':f.identity)))throw Error('FUNCTION_COVERAGE');
  for(const sig of helperSignatures){const f=c.functions.find(x=>x.identity===sig);if(!f||f.volatility!=='s'||f.parallel!=='u'||f.securityDefiner||f.strict||f.leakproof||f.returnsSet||f.language!=='sql'||f.owner!=='supabase_auth_admin')throw Error('H01_METADATA');}
