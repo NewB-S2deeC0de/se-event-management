@@ -27,7 +27,7 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
   // membership. Do not make an exception in the accepted inventory for it.
   if(membershipPolicy==='A')await admin.query(roles.slice(roles.indexOf('DO $body$'),roles.indexOf('-- Existing role drift')));
   if(membershipPolicy==='B'){
-   await admin.query("CREATE SCHEMA realtime; CREATE FUNCTION realtime.apply_rls(wal jsonb,max_record_bytes integer) RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; ALTER FUNCTION realtime.apply_rls(jsonb,integer) OWNER TO supabase_realtime_admin; CREATE FUNCTION auth.email() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT NULL::uuid'");
+   await admin.query("CREATE SCHEMA realtime; CREATE FUNCTION realtime.apply_rls(wal jsonb,max_record_bytes integer) RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; ALTER FUNCTION realtime.apply_rls(jsonb,integer) OWNER TO supabase_realtime_admin; CREATE FUNCTION auth.email() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT NULL::uuid /* $guard$ $context$ $wms_block_0$ */'");
    for(const fn of ['email','jwt','role','uid'])await admin.query(`ALTER FUNCTION auth.${fn}() OWNER TO supabase_auth_admin`);
    await admin.query("CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$BEGIN RETURN;END$$; ALTER FUNCTION public.rls_auto_enable() OWNER TO postgres; GRANT EXECUTE ON FUNCTION public.rls_auto_enable() TO anon,authenticated,service_role; CREATE EVENT TRIGGER ensure_rls ON ddl_command_end WHEN TAG IN ('CREATE TABLE','CREATE TABLE AS','SELECT INTO') EXECUTE FUNCTION public.rls_auto_enable()");
    const maintenanceUrl=new URL(target);maintenanceUrl.username='postgres';const maintenance=new pg.Client({connectionString:maintenanceUrl.href});await maintenance.connect();try{await maintenance.query('REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC RESTRICT')}finally{await maintenance.end()}
@@ -55,7 +55,7 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
   if(membershipPolicy==='B'){
    const prePolicy=await capturePolicy(admin,[owner,deployer]);const postPolicy=projectCleanup(prePolicy,{owner,deployer});evidence.prePolicy=prePolicy;evidence.postPolicy=postPolicy;const packet=localEvidence(prePolicy,postPolicy);
    rendered=materializeVerifiedFoundation({sources:{roles,helpers:await sql('database/drafts/foundation/020_shared_helpers.sql'),provisioning:await sql('database/drafts/foundation/030_provisioning.sql'),routines:await sql('database/drafts/issue3/040_routines.sql')},manifestText:JSON.stringify(packet.manifest),expectedManifestSha256:fingerprint(packet.manifest),evidencePacket:packet.evidencePacket,policy:'B',localFixture:true});
-   evidence.materialization=rendered.receipt;
+   evidence.materialization=rendered.receipt;evidence.generatedSql=rendered.sql;evidence.generatedPostcleanupSql=rendered.postcleanupSql;
   }
   const prefix=(rendered?.sql['010']??roles).slice(0,(rendered?.sql['010']??roles).indexOf('CREATE SCHEMA wms;'));
   const guard=()=>actor.query(prefix+'ROLLBACK;');
@@ -70,6 +70,19 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
   ];
   for(const [inject,undo] of attacks){await admin.query(inject);try{await assert.rejects(guard(),e=>e.code==='P0001')}finally{await actor.query('ROLLBACK');await admin.query(undo)}}
   checks.push('explicit/PUBLIC/function/column and incoming/outgoing membership drift rejected before repair');
+  if(rendered){
+   for(const [inject,undo] of [
+    ['GRANT USAGE ON SCHEMA auth TO PUBLIC','REVOKE USAGE ON SCHEMA auth FROM PUBLIC'],
+    ['ALTER FUNCTION auth.uid() COST 234','ALTER FUNCTION auth.uid() COST 100'],
+    ['ALTER FUNCTION auth.uid() PARALLEL SAFE','ALTER FUNCTION auth.uid() PARALLEL UNSAFE'],
+    ["CREATE FUNCTION auth.extra_wrapper() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT auth.uid()'",'DROP FUNCTION auth.extra_wrapper()'],
+    ["CREATE VIEW public.oid_wrapper AS SELECT auth.uid() AS id; GRANT SELECT ON public.oid_wrapper TO wms_app_runtime",'DROP VIEW public.oid_wrapper'],
+    ['GRANT EXECUTE ON FUNCTION auth.uid() TO postgres','REVOKE EXECUTE ON FUNCTION auth.uid() FROM postgres'],
+    [`ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} GRANT EXECUTE ON FUNCTIONS TO authenticated`,`ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} REVOKE EXECUTE ON FUNCTIONS FROM authenticated`]
+   ]){await admin.query('BEGIN');try{await admin.query(inject);await admin.query(`SET LOCAL ROLE ${owner}`);await assert.rejects(admin.query(prefix+'ROLLBACK;'),e=>e.code==='P0001')}finally{await admin.query('ROLLBACK')}}
+   checks.push('bound SQL negatives: PUBLIC Auth USAGE, cost/parallel, wrapper/stored-OID, ACL and creator defaults reject before commit');
+  }
+
   const assertDenied=effectiveDenySql;
   phase='same-transaction default PUBLIC regression';
   await assert.rejects(actor.query("BEGIN;"+assertDenied+"CREATE FUNCTION public.candidate_default_leak() RETURNS int LANGUAGE sql AS 'SELECT 1';"+assertDenied+"COMMIT;"),e=>e.code==='42501');await actor.query('ROLLBACK');
@@ -139,7 +152,9 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
    assert.equal(evidence.residualMaintenanceOwnership.roleCanLogin,false);
    checks.push('local lifecycle revokes CREATEROLE; retained NOLOGIN maintenance ownership explicitly inventoried');
   }
-  if(rendered){await admin.query(rendered.postcleanupSql);checks.push('same rendered SQL full context and H02 postcleanup guard PASS');}
+  if(rendered){await admin.query(rendered.postcleanupSql);await admin.query(`GRANT CREATE ON SCHEMA wms TO ${deployer}`);try{await assert.rejects(admin.query(rendered.postcleanupSql),e=>e.code==='P0001')}finally{await admin.query(`REVOKE CREATE ON SCHEMA wms FROM ${deployer}`)}await admin.query(rendered.postcleanupSql);
+   for(const [create,drop] of [["CREATE FUNCTION public.late_wrapper() RETURNS int LANGUAGE sql AS 'SELECT 1'",'DROP FUNCTION public.late_wrapper()'],["CREATE FUNCTION auth.late_wrapper() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'",'DROP FUNCTION auth.late_wrapper()']]){await admin.query(create);try{await assert.rejects(admin.query(rendered.postcleanupSql),e=>['42501','P0001'].includes(e.code))}finally{await admin.query(drop)}}
+   await admin.query(rendered.postcleanupSql);checks.push('same rendered SQL full context/H02 postcleanup PASS; retained effective CREATE and late PUBLIC/Auth wrappers reject');}
   const id='77777777-7777-4777-8777-777777777777';
   await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[id,{display_name:'Candidate',role:'organizer'}]);
   assert.equal((await admin.query('SELECT role FROM public.users WHERE id=$1',[id])).rows[0].role,'student');

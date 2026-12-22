@@ -36,3 +36,8 @@ test('protected evidence path guard rejects symlink/outside root/broad modes',()
  context.lstatSync=()=>({isSymbolicLink:()=>false,uid:1000,mode:0o644,isFile:()=>true,isDirectory:()=>true});
  assert.throws(()=>vm.runInContext("protectedPath('/home/operator/.config/wms-test/env')",context));
 });
+test('scope flag plus pinned clean source still blocks before credentials without protected scope record',async()=>{
+ const logs=[];let read=false;const code=readFileSync(source,'utf8').replace(/^import .*;\n/gm,'').replaceAll('import.meta.url',JSON.stringify(source.href));const {resolve,relative,dirname,join}=await import('node:path');const root='/home/operator/.config/wms-test';
+ const context={process:{argv:['node','collector','--owner-operator-scope-confirmed'],versions:{node:'24.24.0'},getuid:()=>1000,env:{NODE_EXTRA_CA_CERTS:root+'/supabase-ca.crt'},umask(){},exitCode:0},userInfo:()=>({username:'anhnguyen'}),homedir:()=>'/home/operator',join,resolve,relative,dirname,lstatSync:()=>({isSymbolicLink:()=>false,uid:1000,mode:0o600,isFile:()=>true,isDirectory:()=>true}),execFileSync:(_cmd,args)=>args.includes('status')?'':'73e4877369db0295012d39854cb92f23e8227fce',readFileSync:()=>{read=true;assert.fail('No private bytes read before protected scope record');},console:{error:x=>logs.push(x),log:x=>logs.push(x)}};
+ vm.createContext(context);await vm.runInContext('(async()=>{'+code+'})()',context);assert.equal(read,false);assert.deepEqual(logs,['E1.7.4: BLOCKED (PROTECTED_SCOPE_RECORD_REQUIRED)']);
+});

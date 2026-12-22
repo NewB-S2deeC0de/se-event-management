@@ -89,3 +89,31 @@ This section supersedes historical BLOCKED_TARGET statements above: the bounded 
 6. Rehearse local010→040 and H04-B harnesses. The bootstrap fixture superuser is not evidence that Supabase exposes that actor. Record actual M/B/D/O/Auth rollback/custodian actions and compensation before E6, then separately approve E7 fixtures, bucket/provider restoration, session drain/old-secret rejection/recovery, cancellation and actual #3 runtime checks using existing runtime/readiness tools.
 
 The completion review packet contains the consolidated remaining actor/approval list. No real credentials, provider definitions, fixture approvals or verification flags are bundled. No live E4–E7 operation is implied by local success.
+
+## Completion review R2 delta (F01–F05)
+
+Use `materializeVerifiedFoundation` rather than composing the old helper/B/managed substitutions separately. Input is the four pinned accepted sources, explicit A/B policy, immutable reviewed manifest digest and verified evidence packet. Output has SQL010/020/030/040, postcleanup SQL and deterministic artifact hashes; it never connects or approves deployment. Actual context absent/UNKNOWN blocks reviewed materialization. Keep A binding until external policy approval; `localFixture:true` is only for disposable test code and produces SYNTHETIC_LOCAL_NOT_RELEASE.
+
+Local reproducible commands (Node24.24.0, disposable pinned Docker only):
+```sh
+node backend/tools/local-unified-candidate.mjs
+node backend/tools/local-h02-rehearsal.mjs
+```
+The first runs full clean/historical B installation under restricted installer actors, bound guard negatives, failed040 compensation, existing RPC/lock/signup/backfill coverage and surviving credential rotation. The second owns its fixture cluster, uses actual PG17 snapshotSql/adapter and verifies savepoint/final rollback; its transport/record seam is explicitly synthetic, not actual TLS or approval evidence.
+
+The protected H02 artifact now includes `evidencePacket`, with base64 source/scope bytes and externally referenced register hash (`encodeEvidencePacket`/`decodeEvidencePacket`). Production adapter verifies semantic evidence before connection, as well as exact raw manifest/artifact digests and full H02 function/event/dependency snapshots. Old structurally valid packets without evidence are blocked. No COMMIT option exists. Postcommit compensation and supported authority remain separate gates.
+
+E1.7.4 additionally requires `WMS_E17_SCOPE_RECORD` and independently reviewed `WMS_E17_SCOPE_RECORD_SHA256`. The protected scope schema is in realtime-scope.mjs: exact source/support hashes, pinned evidence revision, target, scope/restrictions, designated reviewer/access references and expiry. CLI scope flag alone is insufficient. Support bytes are verified before import; supplemental catalog-policy capture is within the same read-only transaction, fixed six functions/schema/caller closure, without user data or arbitrary bodies. Review the new source hashes before authorization; old digests/old preinstall-catalog approval cannot be reused. Never generate a record and treat its own hash as owner authorization.
+
+Filesystem-only reviewed artifact preparation (no DB connection):
+```sh
+node backend/tools/prepare-foundation-candidate.mjs
+node backend/tools/prepare-foundation-candidate.mjs --prepare MANIFEST EXTERNAL_MANIFEST_SHA PACKET EXTERNAL_PACKET_RAW_SHA EXTERNAL_REGISTER_SHA NEW_PROTECTED_OUTPUT_DIR
+```
+All inputs/output must be owner-only under the protected evidence root. Supply
+independently reviewed digests, not values derived as approval from untrusted
+inputs. Default preparation rejects synthetic packets, missing/UNKNOWN context
+and mismatched source/scope. Output is still pending external owner approval;
+no SQL is executed, no existing artifact is overwritten. New collector records
+must hash the full supportSourceNames set in realtime-scope.mjs. The bounded
+recursive caller query includes authenticator and relevant inherited roles.

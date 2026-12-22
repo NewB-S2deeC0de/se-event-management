@@ -133,3 +133,15 @@ bootstrap/trigger rollback and credential/session authority remain blocked.
 Local exact-helper exceptions require reviewed bindings and explicit candidate
 materialization; default/deployed010 is not silently switched to B. Candidate
 source changes are reviewed separately from evidence pinned to old #28.
+
+### Completion review R2 unified candidate
+
+`materialize-foundation-candidate.mjs` pins all four accepted baseline hashes and
+renders a single evidence-bound010→040 artifact. The broad public-function REVOKE
+is replaced by preflight/precommit effective-deny assertions, not silent ACL repair.
+010 explicitly enables/asserts WMS RLS, policies, direct-access/counter boundaries;
+postcleanup checks bind full helper/H02 metadata and bounded caller context plus
+minimal runtime RPCs and temporary CREATE removal. The same renderer and SQL are
+used by `local-unified-candidate.mjs` with restricted maintenance/deployer actors
+and a separate fixture bootstrap/table owner. Fixture provider event ownership is
+labeled as an analogue; it is not proof of supported Hosted ownership/authority.

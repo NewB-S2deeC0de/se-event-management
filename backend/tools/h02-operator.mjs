@@ -1,4 +1,5 @@
 // Isolated TEST rehearsal adapter. Always rollback; never commits.
+import {evidenceEligibility,decodeEvidencePacket} from './manifest-evidence.mjs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
@@ -6,9 +7,9 @@ import {parseEnv} from 'node:util';
 import {protectedBytes,checkOperationRecord} from './test-operation-gates.mjs';
 import {parseStrictJson,fixedKeys,canonical} from './strict-json.mjs';
 import {validateManifest,verifyExpectedManifest,fingerprint,normalizeFunction} from './strict-manifest.mjs';
-import {rehearseH02} from './h02-rehearsal.mjs';
+import {rehearseH02,normalizeSnapshot} from './h02-rehearsal.mjs';
 const sourceRoot=fileURLToPath(new URL('../../',import.meta.url));
-export async function runH02Operator(args,{load=protectedBytes,connect,write=console.log,checkout=()=>({revision:execFileSync('git',['-C',sourceRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:execFileSync('git',['-C',sourceRoot,'status','--porcelain'],{encoding:'utf8'}).trim()})}={}){
+export async function runH02Operator(args,{load=protectedBytes,connect,write=console.log,verifyEvidence=(m,a)=>evidenceEligibility(m,decodeEvidencePacket(a.evidencePacket)),localFixture=false,checkout=()=>({revision:execFileSync('git',['-C',sourceRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:execFileSync('git',['-C',sourceRoot,'status','--porcelain'],{encoding:'utf8'}).trim()})}={}){
  let client;
  try{
   if(args.length===0){write(JSON.stringify({status:'PREPARED_NOT_AUTHORIZED',network:'NONE',commitSupported:false}));return 0;}
@@ -21,9 +22,14 @@ export async function runH02Operator(args,{load=protectedBytes,connect,write=con
   checkOperationRecord(approval,{stage:'E4',source,manifestBytes,artifactBytes});
   const manifest=validateManifest(manifestBytes.toString());
   const artifact=parseStrictJson(artifactBytes.toString());
-  fixedKeys(artifact,['version','operation','project','manifestCanonicalSha256','before','after']);
+  fixedKeys(artifact,['version','operation','project','manifestCanonicalSha256','before','after',...(Object.hasOwn(artifact,'evidencePacket')?['evidencePacket']:[])]);
   if(artifact.version!==1||artifact.operation!=='H02_REVOKE_ROLLBACK_REHEARSAL_ONLY'||artifact.project!=='mvvrejbrsiqihxkgwmtd'||artifact.manifestCanonicalSha256!==fingerprint(manifest)||approval.actor!=='postgres')throw Error();
   verifyExpectedManifest(manifestBytes.toString(),artifact.manifestCanonicalSha256);
+  const eligibility=verifyEvidence(manifest,artifact);if(!eligibility?.eligible||(!localFixture&&eligibility.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))throw Error('SEMANTIC_EVIDENCE_REQUIRED');
+  if(artifact.evidencePacket){
+   const context=decodeEvidencePacket(artifact.evidencePacket).prePolicy.functions.find(f=>f.identity==='public.rls_auto_enable()');if(!context)throw Error('H02_CONTEXT_REQUIRED');
+   for(const raw of [artifact.before,artifact.after]){const snap=normalizeSnapshot(raw);if(canonical(snap.dependencies)!==canonical(context.dependencies)||canonical(snap.sharedDependencies)!==canonical(context.sharedDependencies))throw Error('H02_DEPENDENCY_BINDING');}
+  }
   for(const [snapshot,fn] of [[artifact.before,manifest.h02.before],[artifact.after,manifest.h02.after]]){
    const mapped={signature:snapshot.identity,owner:snapshot.owner,definition:snapshot.definition,configuration:snapshot.config,securityDefiner:snapshot.securityDefiner,...Object.fromEntries(['returnType','language','kind','volatility','parallel','leakproof','strict','returnsSet','cost','rows','support','rawAcl','acl'].map(k=>[k,snapshot[k]]))};
    if(canonical(normalizeFunction(mapped))!==canonical(fn))throw Error();

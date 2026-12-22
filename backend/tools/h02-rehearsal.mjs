@@ -2,6 +2,7 @@
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {doBlock} from './sql-quote.mjs';
 import {canonical,canonicalSet,fixedKeys} from './strict-json.mjs';
 import {normalizeFunction} from './strict-manifest.mjs';
 const hash=x=>createHash('sha256').update(canonical(x)).digest('hex');
@@ -10,7 +11,8 @@ export function normalizeSnapshot(s){
  const fn=snapshotFunction(s);
  const text=x=>typeof x==='string'&&x.length>0&&!/[\x00-\x1f]/u.test(x);
  const events=canonicalSet(s.events.map(e=>{fixedKeys(e,['name','owner','signature','event','enabled','tags']);if(!['name','owner','signature'].every(k=>text(e[k]))||e.event!=='ddl_command_end'||!['O','A','R','D'].includes(e.enabled))throw Error('EVENT_METADATA');return {...e,tags:canonicalSet(e.tags)};}));
- for(const d of s.dependencies){fixedKeys(d,['class','identity','subid','referencedClass','referencedIdentity','referencedSubid','type']);if(!['class','identity','referencedClass','referencedIdentity'].every(k=>text(d[k]))||![d.subid,d.referencedSubid].every(x=>Number.isInteger(x)&&x>=0)||!['n','a','i','e','x','o','r'].includes(d.type))throw Error('DEPENDENCY_METADATA');}
+ const catalogs=['pg_proc','pg_namespace','pg_type','pg_language','pg_class','pg_event_trigger','pg_trigger','pg_rewrite','pg_policy','pg_constraint','pg_attrdef','pg_extension'];
+ for(const d of s.dependencies){if(!catalogs.includes(d.class)||!catalogs.includes(d.referencedClass))throw Error('DEPENDENCY_CATALOG');fixedKeys(d,['class','identity','subid','referencedClass','referencedIdentity','referencedSubid','type']);if(!['class','identity','referencedClass','referencedIdentity'].every(k=>text(d[k]))||![d.subid,d.referencedSubid].every(x=>Number.isInteger(x)&&x>=0)||!['n','a','i','e','x','o','r'].includes(d.type))throw Error('DEPENDENCY_METADATA');}
  for(const d of s.sharedDependencies){fixedKeys(d,['class','role','type']);if(d.class!=='pg_authid'||!text(d.role)||!['o','a','r','p','t'].includes(d.type))throw Error('SHARED_METADATA');}
  return {...s,definition:fn.definition,rawAcl:fn.rawAcl,acl:fn.acl,events,dependencies:canonicalSet(s.dependencies),sharedDependencies:canonicalSet(s.sharedDependencies)};
 }
@@ -54,6 +56,6 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
 }
 export function snapshotBindingSql(expected){
  const json=JSON.stringify(normalizeSnapshot(expected));const delimiter='$wms_'+createHash('sha256').update(json).digest('hex')+'$';
- const norm=x=>`((${x})-'acl'-'rawAcl'-'events'-'dependencies'-'sharedDependencies')||jsonb_build_object('acl',(SELECT jsonb_agg(v ORDER BY v) FROM jsonb_array_elements((${x})->'acl') v),'rawAcl',CASE WHEN jsonb_typeof((${x})->'rawAcl')='array' THEN (SELECT jsonb_agg(v ORDER BY v) FROM jsonb_array_elements((${x})->'rawAcl') v) ELSE 'null'::jsonb END,'events',COALESCE((SELECT jsonb_agg(v ORDER BY v) FROM (SELECT (e-'tags')||jsonb_build_object('tags',(SELECT jsonb_agg(t ORDER BY t) FROM jsonb_array_elements(e->'tags') t)) v FROM jsonb_array_elements((${x})->'events') e) z),'[]'::jsonb),'dependencies',COALESCE((SELECT jsonb_agg(v ORDER BY v) FROM jsonb_array_elements((${x})->'dependencies') v),'[]'::jsonb),'sharedDependencies',COALESCE((SELECT jsonb_agg(v ORDER BY v) FROM jsonb_array_elements((${x})->'sharedDependencies') v),'[]'::jsonb))`;
- return `DO $guard$ DECLARE actual jsonb; expected jsonb := ${delimiter}${json}${delimiter}::jsonb; BEGIN SELECT snapshot INTO actual FROM (${snapshotSql}) q; IF actual IS NULL OR (${norm('actual')}) IS DISTINCT FROM (${norm('expected')}) THEN RAISE EXCEPTION 'H02 snapshot mismatch'; END IF; END $guard$;`;
+ const norm=x=>`((${x})-'acl'-'rawAcl'-'events'-'dependencies'-'sharedDependencies'-'definition')||jsonb_build_object('definition',pg_catalog.replace((${x})->>'definition',pg_catalog.chr(13)||pg_catalog.chr(10),pg_catalog.chr(10)),'acl',(SELECT jsonb_agg(v ORDER BY v) FROM jsonb_array_elements((${x})->'acl') v),'rawAcl',CASE WHEN jsonb_typeof((${x})->'rawAcl')='array' THEN (SELECT jsonb_agg(v ORDER BY v) FROM jsonb_array_elements((${x})->'rawAcl') v) ELSE 'null'::jsonb END,'events',COALESCE((SELECT jsonb_agg(v ORDER BY v) FROM (SELECT (e-'tags')||jsonb_build_object('tags',(SELECT jsonb_agg(t ORDER BY t) FROM jsonb_array_elements(e->'tags') t)) v FROM jsonb_array_elements((${x})->'events') e) z),'[]'::jsonb),'dependencies',COALESCE((SELECT jsonb_agg(v ORDER BY v) FROM jsonb_array_elements((${x})->'dependencies') v),'[]'::jsonb),'sharedDependencies',COALESCE((SELECT jsonb_agg(v ORDER BY v) FROM jsonb_array_elements((${x})->'sharedDependencies') v),'[]'::jsonb))`;
+ return doBlock(` DECLARE actual jsonb; expected jsonb := ${delimiter}${json}${delimiter}::jsonb; BEGIN SELECT snapshot INTO actual FROM (${snapshotSql}) q; IF actual IS NULL OR (${norm('actual')}) IS DISTINCT FROM (${norm('expected')}) THEN RAISE EXCEPTION 'H02 snapshot mismatch'; END IF; END `);
 }

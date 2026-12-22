@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {parseStrictJson,canonicalSet,fixedKeys} from './strict-json.mjs';
+export const supportSourceNames=['realtime-scope.mjs','strict-json.mjs','catalog-policy.mjs','h02-rehearsal.mjs','strict-manifest.mjs','foundation-policy-candidate.mjs','sql-quote.mjs'];
 export const evidenceRevision='73e4877369db0295012d39854cb92f23e8227fce';
 export const realtimeCaptureScope=Object.freeze(['EXACT_REALTIME_DEFINITION_ATTRIBUTES_ACL_DIRECT_DEPENDENCIES','FIVE_ROUTINES_EVENT_REVALIDATION','RELEVANT_SCHEMAS_EFFECTIVE_GRANTS','BOUNDED_CALLER_ROLE_MEMBERSHIPS']);
 export const realtimeTarget=Object.freeze({project:'mvvrejbrsiqihxkgwmtd',host:'aws-1-ap-northeast-2.pooler.supabase.com',port:5432,database:'postgres',currentUser:'postgres',sessionUser:'postgres',versionNum:'170012',transport:'session-pooler',tlsPolicy:'verify-full'});
@@ -13,7 +14,7 @@ export function verifyRealtimeScope(bytes,{expectedRecordSha256,collectorBytes,s
   const r=parseStrictJson(Buffer.from(bytes).toString('utf8'));
   fixedKeys(r,['format','environment','operation','operator','ownerAuthorizationReference','operatorAuthorizationReference','reviewer','reviewerAccessReference','evidenceSourceRevision','collectorSha256','supportSources','target','scope','restrictions','validFrom','expiresAt']);
   if(r.format!=='wms-e17-scope/v1'||r.environment!=='isolated-test'||r.operation!=='E1.7.4_BOUNDED_READ_ONLY_CAPTURE'||r.operator!==operator||r.evidenceSourceRevision!==evidenceRevision||sourceRevision!==evidenceRevision||r.collectorSha256!==digest(collectorBytes)||!['ownerAuthorizationReference','operatorAuthorizationReference','reviewer','reviewerAccessReference'].every(k=>text(r[k])))fail();
-  fixedKeys(r.supportSources,['realtime-scope.mjs','strict-json.mjs']);fixedKeys(supportSources,['realtime-scope.mjs','strict-json.mjs']);
+  fixedKeys(r.supportSources,supportSourceNames);fixedKeys(supportSources,supportSourceNames);
   if(Object.keys(r.supportSources).some(k=>r.supportSources[k]!==digest(supportSources[k])))fail();
   fixedKeys(r.target,Object.keys(realtimeTarget));if(Object.keys(realtimeTarget).some(k=>r.target[k]!==realtimeTarget[k]))fail();
   if(!Array.isArray(r.scope)||JSON.stringify(canonicalSet(r.scope))!==JSON.stringify(canonicalSet(realtimeCaptureScope)))fail();

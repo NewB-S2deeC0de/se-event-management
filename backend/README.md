@@ -423,3 +423,19 @@ Use Node24.24.0 for this review. `node tools/strict-manifest.mjs` is a library, 
 `node tools/test-operation-gates.mjs --plan` lists E4–E7 operation-specific records. This offline checker binds source, manifest, artifact and window; its result means only matching external records, not proven authority or authorization invented by the program. Protected approval inputs live below `$HOME/.config/wms-test` with owner-only directories/files. The H02 operator adapter defaults offline and supports only separately approved rollback rehearsal; see [operator handoff](../database/drafts/issue3/OPERATOR_HANDOFF.md#issue3-completion-candidate). No application runtime maintenance fallback is added.
 
 `node tools/local-foundation.mjs --issue3 --managed-candidate --inventory-candidate` exercises accepted clean/historical drafts and NEW-only managed010→040 candidate, using disposable pinned PG17 and synthetic Auth/Storage only. `node tools/local-h04-b.mjs` exercises restricted creator/credential mechanics separately. These are local proofs; actual Supabase Auth signup/AS33, Storage, pooler cancellation, G2 and #3 G3 remain NOT_RUN until exact external gates pass. Runtime preflight names the canonical `wms_provision_owner` (the old inventory-only alias was corrected).
+
+### 6.8. Completion review R2 delta
+
+Shape-only manifests cannot reach the default materializer or H02 adapter.
+`manifest-evidence.mjs` separately verifies immutable raw/canonical receipts,
+source/target/scope and coverage, exact catalog context, private-review reference
+and extractor/support bytes. It returns eligibility for review, never approval.
+Synthetic records are accepted only by explicit local test seams and are rejected
+by the default reviewed path. See `tools/STRICT_MANIFEST_V2.md` for the contract.
+
+`local-unified-candidate.mjs` runs the same evidence-bound010→040 artifacts on
+clean/historical restricted-actor fixtures. `local-h02-rehearsal.mjs` owns its PG17
+container and exercises real snapshotSql plus adapter, metadata drift and rollback.
+Both accept no external target. CI includes them; actual new-HEAD Windows/Hosted
+checks still require separately authorized execution. Existing app/API/flags stay
+unchanged.

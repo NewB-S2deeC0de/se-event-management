@@ -4,6 +4,8 @@ on:
     paths:
       - 'database/drafts/**'
       - 'backend/tools/**'
+      - 'backend/test/support/r2-evidence.mjs'
+      - 'backend/test/fixtures/r2-local-policy.json'
       - 'backend/test/foundation-policy-candidate.test.mjs'
       - 'backend/test/hosted-policy-candidate.test.mjs'
       - 'backend/test/strict-manifest.test.mjs'
@@ -40,3 +42,5 @@ jobs:
       - run: npm ci --prefix backend
       - run: npm run build --prefix backend
       - run: node backend/tools/local-foundation.mjs --issue3 --managed-candidate --inventory-candidate
+      - run: node backend/tools/local-unified-candidate.mjs
+      - run: node backend/tools/local-h02-rehearsal.mjs

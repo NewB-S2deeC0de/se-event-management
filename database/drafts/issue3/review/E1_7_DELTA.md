@@ -25,3 +25,18 @@ export WMS_TEST_ENV_FILE="$HOME/.config/wms-test/.env.supabase-test.local"
 The script deliberately executes from the clean pinned evidence checkout while its reviewed external source is hashed separately; do not copy it into that checkout and make it dirty. Verify the actual protected env path rather than assuming the example exists. Never pass confirmation as a substitute for owner authorization. Preserve generated private output outside Git/ZIP. No automatic continuation to E2 or mutation.
 
 Final local security delta: root/env/CA/prior evidence paths use lstat; symlinks, outside-root paths, foreign owner and group/world permission bits are rejected. Each ancestor through evidence root must be a private owned directory; terminal evidence/CA/env files private owned regular files. Maintenance URL override is rejected. Seven collector checks PASS including injected outside-root/symlink/broad-mode denials. H02 adapter also enforces exact Node24.24.0 before rehearsal input processing.
+
+## R2 F05 protected scope record
+
+Before reading credentials or captures, collector now requires the protected file
+`WMS_E17_SCOPE_RECORD` and the independently reviewed raw digest
+`WMS_E17_SCOPE_RECORD_SHA256`. CLI flag alone never authorizes capture. The record
+binds actual collector/support bytes (including bounded catalog/snapshot query
+sources), pinned evidence checkout, exact target/scope/restrictions, designated
+reviewer/access references and expiry. Support bytes are checked before import.
+The same read-only snapshot includes fixed six-function/catalog policy metadata;
+no arbitrary bodies, user data, routine invocation or mutation is added. Unknown
+or absent-role context remains pending; no current TEST manifest is synthesized.
+Old preinstall-catalog approval and old collector digest are insufficient. Record
+matching is an external attestation check, not an independent owner signature or
+E2 approval. Actual E1.7.4 remains NOT_RUN until concrete protected authorization.

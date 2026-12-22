@@ -10,7 +10,7 @@ try{
  const host=(await docker('port',name,'5432/tcp')).stdout.trim();assert.match(host,/^127\.0\.0\.1:\d+$/);
  for(let n=0;n<150;n++){provider=new pg.Client({connectionString:`postgresql://supabase_admin@${host}/postgres`});try{await provider.connect();break}catch{await provider.end().catch(()=>{});provider=undefined;await new Promise(r=>setTimeout(r,100));}}
  assert.ok(provider);evidence.version=(await provider.query('SHOW server_version')).rows[0].server_version;
- await provider.query('CREATE ROLE postgres LOGIN CREATEROLE NOINHERIT; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN; CREATE ROLE dashboard_user NOLOGIN; CREATE ROLE supabase_auth_admin NOLOGIN; CREATE ROLE supabase_realtime_admin NOLOGIN');
+ await provider.query('CREATE ROLE postgres LOGIN CREATEROLE NOINHERIT; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN; CREATE ROLE dashboard_user NOLOGIN; CREATE ROLE authenticator NOLOGIN; CREATE ROLE supabase_auth_admin NOLOGIN; CREATE ROLE supabase_realtime_admin NOLOGIN');
  maintenance=new pg.Client({connectionString:`postgresql://postgres@${host}/postgres`});await maintenance.connect();
  for(const r of ['wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime'])await maintenance.query(`CREATE ROLE ${r} ${r==='wms_app_runtime'?'LOGIN':'NOLOGIN'} NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
  const sql=path=>readFile(new URL('../../'+path,import.meta.url),'utf8');
