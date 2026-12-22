@@ -15,7 +15,7 @@ export function localEvidence(prePolicy,postPolicy,{e1Observed,bootstrapPlan:giv
  const bootstrapPlan=givenPlan===null?null:givenPlan??{policy:'B',owner,deployer,grantor:'supabase_admin'};
  // Synthetic inverse only. Production E1 must come from the immutable collector receipt.
  let e1=structuredClone(e1Observed??prePolicy);
- if(!e1Observed){e1.actors=[];e1.context.roles=e1.context.roles.filter(r=>!wmsRoles.includes(r.name)&&![owner,deployer].includes(r.name));e1.context.memberships=e1.context.memberships.filter(e=>!([...wmsRoles,owner,deployer].includes(e.role)&&e.member==='postgres')&&![owner,deployer].includes(e.member));for(const sc of e1.context.schemas.filter(s=>['auth','public'].includes(s.name))){const old=sc.owner;sc.owner='postgres';sc.acl=sc.acl.map(a=>({...a,grantee:a.grantee===old?'postgres':a.grantee,grantor:a.grantor===old?'postgres':a.grantor}));}
+ if(!e1Observed){e1.actors=[];e1.context.roles=e1.context.roles.filter(r=>!wmsRoles.includes(r.name)&&![owner,deployer].includes(r.name));e1.context.memberships=e1.context.memberships.filter(e=>!([...wmsRoles,owner,deployer].includes(e.role)&&e.member==='postgres')&&![owner,deployer].includes(e.member));
  const f=e1.functions.find(f=>f.identity==='public.rls_auto_enable()');if(!f.acl.some(a=>a.grantee==='PUBLIC')){f.acl.push({grantee:'PUBLIC',grantor:'postgres',privilege:'EXECUTE',grantable:false});f.rawAcl.push('=X/postgres');}e1=recomputeRights(e1);}
 
  const collectorBytes=readFileSync(new URL('../../tools/realtime-review-candidate.mjs',import.meta.url));
