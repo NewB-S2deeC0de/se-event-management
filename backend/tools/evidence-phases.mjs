@@ -30,12 +30,13 @@ export function projectBootstrap(after,plan){
  c.roles.push(...wmsRoles.map(n=>profile(n,n==='wms_app_runtime')));
  if(plan.policy==='B')c.memberships.push(...wmsRoles.map(role=>({role,member:'postgres',grantor:plan.grantor,admin:true,set:false,inherit:false})));
  const edge={role:plan.owner,member:plan.deployer,grantor:plan.grantor,admin:false,set:true,inherit:false};if(!c.memberships.some(e=>canonical(e)===canonical(edge)))c.memberships.push(edge);
- for(const s of c.schemas.filter(s=>['auth','public'].includes(s.name))){const old=s.owner;s.owner=plan.owner;s.acl=s.acl.map(a=>({...a,grantee:a.grantee===old?plan.owner:a.grantee,grantor:a.grantor===old?plan.owner:a.grantor}));}
+ // Provider-owned schemas are never transferred as part of the candidate.
+ // The exact owner and grantor tuples observed at E1 remain authoritative.
  p.actors=canonicalSet([plan.owner,plan.deployer]);return recomputeRights(p);
 }
-export function phaseObservation(phase,policy,{sourceRevision,authorizationReference,target,identity,observedAt=new Date().toISOString()}={}){
+export function phaseObservation(phase,policy,{sourceRevision,authorizationReference,target,identity,observedAt=new Date().toISOString(),sequence=1,previousReceiptSha256='GENESIS',querySha256=digest('wms-phase-capture/v1:'+phase),windowStart=observedAt,windowEnd=observedAt,operationReference=authorizationReference}={}){
  // This serializes an operator-supplied observation; it neither captures nor approves one.
- return {captureFormat:'wms-phase-capture/v1',phase,kind:'OBSERVED',sourceRevision,authorizationReference,target,identity,observedAt,mutations:'NONE',catalogPolicy:normalizePolicy(policy)};
+ return {captureFormat:'wms-phase-capture/v1',phase,kind:'OBSERVED',sourceRevision,authorizationReference,operationReference,target,identity,observedAt,sequence,previousReceiptSha256,querySha256,windowStart,windowEnd,mutations:'NONE',catalogPolicy:normalizePolicy(policy)};
 }
 const pending=phase=>({phase,kind:'PENDING'});
 const projected=(phase,source,transition,policy)=>({phase,kind:'PROJECTED',sourceSha256:fingerprint(source),transition,policy:normalizePolicy(policy)});
@@ -44,22 +45,26 @@ export function makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan=null,observations
  const e1={phase:phaseNames.e1,kind:'OBSERVED',observationSha256:e1RawSha,policy:normalizePolicy(e1Policy)};
  const e4Before=projected(phaseNames.e4Before,e1,'IDENTITY',e1.policy),e4After=projected(phaseNames.e4After,e4Before,'H02_PUBLIC_EXECUTE_ONLY',projectE4(e1.policy));
  const pick=key=>{const c=observations.find(c=>c.raw.phase===phaseNames[key]);return c?observed(phaseNames[key],c.raw,c.rawSha256):pending(phaseNames[key]);};
- const e5=pick('e5');const afterSource=e5.kind==='OBSERVED'?e5:e4After;
- const e6Expected=bootstrapPlan?projected(phaseNames.e6Expected,afterSource,'EXPLICIT_MINIMAL_BOOTSTRAP',projectBootstrap(afterSource.policy,bootstrapPlan)):pending(phaseNames.e6Expected);
- const e6=pick('e6'),installSource=e6.kind==='OBSERVED'?e6:e6Expected;
- const postExpected=installSource.kind!=='PENDING'?projected(phaseNames.postExpected,installSource,'INSTALL_AND_CLEANUP',projectCleanup(installSource.policy,bootstrapPlan)):pending(phaseNames.postExpected);
- return {format:'wms-lifecycle/v1',transitionSources:Object.fromEntries(['evidence-phases.mjs','catalog-policy.mjs','semantic-coverage.mjs','manifest-evidence.mjs','realtime-deny.mjs'].map(n=>[n,digest(readFileSync(new URL(n,import.meta.url)))])),realtimeResiduals:e6Expected.kind==='PENDING'?[]:realtimeResiduals(e6Expected.policy),bootstrapPlan,e1,e4Before,e4After,e5,e6Expected,e6,postExpected,post:pick('post')};
+ const e5=pick('e5');
+ // E2 projections are frozen from E1/E4. Later observations are compared to
+ // them and never allowed to rewrite the approved plan.
+ const e6Expected=bootstrapPlan?projected(phaseNames.e6Expected,e4After,'EXPLICIT_MINIMAL_BOOTSTRAP',projectBootstrap(e4After.policy,bootstrapPlan)):pending(phaseNames.e6Expected);
+ const e6=pick('e6');
+ const postExpected=e6Expected.kind!=='PENDING'?projected(phaseNames.postExpected,e6Expected,'INSTALL_AND_CLEANUP',projectCleanup(e6Expected.policy,bootstrapPlan)):pending(phaseNames.postExpected);
+ const plan={format:'wms-e2-plan/v1',transitionSources:Object.fromEntries(['evidence-phases.mjs','catalog-policy.mjs','semantic-coverage.mjs','manifest-evidence.mjs','realtime-deny.mjs'].map(n=>[n,digest(readFileSync(new URL(n,import.meta.url)))])),bootstrapPlan,e1,e4Before,e4After,e6Expected,postExpected};
+ return {format:'wms-lifecycle/v1',plan,planSha256:fingerprint(plan),realtimeResiduals:e6Expected.kind==='PENDING'?[]:realtimeResiduals(e6Expected.policy),e1,e4Before,e4After,e5,e6Expected,e6,postExpected,post:pick('post')};
 }
 export function validateLifecycle(life,{e1Policy,e1RawSha,observations=[],policy,purpose='REVIEW'}){
- fixedKeys(life,['format','transitionSources','realtimeResiduals','bootstrapPlan',...Object.keys(phaseNames)]);need(life.format==='wms-lifecycle/v1','LIFECYCLE_FORMAT');
- const expected=makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan:life.bootstrapPlan,observations});
- need(canonical(life)===canonical(expected),'PHASE_SOURCE_TRANSITION_OR_KIND');
+ fixedKeys(life,['format','plan','planSha256','realtimeResiduals',...Object.keys(phaseNames)]);need(life.format==='wms-lifecycle/v1'&&life.plan?.format==='wms-e2-plan/v1','LIFECYCLE_FORMAT');need(life.planSha256===fingerprint(life.plan),'E2_PLAN_DIGEST');
+ const expected=makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan:life.plan.bootstrapPlan,observations});
+ need(canonical(life.plan)===canonical(expected.plan),'PHASE_SOURCE_TRANSITION_OR_KIND');
+ for(const key of ['e1','e4Before','e4After','e6Expected','postExpected'])need(canonical(life[key])===canonical(expected[key]),'PHASE_PLAN_DRIFT');
  assertPolicy(life.e1.policy,policy,{phase:'E1'});
 
  need(!life.e1.policy.context.roles.some(r=>wmsRoles.includes(r.name)),'E1_INVENTED_ROLE_PRESENCE');
  need(snapshotFunction(life.e1.policy.functions.find(f=>f.identity==='public.rls_auto_enable()')).acl.length===5,'E1_H02_NOT_BEFORE');
  if(life.e5.kind==='OBSERVED'){need(samePolicy(life.e5.policy,life.e4After.policy),'E5_UNEXPECTED_DELTA');assertPolicy(life.e5.policy,policy,{phase:'E5'});}
- if(life.bootstrapPlan){need(life.bootstrapPlan.policy===policy,'BOOTSTRAP_POLICY');assertPolicy(life.e6Expected.policy,policy);assertPolicy(life.postExpected.policy,policy);}
+ if(life.plan.bootstrapPlan){need(life.plan.bootstrapPlan.policy===policy,'BOOTSTRAP_POLICY');assertPolicy(life.e6Expected.policy,policy);assertPolicy(life.postExpected.policy,policy);}
  if(life.e6.kind==='OBSERVED'){need(life.e6Expected.kind==='PROJECTED'&&samePolicy(life.e6.policy,life.e6Expected.policy),'E6_BOOTSTRAP_MISMATCH');assertPolicy(life.e6.policy,policy);}
  if(life.post.kind==='OBSERVED')need(life.postExpected.kind==='PROJECTED'&&samePolicy(life.post.policy,life.postExpected.policy),'POSTCLEANUP_MISMATCH');
  if(purpose==='MATERIALIZE')need(life.e6Expected.kind==='PROJECTED'&&life.postExpected.kind==='PROJECTED','PENDING_INSTALL_PROJECTION');

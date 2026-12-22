@@ -12,7 +12,7 @@ function rebind({manifest:m,evidencePacket:p}){
  const receipts=captureReceipts(p.captures);m.evidence=receipts.map(c=>({stage:c.stage,rawSha256:c.rawSha256,canonicalSha256:c.canonicalSha256,source:m.baselineSource,status:'OBSERVED_NOT_APPROVED'}));
  m.evidenceBinding.captureSetSha256=fingerprint(receipts.map(({raw,...r})=>r));p.register.captures=receipts.map(({raw,...r})=>r);
  m.evidenceBinding.contextSha256=fingerprint({coverage:normalizeContext(p.context),policy:JSON.parse(p.captures.find(c=>c.stage==='E1.7.4').text).catalogPolicy});
- m.evidenceBinding.postContextSha256=fingerprint(p.postPolicy);m.evidenceBinding.lifecycleSha256=fingerprint(p.lifecycle);
+ m.evidenceBinding.postContextSha256=fingerprint(p.postPolicy);m.evidenceBinding.lifecycleSha256=p.lifecycle.planSha256;
  for(const k of ['contextSha256','postContextSha256','lifecycleSha256'])p.register[k]=m.evidenceBinding[k];
  p.register.phaseCaptures=captureReceipts(p.phaseCaptures).map(({raw,...r})=>r);
  p.register.coverage=Object.fromEntries(Object.entries(p.context).map(([k,s])=>[k,{querySha256:s.querySha256,captureStage:s.captureStage,rowsSha256:fingerprint(canonicalSet(s.rows))}]));
@@ -33,9 +33,9 @@ test('R2-F01: fully rehashed phase swaps, invented observations, wrong source/tr
 });
 test('R2-F01: separate phase observations bind exact raw receipts and expected transition; E6 residual gate stays blocked',()=>{
  const x=setup(),p=x.evidencePacket,rt=JSON.parse(p.captures.find(c=>c.stage==='E1.7.4').text);
- const add=(key,policy)=>({stage:phaseNames[key],text:JSON.stringify(phaseObservation(phaseNames[key],policy,{sourceRevision:x.manifest.baselineSource,authorizationReference:'SYNTHETIC_NOT_APPROVAL',target:rt.target,identity:rt.identity}))});
+ let prev='GENESIS';let seq=0;const add=(key,policy)=>{seq+=1;const raw=phaseObservation(phaseNames[key],policy,{sourceRevision:x.manifest.baselineSource,authorizationReference:'SYNTHETIC_NOT_APPROVAL',target:rt.target,identity:rt.identity,sequence:seq,previousReceiptSha256:prev});const text=JSON.stringify(raw);prev=digest(text);return {stage:phaseNames[key],text};};
  p.phaseCaptures=[add('e5',p.lifecycle.e4After.policy),add('e6',p.lifecycle.e6Expected.policy),add('post',p.lifecycle.postExpected.policy)];
- p.lifecycle=makeLifecycle(rt.catalogPolicy,digest(p.captures.find(c=>c.stage==='E1.7.4').text),{bootstrapPlan:p.lifecycle.bootstrapPlan,observations:captureReceipts(p.phaseCaptures)});rebind(x);
+ p.lifecycle=makeLifecycle(rt.catalogPolicy,digest(p.captures.find(c=>c.stage==='E1.7.4').text),{bootstrapPlan:p.lifecycle.plan.bootstrapPlan,observations:captureReceipts(p.phaseCaptures)});rebind(x);
  assert.equal(evidenceEligibility(x.manifest,p).eligible,true,JSON.stringify(evidenceEligibility(x.manifest,p)));assert.match(evidenceEligibility(x.manifest,p,{purpose:'E6'}).reason,/RESIDUAL_OWNER_DECISION/);
  const c=p.phaseCaptures[0],r=JSON.parse(c.text);r.catalogPolicy.context.roles.push(fixture.pre.context.roles.find(r=>r.name==='wms_app_runtime'));c.text=JSON.stringify(r);denied(x);
 });
@@ -56,8 +56,25 @@ test('R2-F03: stored dependency to Realtime fails policy/classifier rather than 
 });
 
 test('R2-F02: raw dependency coverage cannot be malformed or disagree with the policy even with fresh hashes',()=>{
- for(const dependencies of [[{unrelated:'not a dependency'}],[{object_catalog:'pg_proc',object_identity:'function public.unrelated()',objsubid:0,referenced_catalog:'pg_namespace',referenced_identity:'schema public',refobjsubid:0,deptype:'n'}]]){const x=setup(),c=x.evidencePacket.captures.find(c=>c.stage==='E1.4'),r=JSON.parse(c.text);r.dependencies=dependencies;c.text=JSON.stringify(r);const p=x.evidencePacket;p.lifecycle=makeLifecycle(p.lifecycle.e1.policy,digest(p.captures.find(c=>c.stage==='E1.7.4').text),{bootstrapPlan:p.lifecycle.bootstrapPlan});denied(x,/RAW_DEPENDENCY/);}
+ for(const dependencies of [[{unrelated:'not a dependency'}],[{object_catalog:'pg_proc',object_identity:'function public.unrelated()',objsubid:0,referenced_catalog:'pg_namespace',referenced_identity:'schema public',refobjsubid:0,deptype:'n'}]]){const x=setup(),c=x.evidencePacket.captures.find(c=>c.stage==='E1.4'),r=JSON.parse(c.text);r.dependencies=dependencies;c.text=JSON.stringify(r);const p=x.evidencePacket;p.lifecycle=makeLifecycle(p.lifecycle.e1.policy,digest(p.captures.find(c=>c.stage==='E1.7.4').text),{bootstrapPlan:p.lifecycle.plan.bootstrapPlan});denied(x,/RAW_DEPENDENCY/);}
 });
 test('R2-F03: fully bound unsafe PUBLIC Realtime candidate fails semantic eligibility and classifier',()=>{
  const pre=structuredClone(fixture.pre),post=structuredClone(fixture.post);for(const p of [pre,post])p.context.schemas.find(s=>s.name==='realtime').acl.push({grantee:'PUBLIC',grantor:'supabase_admin',privilege:'USAGE',grantable:false});const x=localEvidence(recomputeRights(pre),recomputeRights(post));const r=evidenceEligibility(x.manifest,x.evidencePacket);assert.equal(r.eligible,false);assert.match(r.reason,/UNSAFE_NAMESPACE/);
+});
+
+test('G01: E2 plan digest is immutable while later matching observations append',()=>{
+ const x=setup(),p=x.evidencePacket,planSha=p.lifecycle.planSha256,plan=structuredClone(p.lifecycle.plan);
+ let previous='GENESIS';const receipts=[];for(const [sequence,key] of [[1,'e5'],[2,'e6'],[3,'post']]){const source=key==='e5'?p.lifecycle.e4After:key==='e6'?p.lifecycle.e6Expected:p.lifecycle.postExpected;const raw=phaseObservation(phaseNames[key],source.policy,{sourceRevision:x.manifest.baselineSource,authorizationReference:'SYNTHETIC_NOT_APPROVAL',target:JSON.parse(p.captures.find(c=>c.stage==='E1.7.4').text).target,identity:JSON.parse(p.captures.find(c=>c.stage==='E1.7.4').text).identity,sequence,previousReceiptSha256:previous});const text=JSON.stringify(raw);previous=digest(text);receipts.push({stage:phaseNames[key],text});}
+ const next=makeLifecycle(p.lifecycle.e1.policy,p.lifecycle.e1.observationSha256,{bootstrapPlan:p.lifecycle.plan.bootstrapPlan,observations:captureReceipts(receipts)});assert.equal(next.planSha256,planSha);assert.deepEqual(next.plan,plan);assert.notEqual(next.e5.kind,'PENDING');
+});
+
+test('G02: phase receipts require monotonic sequence, receipt chain, approved window and freshness',()=>{
+ const x=setup(),p=x.evidencePacket,rt=JSON.parse(p.captures.find(c=>c.stage==='E1.7.4').text);
+ const stale=phaseObservation(phaseNames.e5,p.lifecycle.e4After.policy,{sourceRevision:x.manifest.baselineSource,authorizationReference:'SYNTHETIC_NOT_APPROVAL',target:rt.target,identity:rt.identity,observedAt:'2000-01-01T00:00:00.000Z',windowStart:'1999-12-31T00:00:00.000Z',windowEnd:'2000-01-02T00:00:00.000Z'});
+ p.phaseCaptures=[{stage:phaseNames.e5,text:JSON.stringify(stale)}];assert.equal(evidenceEligibility(x.manifest,p).eligible,false);
+});
+
+test('G03: bootstrap projection preserves provider schema owners and unrelated ACL grantors',()=>{
+ const x=setup(),before=x.evidencePacket.lifecycle.e1.policy,ownerMap=new Map(before.context.schemas.map(s=>[s.name,{owner:s.owner,acl:canonicalSet(s.acl)}])),projected=x.evidencePacket.lifecycle.e6Expected.policy;
+ for(const s of projected.context.schemas.filter(s=>ownerMap.has(s.name))){assert.equal(s.owner,ownerMap.get(s.name).owner);assert.deepEqual(s.acl,ownerMap.get(s.name).acl);}
 });
