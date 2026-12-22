@@ -37,6 +37,19 @@ export async function protectedBytes(path,root=join(homedir(),'.config/wms-test'
  }
  return readFile(absolute);
 }
+// Historical completion is distinct from authorization for a new operation.
+export function checkPhaseCompletion(receipt,{approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage,actor,operator,previousCompletionSha256,previousCompletedAt,now=Date.now()}){
+ const approval=parseStrictJson(approvalBytes.toString('utf8'));
+ const completion=parseStrictJson(completionBytes.toString('utf8'));
+ const observed=Date.parse(receipt.observedAt);
+ if(!Number.isFinite(observed)||!Number.isFinite(now)||observed>now)fail();
+ checkOperationRecord(approval,{stage,source,manifestBytes,artifactBytes,now:observed});
+ fixedKeys(completion,['version','kind','stage','operationReference','approvalSha256','manifestSha256','artifactSha256','querySha256','source','project','actor','operator','startedAt','completedAt','outcome','previousCompletionSha256']);
+ if(completion.version!==1||completion.kind!=='OPERATION_COMPLETION'||completion.outcome!=='SUCCEEDED'||completion.stage!==stage||completion.source!==source||completion.project!==approval.project||completion.actor!==actor||completion.operator!==operator||approval.actor!==actor||approval.operator!==operator||completion.approvalSha256!==digest(approvalBytes)||completion.manifestSha256!==digest(manifestBytes)||completion.artifactSha256!==digest(artifactBytes)||completion.querySha256!==digest(queryBytes)||receipt.querySha256!==digest(queryBytes)||receipt.authorizationRecordSha256!==digest(approvalBytes)||receipt.operationRecordSha256!==digest(completionBytes)||receipt.authorizationReference!==approval.approvalReference||receipt.operationReference!==completion.operationReference||receipt.windowStart!==approval.startsAt||receipt.windowEnd!==approval.expiresAt||completion.previousCompletionSha256!==previousCompletionSha256||!instant(completion.startedAt)||!instant(completion.completedAt))fail();
+ const start=Date.parse(completion.startedAt),end=Date.parse(completion.completedAt);
+ if(start<Date.parse(approval.startsAt)||end>=Date.parse(approval.expiresAt)||start>end||end>observed||!Number.isFinite(Date.parse(previousCompletedAt))||start<Date.parse(previousCompletedAt))fail();
+ return {completedAt:completion.completedAt,completionSha256:digest(completionBytes),execution:'RECORDED_SUCCESS_NOT_PRIVILEGE_PROOF'};
+}
 export async function runGateCli(args,write=console.log){
  try{
   if(args.length===1&&args[0]==='--plan'){write(JSON.stringify({status:'PREPARED_NOT_AUTHORIZED',stages}));return 0;}

@@ -1,8 +1,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {checkOperationRecord,runGateCli,stages} from '../tools/test-operation-gates.mjs';
+import {checkOperationRecord,checkPhaseCompletion,runGateCli,stages} from '../tools/test-operation-gates.mjs';
 const digest=x=>createHash('sha256').update(x).digest('hex');
+test('historical completion binds approved window, real query, actor and predecessor; fixture only',()=>{
+ const {record,context}=fixture('E5');const approvalBytes=Buffer.from(JSON.stringify(record)),queryBytes=Buffer.from('SELECT current_user');
+ const completion={version:1,kind:'OPERATION_COMPLETION',stage:'E5',operationReference:'fixture completion',approvalSha256:digest(approvalBytes),manifestSha256:digest(context.manifestBytes),artifactSha256:digest(context.artifactBytes),querySha256:digest(queryBytes),source:context.source,project:record.project,actor:'fixture',operator:'fixture',startedAt:'2026-12-21T07:30:00Z',completedAt:'2026-12-21T07:31:00Z',outcome:'SUCCEEDED',previousCompletionSha256:'a'.repeat(64)};
+ const receipt={observedAt:'2026-12-21T08:00:00Z',querySha256:digest(queryBytes),authorizationRecordSha256:digest(approvalBytes),operationRecordSha256:'',authorizationReference:record.approvalReference,operationReference:completion.operationReference,windowStart:record.startsAt,windowEnd:record.expiresAt};
+ const run=(c=completion,r=receipt)=>{const completionBytes=Buffer.from(JSON.stringify(c));return checkPhaseCompletion({...r,operationRecordSha256:digest(completionBytes)},{...context,approvalBytes,completionBytes,queryBytes,actor:'fixture',operator:'fixture',previousCompletionSha256:'a'.repeat(64),previousCompletedAt:'2026-12-21T07:29:00Z',now:Date.parse('2027-01-01T00:00:00Z')});};
+ assert.equal(run().execution,'RECORDED_SUCCESS_NOT_PRIVILEGE_PROOF');
+ for(const change of [{actor:'other'},{source:'b'.repeat(40)},{project:'wrong'},{manifestSha256:'0'.repeat(64)},{querySha256:'0'.repeat(64)},{previousCompletionSha256:null},{kind:'APPROVAL'},{completedAt:'2026-12-21T09:01:00Z'}])assert.throws(()=>run({...completion,...change}),/Operation gate/);
+ assert.throws(()=>run(completion,{...receipt,observedAt:'2026-12-22T08:00:00Z'}),/Operation gate/);
+ assert.throws(()=>run(completion,{...receipt,querySha256:digest('phase-label')}),/Operation gate/);
+});
 function fixture(stage='E4'){
  const source='a'.repeat(40),now=Date.parse('2026-12-21T08:00:00Z');
  const manifestBytes=Buffer.from(JSON.stringify({status:'LOCAL_CANDIDATE_PENDING_REVIEW',review:{externalApprovalRequired:true,expiresAt:'2026-12-22T08:00:00Z'}})),artifactBytes=Buffer.from('local fixture, never a live approval');

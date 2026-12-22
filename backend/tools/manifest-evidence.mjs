@@ -6,6 +6,22 @@ import {policyQueryText} from './catalog-policy.mjs';
 import {snapshotFunction} from './h02-rehearsal.mjs';
 import {makeLifecycle,validateLifecycle,samePolicy} from './evidence-phases.mjs';
 import {validateCoverage,manifestDependencies} from './semantic-coverage.mjs';
+import {protectedBytes,checkPhaseCompletion} from './test-operation-gates.mjs';
+const protectedPhaseContexts=new WeakMap();
+export async function loadProtectedPhaseContext(packet,path){
+ const index=parseStrictJson((await protectedBytes(path)).toString('utf8'));
+ const contexts={};
+ for(const [phase,entry] of Object.entries(index)){
+  const context={...entry};
+  for(const key of ['approval','completion','manifest','artifact','query']){
+   const bytes=await protectedBytes(entry[key+'Path']);
+   need(digest(bytes)===entry[key+'Sha256'],'PROTECTED_PHASE_DIGEST');
+   context[key==='approval'?'approvalBytes':key==='completion'?'completionBytes':key+'Bytes']=bytes;
+  }
+  contexts[phase]=context;
+ }
+ protectedPhaseContexts.set(packet,contexts);
+}
 export const baselineSource=evidenceRevision;
 export const contextSections=['schemas','callers','roles','memberships','defaultPrivileges','effectivePrivileges','dependencies','sharedDependencies','storedOidPaths','dynamicPaths'];
 const need=(b,code)=>{if(!b)throw Error(code);};
@@ -57,6 +73,14 @@ export function evidenceEligibility(manifest,p={}, {purpose='REVIEW',now=Date.no
  const e1Policy=rt.raw.catalogPolicy;
  const phaseReceipts=captureReceipts(phaseCaptures);need(register.lifecycleSha256===lifecycle.planSha256&&b.lifecycleSha256===lifecycle.planSha256,'LIFECYCLE_BINDING');
  const phaseAuthority=p.phaseAuthority??null;
+ if(register.provenance==='AUTHORIZED_CAPTURE'){
+  const contexts=protectedPhaseContexts.get(p);
+  for(const capture of phaseReceipts){
+   const context=contexts?.[capture.stage];need(context,'PROTECTED_PHASE_CONTEXT_REQUIRED');
+   need(fingerprint(parseStrictJson(context.manifestBytes.toString('utf8'))).toString()===fingerprint(m),'PHASE_MANIFEST_BINDING');
+   checkPhaseCompletion(capture.raw,{...context,now:Date.now()});
+  }
+ }
  if(register.provenance==='AUTHORIZED_CAPTURE'){
   need(phaseAuthority&&typeof phaseAuthority==='object','PHASE_AUTHORITY_REQUIRED');
   fixedKeys(phaseAuthority,['E5_OBSERVED_AFTER','E6_OBSERVED_BOOTSTRAP','POSTCLEANUP_OBSERVED']);
