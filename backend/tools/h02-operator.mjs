@@ -4,8 +4,8 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {parseEnv} from 'node:util';
 import {protectedBytes,checkOperationRecord} from './test-operation-gates.mjs';
-import {parseStrictJson,fixedKeys} from './strict-json.mjs';
-import {validateManifest,verifyExpectedManifest,fingerprint} from './strict-manifest.mjs';
+import {parseStrictJson,fixedKeys,canonical} from './strict-json.mjs';
+import {validateManifest,verifyExpectedManifest,fingerprint,normalizeFunction} from './strict-manifest.mjs';
 import {rehearseH02} from './h02-rehearsal.mjs';
 const sourceRoot=fileURLToPath(new URL('../../',import.meta.url));
 export async function runH02Operator(args,{load=protectedBytes,connect,write=console.log,checkout=()=>({revision:execFileSync('git',['-C',sourceRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:execFileSync('git',['-C',sourceRoot,'status','--porcelain'],{encoding:'utf8'}).trim()})}={}){
@@ -24,13 +24,11 @@ export async function runH02Operator(args,{load=protectedBytes,connect,write=con
   fixedKeys(artifact,['version','operation','project','manifestCanonicalSha256','before','after']);
   if(artifact.version!==1||artifact.operation!=='H02_REVOKE_ROLLBACK_REHEARSAL_ONLY'||artifact.project!=='mvvrejbrsiqihxkgwmtd'||artifact.manifestCanonicalSha256!==fingerprint(manifest)||approval.actor!=='postgres')throw Error();
   verifyExpectedManifest(manifestBytes.toString(),artifact.manifestCanonicalSha256);
-  const ordered=x=>JSON.stringify(x);
-  const acl=x=>[...x].sort((a,b)=>ordered(a).localeCompare(ordered(b)));
   for(const [snapshot,fn] of [[artifact.before,manifest.h02.before],[artifact.after,manifest.h02.after]]){
-   if(!snapshot||snapshot.identity!=='public.rls_auto_enable()'||snapshot.owner!==fn.owner||snapshot.definition.replace(/\r\n/gu,'\n')!==fn.definition||ordered(snapshot.config)!==ordered(fn.configuration)||snapshot.securityDefiner!==fn.securityDefiner||ordered(acl(snapshot.acl))!==ordered(acl(fn.acl)))throw Error();
-   const events=manifest.events.map(e=>({name:e.name,event:e.event,enabled:e.enabled,tags:e.tags}));
-   const normalize=x=>x.map(e=>({...e,tags:[...e.tags].sort()})).sort((a,b)=>a.name.localeCompare(b.name));
-   if(ordered(normalize(snapshot.events))!==ordered(normalize(events)))throw Error();
+   const mapped={signature:snapshot.identity,owner:snapshot.owner,definition:snapshot.definition,configuration:snapshot.config,securityDefiner:snapshot.securityDefiner,...Object.fromEntries(['returnType','language','kind','volatility','parallel','leakproof','strict','returnsSet','cost','rows','support','rawAcl','acl'].map(k=>[k,snapshot[k]]))};
+   if(canonical(normalizeFunction(mapped))!==canonical(fn))throw Error();
+   const events=x=>x.map(e=>({...e,tags:[...e.tags].sort()})).sort((a,b)=>a.name.localeCompare(b.name));
+   if(canonical(events(snapshot.events))!==canonical(events(manifest.events)))throw Error();
   }
   const env=parseEnv(envBytes.toString());
   const u=new URL(env.WMS_TEST_DB_URL);

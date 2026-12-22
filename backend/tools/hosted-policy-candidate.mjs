@@ -1,18 +1,15 @@
 // Offline candidate only. Raw inventory DRIFT and CLI status remain untouched.
+import {evidenceEligibility} from './manifest-evidence.mjs';
 import {normalizeFunction,fingerprint,validateManifest,acl} from './strict-manifest.mjs';
 const signatures=Object.freeze(['auth.email()','auth.jwt()','auth.role()','auth.uid()']);
 /** Explicit reviewed digest is an external input, never inferred from observation. */
-export function classifyHelperExceptions({manifestText,expectedManifestSha256,functions,context,expectedContextSha256}) {
+export function classifyHelperExceptions({manifestText,expectedManifestSha256,functions,context,expectedContextSha256,evidencePacket}) {
  const denied=reason=>({status:'DRIFT',rawDriftRetained:true,exceptionAccepted:false,reason});
  try {
   const manifest=validateManifest(manifestText);
+  if(!evidenceEligibility(manifest,evidencePacket).eligible)return denied('SEMANTIC_EVIDENCE_REQUIRED');
   if(manifest.status==='INCOMPLETE'||fingerprint(manifest)!==expectedManifestSha256)return denied('MANIFEST_BINDING');
-  if(!context||fingerprint(context)!==expectedContextSha256)return denied('CONTEXT_BINDING');
-  // Context is independently observed and compared in full. Stored-OID, dynamic,
-  // namespace, default and inherited paths must be explicitly bounded by review.
-  const required=['roleGraph','schemaPrivileges','defaultPrivileges','dependencies','sharedDependencies','effectivePrivileges','storedOidPaths','dynamicPaths','reviewScope'];
-  if(Object.keys(context).sort().join('|')!==required.sort().join('|')||required.some(k=>!Array.isArray(context[k])))return denied('INCOMPLETE_CONTEXT');
-  if(context.reviewScope.length!==1||context.reviewScope[0]!=='BOUNDED_REVIEW_NOT_EXHAUSTIVE')return denied('UNBOUNDED_CLAIM');
+  if(!context||fingerprint(context)!==fingerprint(evidencePacket.context)||expectedContextSha256!==manifest.evidenceBinding.contextSha256)return denied('CONTEXT_BINDING');
   if(!Array.isArray(functions)||functions.length!==4)return denied('FUNCTION_SET');
   const actual=functions.map(normalizeFunction);
   if(new Set(actual.map(f=>f.signature)).size!==4||actual.some(f=>!signatures.includes(f.signature)))return denied('FUNCTION_SET');
@@ -33,7 +30,7 @@ export function candidateRolesSql(source,{policy='A',reviewedHelpers}){
  if(!['A','B'].includes(policy))throw Error('POLICY');
  const once=(text,anchor,replacement)=>{if(text.split(anchor).length!==2)throw Error('BASELINE_ANCHOR');return text.replace(anchor,replacement);};
  let sql=once(source,'BEGIN;','BEGIN;\n-- LOCAL_CANDIDATE_PENDING_REVIEW: exact helper bindings before role creation\n'+helperBindingSql(reviewedHelpers));
- sql=once(sql,'-- Existing role drift must fail closed, never silently preserve elevated owners.',`DO $namespace_binding$ BEGIN IF EXISTS(SELECT FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_namespace n WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner') AND n.nspname IN ('auth','public') AND (n.nspowner=r.oid OR pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE'))) THEN RAISE EXCEPTION 'Unsafe namespace authority'; END IF; END $namespace_binding$;\n-- Existing role drift must fail closed, never silently preserve elevated owners.`);
+ sql=once(sql,'-- Existing role drift must fail closed, never silently preserve elevated owners.',`DO $namespace_binding$ BEGIN IF EXISTS(SELECT FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_namespace n WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner') AND n.nspname IN ('auth','public') AND (n.nspowner=r.oid OR pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE') OR n.nspname='auth' AND pg_catalog.has_schema_privilege(r.oid,n.oid,'USAGE'))) THEN RAISE EXCEPTION 'Unsafe namespace authority'; END IF; END $namespace_binding$;\n-- Existing role drift must fail closed, never silently preserve elevated owners.`);
  const anchor="WHERE n.nspname IN ('public','auth') AND EXISTS(";
  sql=once(sql,anchor,"WHERE n.nspname IN ('public','auth') AND p.oid NOT IN ("+signatures.map(s=>`pg_catalog.to_regprocedure('${s}')`).join(',')+") AND EXISTS(");
  if(policy==='B'){

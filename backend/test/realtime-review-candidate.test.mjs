@@ -17,7 +17,7 @@ test('bounded supplemental source preserves read-only transaction and private ou
 import vm from 'node:vm';
 function guardRun({args=['node','collector','--owner-operator-scope-confirmed'], revision='wrong', node='24.24.0', errorCode}={}) {
  const logs=[];
- let code=readFileSync(source,'utf8').replace(/^import .*;\n/gm,'');
+ let code=readFileSync(source,'utf8').replace(/^import .*;\n/gm,'').replaceAll('import.meta.url',JSON.stringify(source.href));
  const context={process:{argv:args,versions:{node},env:{},umask(){},exitCode:0},userInfo:()=>({username:'anhnguyen'}),homedir:()=>'/protected',join:(...x)=>x.join('/'),execFileSync:()=>{if(errorCode) throw {code:errorCode,message:'SECRET'}; return revision;},console:{error:x=>logs.push(x),log:x=>logs.push(x)}};
  vm.createContext(context);
  return vm.runInContext("(async()=>{"+code+"})()",context).then(()=>({logs,exit:context.process.exitCode}));

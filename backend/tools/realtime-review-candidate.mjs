@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { homedir, userInfo } from 'node:os';
 import { join, resolve, relative, dirname } from 'node:path';
 import { parseEnv } from 'node:util';
+import { fileURLToPath } from 'node:url';
 
 const project = 'mvvrejbrsiqihxkgwmtd';
 const host = 'aws-1-ap-northeast-2.pooler.supabase.com';
@@ -35,6 +36,18 @@ async function main() {
   if (!dir.isDirectory() || (dir.mode & 0o077) !== 0 || dir.uid !== process.getuid()) fail('UNPROTECTED_EVIDENCE_DIRECTORY');
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || process.env.NODE_EXTRA_CA_CERTS !== ca || !protectedPath(ca).isFile()) fail('TLS_CONFIGURATION_INVALID');
   if (process.env.PGOPTIONS || process.env.PGSSLKEY || process.env.PGSSLCERT || process.env.PGSSLROOTCERT || process.env.PGSERVICE || process.env.WMS_TEST_MAINTENANCE_DB_URL) fail('UNEXPECTED_PG_ENVIRONMENT');
+  const scopePath=process.env.WMS_E17_SCOPE_RECORD;
+  if(!scopePath||!process.env.WMS_E17_SCOPE_RECORD_SHA256)fail('PROTECTED_SCOPE_RECORD_REQUIRED');
+  protectedPath(scopePath);
+  const scopeBytes=readFileSync(scopePath);
+  if(!/^[a-f0-9]{64}$/.test(process.env.WMS_E17_SCOPE_RECORD_SHA256)||createHash('sha256').update(scopeBytes).digest('hex')!==process.env.WMS_E17_SCOPE_RECORD_SHA256)fail('SCOPE_RECORD_REJECTED');
+  const scopeEnvelope=JSON.parse(scopeBytes.toString('utf8')),supportSources={};
+  for(const name of ['realtime-scope.mjs','strict-json.mjs']){
+    supportSources[name]=readFileSync(new URL(name,import.meta.url));
+    if(createHash('sha256').update(supportSources[name]).digest('hex')!==scopeEnvelope.supportSources?.[name])fail('SCOPE_RECORD_REJECTED');
+  }
+  const {verifyRealtimeScope}=await import('./realtime-scope.mjs');
+  const scopeBinding=verifyRealtimeScope(scopeBytes,{expectedRecordSha256:process.env.WMS_E17_SCOPE_RECORD_SHA256,collectorBytes:readFileSync(fileURLToPath(import.meta.url)),supportSources,sourceRevision:git('rev-parse','HEAD'),operator:userInfo().username});
   const envPath = process.env.WMS_TEST_ENV_FILE;
   if (!envPath) fail('CREDENTIAL_FILE_PATH_MISSING');
   const file = protectedPath(envPath);
@@ -161,7 +174,7 @@ async function main() {
     const snapshotConsistent=oldPrivileges.length>0 && eq(oldPrivileges,currentPrivileges) && oldSchemas.every(x=>eq(x,schemas.find(y=>y.schema_name===x.schema_name))) && rolePresence.filter(x=>x.role.startsWith('wms_')).every(x=>!x.present) && !schemas.some(x=>x.schema_name==='wms');
     const definition=routine.definition;
     const lexicalSignals={authHelperReferences:['uid','role','email','jwt'].filter(n=>new RegExp('\\bauth\\s*\\.\\s*"?'+n+'"?\\s*\\(','i').test(definition)),currentSettingText:/\bcurrent_setting\s*\(/i.test(definition),setConfigText:/\bset_config\s*\(/i.test(definition),dynamicExecuteText:/\bexecute\b/i.test(definition),roleSwitchText:/\bset\s+(?:local\s+|session\s+)?role\b|\breset\s+role\b/i.test(definition),searchPathText:/\bsearch_path\b/i.test(definition)};
-    evidence={captureFormat:'wms-e1-7-4-raw/v2',status:snapshotConsistent?'OBSERVED_NOT_APPROVED':'SNAPSHOT_CHANGED_REVIEW_REQUIRED',baselineSourceRevision:revision,observedAt:new Date().toISOString(),target:{project,host,port:5432,transport:'session-pooler',tlsPolicy:'verify-full',tlsAuthorized:true},identity,priorEvidence:priorSpecs.map(([path,sha256])=>({path,sha256})),originalTargetsMatched:true,snapshotConsistent,routine,definitionSha256:hash(definition),schemas,rolePresence,privileges,callerRoles,callerEdges,dependencies,sharedDependencies,attachments,lexicalSignals,limitations:['Only exact candidate definition captured; no additional routine bodies exported','No complete call graph, no function invocation, no runtime behavior proof','Absent WMS roles cannot be tested','Fresh comparisons limited to captured fields; not continuous snapshot'],mutations:'NONE',executionPathsCertified:false};
+    evidence={scopeBinding,captureFormat:'wms-e1-7-4-raw/v2',status:snapshotConsistent?'OBSERVED_NOT_APPROVED':'SNAPSHOT_CHANGED_REVIEW_REQUIRED',baselineSourceRevision:revision,observedAt:new Date().toISOString(),target:{project,host,port:5432,transport:'session-pooler',tlsPolicy:'verify-full',tlsAuthorized:true},identity,priorEvidence:priorSpecs.map(([path,sha256])=>({path,sha256})),originalTargetsMatched:true,snapshotConsistent,routine,definitionSha256:hash(definition),schemas,rolePresence,privileges,callerRoles,callerEdges,dependencies,sharedDependencies,attachments,lexicalSignals,limitations:['Only exact candidate definition captured; no additional routine bodies exported','No complete call graph, no function invocation, no runtime behavior proof','Absent WMS roles cannot be tested','Fresh comparisons limited to captured fields; not continuous snapshot'],mutations:'NONE',executionPathsCertified:false};
   } finally {
     try { if (transaction) await client.query('ROLLBACK'); }
     finally { if (connected) await client.end(); else await client.end().catch(() => {}); }

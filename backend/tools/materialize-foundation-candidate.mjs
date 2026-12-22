@@ -1,0 +1,37 @@
+// Deterministic unapplied candidate; no approval or deployment side effects.
+import {createHash} from 'node:crypto';
+import {candidateRolesSql} from './hosted-policy-candidate.mjs';
+import {newOnlyProvisioning} from './foundation-policy-candidate.mjs';
+export const baselineHashes=Object.freeze({roles:'9527f9f7d770ffd524a004a0d2ca18a6ad59f370b5feb8c6a8d9a1470d1f050e',helpers:'738d1ec39f57523adfe43763044faed1c4b785418046cc04a855b48f9a59a1ee',provisioning:'f4a165969ebc845fe88c21f0a6b85233460e2a6673d982c56909d283ed22b351',routines:'ea4ff37cfbe2fe0a5760838bcb318b8866de82fab302e3b383258510b5d14ed1'});
+export const sha256=value=>createHash('sha256').update(value,'utf8').digest('hex');
+export const effectiveDenySql=`DO $candidate_deny$ BEGIN IF EXISTS(SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace CROSS JOIN pg_catalog.pg_roles r WHERE n.nspname='public' AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner') AND pg_catalog.has_function_privilege(r.oid,p.oid,'EXECUTE')) THEN RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='Candidate effective EXECUTE drift'; END IF; END $candidate_deny$;`;
+// Low-level fixture renderer only. Reviewed entry point must verify manifest evidence.
+export function renderSyntheticFoundation({sources,policy='A',reviewedHelpers,guard}){
+ if(Object.keys(sources).sort().join('|')!=='helpers|provisioning|roles|routines')throw Error('SOURCE_SET');
+ for(const [key,digest] of Object.entries(baselineHashes))if(sha256(sources[key])!==digest)throw Error('BASELINE_HASH:'+key);
+ if(guard?.provenance!=='SYNTHETIC_LOCAL_NOT_RELEASE'||!guard.preflightSql?.trim()||!guard.postcleanupSql?.trim())throw Error('GUARD_REQUIRED');
+ let roles=candidateRolesSql(sources.roles,{policy,reviewedHelpers});
+ const broad='REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM wms_app_runtime;';
+ if(roles.split(broad).length!==2)throw Error('H05_ANCHOR');
+ roles=roles.replace(broad,effectiveDenySql).replace('BEGIN;','BEGIN;\n'+guard.preflightSql+'\n').replace(/COMMIT;\s*$/,effectiveDenySql+`\nALTER TABLE public.users ENABLE ROW LEVEL SECURITY; ALTER TABLE public.workshops ENABLE ROW LEVEL SECURITY; ALTER TABLE public.registrations ENABLE ROW LEVEL SECURITY; ALTER TABLE public.waiting_list ENABLE ROW LEVEL SECURITY;\nDO $rls$ BEGIN IF EXISTS(SELECT FROM pg_class WHERE oid IN ('public.users'::regclass,'public.workshops'::regclass,'public.registrations'::regclass,'public.waiting_list'::regclass) AND NOT relrowsecurity) THEN RAISE EXCEPTION 'RLS postcondition'; END IF; END $rls$;\nCOMMIT;\n`);
+ const sql={'010':roles,'020':sources.helpers,'030':newOnlyProvisioning(sources.provisioning),'040':sources.routines};
+ return {sql,postcleanupSql:guard.postcleanupSql,receipt:{version:'wms-foundation-materializer/v1',status:'LOCAL_CANDIDATE_PENDING_REVIEW',provenance:guard.provenance,policy,baselineHashes,sqlSha256:Object.fromEntries(Object.entries(sql).map(([k,v])=>[k,sha256(v)])),postcleanupSha256:sha256(guard.postcleanupSql),releaseAuthorized:false}};
+}
+
+import {validateManifest,verifyExpectedManifest,fingerprint} from './strict-manifest.mjs';
+import {evidenceEligibility} from './manifest-evidence.mjs';
+import {policyBindingSql} from './catalog-policy.mjs';
+import {snapshotFunction} from './h02-rehearsal.mjs';
+import {canonical} from './strict-json.mjs';
+export function materializeVerifiedFoundation({sources,manifestText,expectedManifestSha256,evidencePacket,policy='A',localFixture=false}){
+ const m=verifyExpectedManifest(manifestText,expectedManifestSha256);
+ const result=evidenceEligibility(m,evidencePacket);
+ if(!result.eligible||(!localFixture&&result.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))throw Error('EVIDENCE_GATE:'+result.reason);
+ if((policy==='B')!==(m.policies.h04==='B_LOCAL_CANDIDATE'))throw Error('POLICY_MISMATCH');
+ for(const fn of evidencePacket.prePolicy.functions){const expected=fn.identity==='public.rls_auto_enable()'?m.h02.after:m.functions.find(f=>f.signature===fn.identity);if(!expected||canonical(snapshotFunction(fn))!==canonical(expected))throw Error('FUNCTION_POLICY_MISMATCH');}
+ const reviewedHelpers=m.functions.filter(f=>f.signature.startsWith('auth.')).map(f=>({signature:f.signature,owner:f.owner,acl:f.acl,definitionSha256:sha256(f.definition)}));
+ const rendered=renderSyntheticFoundation({sources,policy,reviewedHelpers,guard:{provenance:'SYNTHETIC_LOCAL_NOT_RELEASE',preflightSql:policyBindingSql(evidencePacket.prePolicy),postcleanupSql:policyBindingSql(evidencePacket.postPolicy)}});
+ rendered.receipt.provenance=result.status==='ELIGIBLE_LOCAL_FIXTURE'?'SYNTHETIC_LOCAL_NOT_RELEASE':'VERIFIED_EVIDENCE_PENDING_OWNER_APPROVAL';
+ rendered.receipt.manifestSha256=fingerprint(m);rendered.receipt.registerSha256=evidencePacket.registerSha256;
+ return rendered;
+}

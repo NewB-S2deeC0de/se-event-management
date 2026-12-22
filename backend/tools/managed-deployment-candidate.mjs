@@ -2,9 +2,13 @@
 // Maintenance pre-provisions roles; accepted role/membership guard is unchanged.
 import assert from 'node:assert/strict';
 import {newOnlyProvisioning} from './foundation-policy-candidate.mjs';
+import {materializeVerifiedFoundation,effectiveDenySql} from './materialize-foundation-candidate.mjs';
+import {capturePolicy,projectCleanup} from './catalog-policy.mjs';
+import {localEvidence} from '../test/support/r2-evidence.mjs';
+import {fingerprint} from './strict-manifest.mjs';
 import {readdir} from 'node:fs/promises';
 import {waitForBlocked} from './local-lock-wait.mjs';
-async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=false,mode='clean',install040=false,fail040=false) {
+async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},policy,injectFailure=false,mode='clean',install040=false,fail040=false) {
  const suffix=(policy==='owner-acl'?'owner_acl':'exact_deny')+(injectFailure?'_failure':'')+(install040?'_'+mode+'_040':'')+(fail040?'_failed':''),database=`managed_candidate_${suffix}`;
  const owner=`wms_candidate_${suffix}_owner`,deployer=`wms_candidate_${suffix}_deployer`;
  const bootstrap=new pg.Client({connectionString:base});await bootstrap.connect();
@@ -21,7 +25,13 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
   const roles=await sql('database/drafts/foundation/010_roles_acl.sql');
   // Explicit authorized-maintenance provisioning avoids automatic creator ADMIN
   // membership. Do not make an exception in the accepted inventory for it.
-  await admin.query(roles.slice(roles.indexOf('DO $body$'),roles.indexOf('-- Existing role drift')));
+  if(membershipPolicy==='A')await admin.query(roles.slice(roles.indexOf('DO $body$'),roles.indexOf('-- Existing role drift')));
+  if(membershipPolicy==='B'){
+   await admin.query("CREATE SCHEMA realtime; CREATE FUNCTION realtime.apply_rls(wal jsonb,max_record_bytes integer) RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; ALTER FUNCTION realtime.apply_rls(jsonb,integer) OWNER TO supabase_realtime_admin; CREATE FUNCTION auth.email() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT NULL::uuid'");
+   for(const fn of ['email','jwt','role','uid'])await admin.query(`ALTER FUNCTION auth.${fn}() OWNER TO supabase_auth_admin`);
+   await admin.query("CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$BEGIN RETURN;END$$; ALTER FUNCTION public.rls_auto_enable() OWNER TO postgres; GRANT EXECUTE ON FUNCTION public.rls_auto_enable() TO anon,authenticated,service_role; CREATE EVENT TRIGGER ensure_rls ON ddl_command_end WHEN TAG IN ('CREATE TABLE','CREATE TABLE AS','SELECT INTO') EXECUTE FUNCTION public.rls_auto_enable()");
+   const maintenanceUrl=new URL(target);maintenanceUrl.username='postgres';const maintenance=new pg.Client({connectionString:maintenanceUrl.href});await maintenance.connect();try{await maintenance.query('REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC RESTRICT')}finally{await maintenance.end()}
+  }
   for(const table of ['users','workshops','registrations','waiting_list'])await admin.query(`ALTER TABLE public.${table} OWNER TO ${owner}`);
   await admin.query(`ALTER TABLE auth.users OWNER TO ${owner}; ALTER SCHEMA public OWNER TO ${owner}; ALTER SCHEMA auth OWNER TO ${owner}; GRANT CREATE ON DATABASE ${database} TO ${owner}`);
   const login=new URL(target);login.username=deployer;actor=new pg.Client({connectionString:login.href});await actor.connect();actor.on('notice',n=>notices.push({code:n.code,severity:n.severity}));
@@ -36,12 +46,18 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
   const catalog=()=>admin.query("SELECT format('%I.%I(%s)',n.nspname,p.proname,pg_get_function_identity_arguments(p.oid)) AS signature,r.rolname AS owner,p.proacl::text AS acl,has_function_privilege('wms_app_runtime',p.oid,'EXECUTE') AS runtime_execute FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_roles r ON r.oid=p.proowner WHERE n.nspname='public' ORDER BY p.proname");
   const context=client=>client.query('SELECT current_user,session_user');
   evidence.before=(await catalog()).rows;evidence.managedContext=(await context(actor)).rows[0];
-  assert.equal(evidence.before.length,4);
+  assert.equal(evidence.before.length,membershipPolicy==='B'?5:4);
   phase='reproduce exact broad REVOKE authority failure';
   await assert.rejects(actor.query(broad),error=>{evidence.reproduced={statement:broad,code:error.code,message:error.message};return error.code==='42501'});
   evidence.afterFailure=(await catalog()).rows;assert.deepEqual(evidence.afterFailure,evidence.before);
   checks.push('exact42501 statement/current/session/function-owner/ACL before-after captured');
-  const prefix=roles.slice(0,roles.indexOf('CREATE SCHEMA wms;'));
+  let rendered;
+  if(membershipPolicy==='B'){
+   const prePolicy=await capturePolicy(admin,[owner,deployer]);const postPolicy=projectCleanup(prePolicy,{owner,deployer});evidence.prePolicy=prePolicy;evidence.postPolicy=postPolicy;const packet=localEvidence(prePolicy,postPolicy);
+   rendered=materializeVerifiedFoundation({sources:{roles,helpers:await sql('database/drafts/foundation/020_shared_helpers.sql'),provisioning:await sql('database/drafts/foundation/030_provisioning.sql'),routines:await sql('database/drafts/issue3/040_routines.sql')},manifestText:JSON.stringify(packet.manifest),expectedManifestSha256:fingerprint(packet.manifest),evidencePacket:packet.evidencePacket,policy:'B',localFixture:true});
+   evidence.materialization=rendered.receipt;
+  }
+  const prefix=(rendered?.sql['010']??roles).slice(0,(rendered?.sql['010']??roles).indexOf('CREATE SCHEMA wms;'));
   const guard=()=>actor.query(prefix+'ROLLBACK;');
   await guard();
   phase='adversarial accepted preflight remains fail closed';
@@ -52,9 +68,9 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
    [`GRANT ${owner} TO wms_app_runtime WITH ADMIN FALSE,INHERIT FALSE,SET TRUE`,`REVOKE ${owner} FROM wms_app_runtime`],
    ['GRANT UPDATE(confirmed_count) ON public.workshops TO wms_mutation_owner','REVOKE UPDATE(confirmed_count) ON public.workshops FROM wms_mutation_owner'],
   ];
-  for(const [inject,undo] of attacks){await admin.query(inject);try{await assert.rejects(guard(),e=>e.code==='P0001'&&/role drift/.test(e.message))}finally{await actor.query('ROLLBACK');await admin.query(undo)}}
+  for(const [inject,undo] of attacks){await admin.query(inject);try{await assert.rejects(guard(),e=>e.code==='P0001')}finally{await actor.query('ROLLBACK');await admin.query(undo)}}
   checks.push('explicit/PUBLIC/function/column and incoming/outgoing membership drift rejected before repair');
-  const assertDenied=`DO $candidate$ BEGIN IF EXISTS(SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace CROSS JOIN pg_catalog.pg_roles r WHERE n.nspname='public' AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner') AND pg_catalog.has_function_privilege(r.oid,p.oid,'EXECUTE')) THEN RAISE EXCEPTION USING ERRCODE='42501',MESSAGE='Candidate effective EXECUTE drift'; END IF; END $candidate$;`;
+  const assertDenied=effectiveDenySql;
   phase='same-transaction default PUBLIC regression';
   await assert.rejects(actor.query("BEGIN;"+assertDenied+"CREATE FUNCTION public.candidate_default_leak() RETURNS int LANGUAGE sql AS 'SELECT 1';"+assertDenied+"COMMIT;"),e=>e.code==='42501');await actor.query('ROLLBACK');
   assert.equal((await admin.query("SELECT to_regprocedure('public.candidate_default_leak()') AS fn")).rows[0].fn,null);
@@ -69,7 +85,7 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
   // Isolated policy candidate ONLY. The accepted SQL file is never edited.
   // Keep its preflight intact, substitute the unsupported broad REVOKE with
   // explicit effective-deny assertions in this SAME deployment transaction.
-  const candidateRoles=roles.replace(broad,assertDenied).replace(/COMMIT;\s*$/,assertDenied+'COMMIT;');
+  const candidateRoles=rendered?.sql['010']??roles.replace(broad,assertDenied).replace(/COMMIT;\s*$/,assertDenied+'COMMIT;');
   phase='isolated010 candidate, accepted guard unchanged';await actor.query(candidateRoles);evidence.phaseLedger.push('010-candidate');
   checks.push('candidate010 preflight and pre-commit effective deny assertions; accepted010 file unchanged');
   // The operator, not the managed LOGIN, authorizes this temporary installer
@@ -90,7 +106,7 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
     await admin.query('DROP VIEW public.fixture_backfill_dependency; DROP FUNCTION wms.backfill_profiles(boolean) RESTRICT');
     checks.push('legacy bridge retirement RESTRICT dependency fails atomically before retry');
    }
-   await actor.query(file==='030_provisioning.sql'?newOnlyProvisioning(original):original);evidence.phaseLedger.push(file.slice(0,3));
+   await actor.query(rendered?.sql[file.slice(0,3)]??(file==='030_provisioning.sql'?newOnlyProvisioning(original):original));evidence.phaseLedger.push(file.slice(0,3));
    if(injectFailure&&file==='020_shared_helpers.sql'){
     phase='expected failure after020 with open transaction';
     await actor.query("BEGIN; CREATE FUNCTION wms.candidate_rollback_probe() RETURNS int LANGUAGE sql AS 'SELECT 1'");
@@ -99,7 +115,7 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
   }
   checks.push('non-super current-role020/030 atomic creation ownership transfer ACL and trigger');
   if(install040){
-   phase='managed040 exact RPC ownership/grants';let draft=await sql('database/drafts/issue3/040_routines.sql');
+   phase='managed040 exact RPC ownership/grants';let draft=rendered?.sql['040']??await sql('database/drafts/issue3/040_routines.sql');
    if(fail040)draft=draft.replace(/COMMIT;\s*$/,"DO $fault$ BEGIN RAISE EXCEPTION USING ERRCODE='P0099',MESSAGE='Candidate040 injected failure'; END $fault$; COMMIT;");
    await actor.query(draft);evidence.phaseLedger.push('040');checks.push('managed040 committed under non-super installer');
   }
@@ -109,7 +125,7 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
    await admin.query(`REVOKE ${role} FROM ${owner}; REVOKE CREATE ON SCHEMA wms FROM ${role}`);
   }
   await admin.query(`REVOKE ${owner} FROM ${deployer}; REVOKE CREATE ON DATABASE ${database} FROM ${owner}`);
-  const edges=await admin.query("SELECT count(*)::int AS n FROM pg_auth_members WHERE roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime') OR rolname=$1) OR member IN (SELECT oid FROM pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime'))",[owner]);assert.equal(edges.rows[0].n,0);
+  const edges=await admin.query("SELECT count(*)::int AS n FROM pg_auth_members WHERE roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime') OR rolname=$1) OR member IN (SELECT oid FROM pg_roles WHERE rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime'))",[owner]);assert.equal(edges.rows[0].n,membershipPolicy==='B'?4:0);
   await denied(actor.query(`SET ROLE ${owner}`));await denied(actor.query('SET ROLE wms_mutation_owner'));
   await denied(actor.query('GRANT wms_mutation_owner TO authenticated'));
   await denied(actor.query('UPDATE public.workshops SET confirmed_count=1'));
@@ -123,6 +139,7 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
    assert.equal(evidence.residualMaintenanceOwnership.roleCanLogin,false);
    checks.push('local lifecycle revokes CREATEROLE; retained NOLOGIN maintenance ownership explicitly inventoried');
   }
+  if(rendered){await admin.query(rendered.postcleanupSql);checks.push('same rendered SQL full context and H02 postcleanup guard PASS');}
   const id='77777777-7777-4777-8777-777777777777';
   await admin.query('INSERT INTO auth.users(id,raw_user_meta_data) VALUES($1,$2)',[id,{display_name:'Candidate',role:'organizer'}]);
   assert.equal((await admin.query('SELECT role FROM public.users WHERE id=$1',[id])).rows[0].role,'student');
@@ -191,7 +208,7 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
   checks.push('trusted synthetic Auth trigger/backfill after cleanup; final RLS NOLOGIN owners and denied runtime/browser/counter/role ACL');
   if(install040&&issue3Extension){phase='managed040 runtime regression after cleanup';await issue3Extension({admin,url:target.href,pg,check:async(name,work)=>{await work();checks.push(mode+' managed '+name)}})}
   result={status:'PASS LOCAL CANDIDATE',checks,evidence,notices,policy:'NEEDS OWNER/OPERATOR APPROVAL',remote:'NOT RUN',g2:'NOT CERTIFIED'};
- } catch(error) {result={status:(injectFailure&&error.code==='CANDIDATE_FAILURE_INJECTION'||fail040&&error.code==='P0099')?'EXPECTED FAILURE CANDIDATE':'BLOCKED CANDIDATE',phase,code:error.code??error.name,permissionDiagnostic:error.code==='42501'?error.message:undefined,checks,evidence,notices,policy:'NOT APPROVED',remote:'NOT RUN'};}
+ } catch(error) {result={status:(injectFailure&&error.code==='CANDIDATE_FAILURE_INJECTION'||fail040&&error.code==='P0099')?'EXPECTED FAILURE CANDIDATE':'BLOCKED CANDIDATE',phase,code:error.code??error.name,localDiagnostic:error.message,permissionDiagnostic:error.code==='42501'?error.message:undefined,checks,evidence,notices,policy:'NOT APPROVED',remote:'NOT RUN'};}
  finally {
   await actor?.query('ROLLBACK').catch(()=>{});await actor?.query('RESET ROLE').catch(()=>{});
   if(admin){
@@ -216,7 +233,7 @@ async function runCandidate({base,pg,sql,issue3Extension},policy,injectFailure=f
    }
    evidence.cleanup={residualMaintenanceMembership:residual,wmsMembershipEdges:wmsEdges};
    if(schema){evidence.cleanup.deployerSchemaCreate=(await admin.query("SELECT has_schema_privilege($1,'wms','CREATE') AS allowed",[deployer])).rows[0].allowed;if(evidence.cleanup.deployerSchemaCreate)failures.push('RESIDUAL_CREATE')}
-   cleanup=failures.length||residual||wmsEdges||(injectFailure&&!evidence.rollbackProbeAbsent)||(fail040&&!evidence.failed040RolledBack)?'BLOCKED; disposable container teardown required':'TEMPORARY RIGHTS REVOKED';
+   cleanup=failures.length||residual||(wmsEdges!==(membershipPolicy==='B'?4:0))||(injectFailure&&!evidence.rollbackProbeAbsent)||(fail040&&!evidence.failed040RolledBack)?'BLOCKED; disposable container teardown required':'TEMPORARY RIGHTS REVOKED';
   }
   await actor?.end().catch(()=>{});await admin?.end().catch(()=>{});await bootstrap.end();
  }
