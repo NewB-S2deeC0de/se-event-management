@@ -17,7 +17,7 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
  try {
   await bootstrap.query(`CREATE DATABASE ${database};`);
   await bootstrap.query(`CREATE ROLE ${owner} NOLOGIN NOINHERIT; CREATE ROLE ${deployer} LOGIN CREATEROLE NOINHERIT`);
-  const target=new URL(base);target.pathname='/'+database;admin=new pg.Client({connectionString:target.href});await admin.connect();
+  const target=new URL(base);target.pathname='/'+database;admin=new pg.Client({connectionString:target.href});await admin.connect();if(membershipPolicy==='B')await admin.query('SET search_path=pg_catalog');
   await admin.query("CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,raw_user_meta_data jsonb DEFAULT '{}'::jsonb)");
   if(mode==='clean')await admin.query(await sql('database/schema.sql'));
   else for(const file of (await readdir(new URL('../../supabase/migrations/',import.meta.url))).filter(x=>x.endsWith('.sql')).sort())await admin.query(await sql(`supabase/migrations/${file}`));
@@ -73,13 +73,15 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
   if(rendered){
    for(const [inject,undo] of [
     ['GRANT USAGE ON SCHEMA auth TO PUBLIC','REVOKE USAGE ON SCHEMA auth FROM PUBLIC'],
+    ["CREATE FUNCTION public.jsonb_build_object(text,jsonb,text,jsonb,text,jsonb,text,jsonb,text,jsonb,text,jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION USING ERRCODE='P0099',MESSAGE='Untrusted shadow invoked';END$$",'DROP FUNCTION public.jsonb_build_object(text,jsonb,text,jsonb,text,jsonb,text,jsonb,text,jsonb,text,jsonb)'],
+
     ['ALTER FUNCTION auth.uid() COST 234','ALTER FUNCTION auth.uid() COST 100'],
     ['ALTER FUNCTION auth.uid() PARALLEL SAFE','ALTER FUNCTION auth.uid() PARALLEL UNSAFE'],
     ["CREATE FUNCTION auth.extra_wrapper() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT auth.uid()'",'DROP FUNCTION auth.extra_wrapper()'],
     ["CREATE VIEW public.oid_wrapper AS SELECT auth.uid() AS id; GRANT SELECT ON public.oid_wrapper TO wms_app_runtime",'DROP VIEW public.oid_wrapper'],
     ['GRANT EXECUTE ON FUNCTION auth.uid() TO postgres','REVOKE EXECUTE ON FUNCTION auth.uid() FROM postgres'],
     [`ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} GRANT EXECUTE ON FUNCTIONS TO authenticated`,`ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} REVOKE EXECUTE ON FUNCTIONS FROM authenticated`]
-   ]){await admin.query('BEGIN');try{await admin.query(inject);await admin.query(`SET LOCAL ROLE ${owner}`);await assert.rejects(admin.query(prefix+'ROLLBACK;'),e=>e.code==='P0001')}finally{await admin.query('ROLLBACK')}}
+   ]){await admin.query('BEGIN');try{await admin.query(inject);await admin.query(`SET LOCAL ROLE ${owner}`);await admin.query('SET LOCAL search_path=public,pg_catalog');await assert.rejects(admin.query(prefix+'ROLLBACK;'),e=>e.code==='P0001')}finally{await admin.query('ROLLBACK')}}
    checks.push('bound SQL negatives: PUBLIC Auth USAGE, cost/parallel, wrapper/stored-OID, ACL and creator defaults reject before commit');
   }
 
