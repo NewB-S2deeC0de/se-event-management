@@ -1,0 +1,2965 @@
+{
+  "provenance": "SYNTHETIC_DISPOSABLE_PG17_NOT_HOSTED",
+  "pre": {
+    "actors": [
+      "wms_candidate_exact_deny_clean_040_deployer",
+      "wms_candidate_exact_deny_clean_040_owner"
+    ],
+    "context": {
+      "roles": [
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": false,
+          "name": "wms_candidate_exact_deny_clean_040_owner",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": false,
+          "name": "wms_mutation_owner",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": false,
+          "name": "wms_provision_owner",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": false,
+          "name": "wms_read_owner",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": true,
+          "name": "wms_app_runtime",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "anon",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "authenticated",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "authenticator",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "dashboard_user",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "service_role",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "supabase_auth_admin",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "supabase_realtime_admin",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": true,
+          "inherit": false,
+          "login": true,
+          "name": "postgres",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": true,
+          "inherit": false,
+          "login": true,
+          "name": "wms_candidate_exact_deny_clean_040_deployer",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": true,
+          "config": null,
+          "createDb": true,
+          "createRole": true,
+          "inherit": true,
+          "login": true,
+          "name": "supabase_admin",
+          "replication": true,
+          "super": true
+        }
+      ],
+      "schemas": [
+        {
+          "acl": [
+            {
+              "grantable": false,
+              "grantee": "PUBLIC",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_candidate_exact_deny_clean_040_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "CREATE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_candidate_exact_deny_clean_040_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            }
+          ],
+          "name": "public",
+          "owner": "wms_candidate_exact_deny_clean_040_owner"
+        },
+        {
+          "acl": [
+            {
+              "grantable": false,
+              "grantee": "supabase_admin",
+              "grantor": "supabase_admin",
+              "privilege": "CREATE"
+            },
+            {
+              "grantable": false,
+              "grantee": "supabase_admin",
+              "grantor": "supabase_admin",
+              "privilege": "USAGE"
+            }
+          ],
+          "name": "realtime",
+          "owner": "supabase_admin"
+        },
+        {
+          "acl": [
+            {
+              "grantable": false,
+              "grantee": "wms_candidate_exact_deny_clean_040_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "CREATE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_candidate_exact_deny_clean_040_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            }
+          ],
+          "name": "auth",
+          "owner": "wms_candidate_exact_deny_clean_040_owner"
+        }
+      ],
+      "memberships": [
+        {
+          "admin": false,
+          "grantor": "supabase_admin",
+          "inherit": false,
+          "member": "wms_candidate_exact_deny_clean_040_deployer",
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "set": true
+        },
+        {
+          "admin": true,
+          "grantor": "supabase_admin",
+          "inherit": false,
+          "member": "postgres",
+          "role": "wms_app_runtime",
+          "set": false
+        },
+        {
+          "admin": true,
+          "grantor": "supabase_admin",
+          "inherit": false,
+          "member": "postgres",
+          "role": "wms_mutation_owner",
+          "set": false
+        },
+        {
+          "admin": true,
+          "grantor": "supabase_admin",
+          "inherit": false,
+          "member": "postgres",
+          "role": "wms_provision_owner",
+          "set": false
+        },
+        {
+          "admin": true,
+          "grantor": "supabase_admin",
+          "inherit": false,
+          "member": "postgres",
+          "role": "wms_read_owner",
+          "set": false
+        }
+      ],
+      "schemaPrivileges": [
+        {
+          "create": false,
+          "role": "anon",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "anon",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "anon",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "authenticated",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "authenticated",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "authenticated",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "authenticator",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "authenticator",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "authenticator",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "dashboard_user",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "dashboard_user",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "dashboard_user",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "postgres",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "postgres",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "postgres",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "service_role",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "service_role",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "service_role",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "supabase_auth_admin",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "supabase_auth_admin",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "supabase_auth_admin",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "supabase_realtime_admin",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "supabase_realtime_admin",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "supabase_realtime_admin",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_app_runtime",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_app_runtime",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_app_runtime",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_mutation_owner",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_mutation_owner",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_mutation_owner",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_provision_owner",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_provision_owner",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_provision_owner",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_read_owner",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_read_owner",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_read_owner",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": true,
+          "role": "supabase_admin",
+          "schema": "auth",
+          "usage": true
+        },
+        {
+          "create": true,
+          "role": "supabase_admin",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": true,
+          "role": "supabase_admin",
+          "schema": "realtime",
+          "usage": true
+        },
+        {
+          "create": true,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "schema": "auth",
+          "usage": true
+        },
+        {
+          "create": true,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "schema": "public",
+          "usage": true
+        }
+      ],
+      "defaultPrivileges": [],
+      "effectivePrivileges": [
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "supabase_auth_admin",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_auth_admin",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "postgres",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_auth_admin",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_auth_admin",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_auth_admin",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_auth_admin",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_realtime_admin",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        }
+      ]
+    },
+    "functions": [
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_auth_admin",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION auth.email()\n RETURNS text\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::text$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function auth.email()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema auth",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "auth.email()",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_auth_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "text",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_auth_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_auth_admin",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION auth.jwt()\n RETURNS jsonb\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::jsonb$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function auth.jwt()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema auth",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "auth.jwt()",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_auth_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "jsonb",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_auth_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_auth_admin",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION auth.role()\n RETURNS text\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::text$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function auth.role()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema auth",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "auth.role()",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_auth_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "text",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_auth_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_auth_admin",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION auth.uid()\n RETURNS uuid\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::uuid$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function auth.uid()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema auth",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "auth.uid()",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_auth_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "uuid",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_auth_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_realtime_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_realtime_admin",
+            "grantor": "supabase_realtime_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION realtime.apply_rls(wal jsonb, max_record_bytes integer)\n RETURNS jsonb\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::jsonb$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function realtime.apply_rls(jsonb,integer)",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema realtime",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "realtime.apply_rls(wal jsonb, max_record_bytes integer)",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_realtime_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "jsonb",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_realtime_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "anon",
+            "grantor": "postgres",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "authenticated",
+            "grantor": "postgres",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "postgres",
+            "grantor": "postgres",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "service_role",
+            "grantor": "postgres",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": [
+          "search_path=pg_catalog"
+        ],
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION public.rls_auto_enable()\n RETURNS event_trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'pg_catalog'\nAS $function$BEGIN RETURN;END$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_event_trigger",
+            "identity": "event trigger ensure_rls",
+            "referencedClass": "pg_proc",
+            "referencedIdentity": "function rls_auto_enable()",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          },
+          {
+            "class": "pg_proc",
+            "identity": "function rls_auto_enable()",
+            "referencedClass": "pg_language",
+            "referencedIdentity": "language plpgsql",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          },
+          {
+            "class": "pg_proc",
+            "identity": "function rls_auto_enable()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema public",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [
+          {
+            "enabled": "O",
+            "event": "ddl_command_end",
+            "name": "ensure_rls",
+            "owner": "supabase_admin",
+            "signature": "public.rls_auto_enable()",
+            "tags": [
+              "CREATE TABLE AS",
+              "CREATE TABLE",
+              "SELECT INTO"
+            ]
+          }
+        ],
+        "identity": "public.rls_auto_enable()",
+        "kind": "f",
+        "language": "plpgsql",
+        "leakproof": false,
+        "owner": "postgres",
+        "parallel": "u",
+        "rawAcl": [
+          "anon=X/postgres",
+          "authenticated=X/postgres",
+          "postgres=X/postgres",
+          "service_role=X/postgres"
+        ],
+        "returnType": "event_trigger",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": true,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "anon",
+            "type": "a"
+          },
+          {
+            "class": "pg_authid",
+            "role": "authenticated",
+            "type": "a"
+          },
+          {
+            "class": "pg_authid",
+            "role": "postgres",
+            "type": "o"
+          },
+          {
+            "class": "pg_authid",
+            "role": "service_role",
+            "type": "a"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "v"
+      }
+    ]
+  },
+  "post": {
+    "actors": [
+      "wms_candidate_exact_deny_clean_040_deployer",
+      "wms_candidate_exact_deny_clean_040_owner"
+    ],
+    "context": {
+      "roles": [
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": false,
+          "name": "wms_candidate_exact_deny_clean_040_owner",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": false,
+          "name": "wms_mutation_owner",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": false,
+          "name": "wms_provision_owner",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": false,
+          "name": "wms_read_owner",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": true,
+          "name": "wms_app_runtime",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": false,
+          "login": true,
+          "name": "wms_candidate_exact_deny_clean_040_deployer",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "anon",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "authenticated",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "authenticator",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "dashboard_user",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "service_role",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "supabase_auth_admin",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": false,
+          "inherit": true,
+          "login": false,
+          "name": "supabase_realtime_admin",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": false,
+          "config": null,
+          "createDb": false,
+          "createRole": true,
+          "inherit": false,
+          "login": true,
+          "name": "postgres",
+          "replication": false,
+          "super": false
+        },
+        {
+          "bypass": true,
+          "config": null,
+          "createDb": true,
+          "createRole": true,
+          "inherit": true,
+          "login": true,
+          "name": "supabase_admin",
+          "replication": true,
+          "super": true
+        }
+      ],
+      "schemas": [
+        {
+          "acl": [
+            {
+              "grantable": false,
+              "grantee": "PUBLIC",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_app_runtime",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_candidate_exact_deny_clean_040_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "CREATE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_candidate_exact_deny_clean_040_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_mutation_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_provision_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_read_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            }
+          ],
+          "name": "public",
+          "owner": "wms_candidate_exact_deny_clean_040_owner"
+        },
+        {
+          "acl": [
+            {
+              "grantable": false,
+              "grantee": "supabase_admin",
+              "grantor": "supabase_admin",
+              "privilege": "CREATE"
+            },
+            {
+              "grantable": false,
+              "grantee": "supabase_admin",
+              "grantor": "supabase_admin",
+              "privilege": "USAGE"
+            }
+          ],
+          "name": "realtime",
+          "owner": "supabase_admin"
+        },
+        {
+          "acl": [
+            {
+              "grantable": false,
+              "grantee": "wms_candidate_exact_deny_clean_040_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "CREATE"
+            },
+            {
+              "grantable": false,
+              "grantee": "wms_candidate_exact_deny_clean_040_owner",
+              "grantor": "wms_candidate_exact_deny_clean_040_owner",
+              "privilege": "USAGE"
+            }
+          ],
+          "name": "auth",
+          "owner": "wms_candidate_exact_deny_clean_040_owner"
+        }
+      ],
+      "memberships": [
+        {
+          "admin": true,
+          "grantor": "supabase_admin",
+          "inherit": false,
+          "member": "postgres",
+          "role": "wms_app_runtime",
+          "set": false
+        },
+        {
+          "admin": true,
+          "grantor": "supabase_admin",
+          "inherit": false,
+          "member": "postgres",
+          "role": "wms_mutation_owner",
+          "set": false
+        },
+        {
+          "admin": true,
+          "grantor": "supabase_admin",
+          "inherit": false,
+          "member": "postgres",
+          "role": "wms_provision_owner",
+          "set": false
+        },
+        {
+          "admin": true,
+          "grantor": "supabase_admin",
+          "inherit": false,
+          "member": "postgres",
+          "role": "wms_read_owner",
+          "set": false
+        }
+      ],
+      "schemaPrivileges": [
+        {
+          "create": false,
+          "role": "anon",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "anon",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "anon",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "authenticated",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "authenticated",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "authenticated",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "authenticator",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "authenticator",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "authenticator",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "dashboard_user",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "dashboard_user",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "dashboard_user",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "postgres",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "postgres",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "postgres",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "service_role",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "service_role",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "service_role",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "supabase_auth_admin",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "supabase_auth_admin",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "supabase_auth_admin",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "supabase_realtime_admin",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "supabase_realtime_admin",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "supabase_realtime_admin",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_app_runtime",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_app_runtime",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_app_runtime",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_mutation_owner",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_mutation_owner",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_mutation_owner",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_provision_owner",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_provision_owner",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_provision_owner",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_read_owner",
+          "schema": "auth",
+          "usage": false
+        },
+        {
+          "create": false,
+          "role": "wms_read_owner",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": false,
+          "role": "wms_read_owner",
+          "schema": "realtime",
+          "usage": false
+        },
+        {
+          "create": true,
+          "role": "supabase_admin",
+          "schema": "auth",
+          "usage": true
+        },
+        {
+          "create": true,
+          "role": "supabase_admin",
+          "schema": "public",
+          "usage": true
+        },
+        {
+          "create": true,
+          "role": "supabase_admin",
+          "schema": "realtime",
+          "usage": true
+        },
+        {
+          "create": true,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "schema": "auth",
+          "usage": true
+        },
+        {
+          "create": true,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "schema": "public",
+          "usage": true
+        }
+      ],
+      "defaultPrivileges": [],
+      "effectivePrivileges": [
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "supabase_auth_admin",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": false,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "anon",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticated",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "authenticator",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "dashboard_user",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "postgres",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "service_role",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_auth_admin",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "supabase_realtime_admin",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_app_runtime",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_deployer",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_candidate_exact_deny_clean_040_owner",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_mutation_owner",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_provision_owner",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": false,
+          "role": "wms_read_owner",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "postgres",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "public.rls_auto_enable()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_admin",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_auth_admin",
+          "signature": "auth.email()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_auth_admin",
+          "signature": "auth.jwt()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_auth_admin",
+          "signature": "auth.role()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_auth_admin",
+          "signature": "auth.uid()"
+        },
+        {
+          "execute": true,
+          "grantable": true,
+          "role": "supabase_realtime_admin",
+          "signature": "realtime.apply_rls(wal jsonb, max_record_bytes integer)"
+        }
+      ]
+    },
+    "functions": [
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_auth_admin",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION auth.email()\n RETURNS text\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::text$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function auth.email()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema auth",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "auth.email()",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_auth_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "text",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_auth_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_auth_admin",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION auth.jwt()\n RETURNS jsonb\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::jsonb$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function auth.jwt()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema auth",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "auth.jwt()",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_auth_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "jsonb",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_auth_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_auth_admin",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION auth.role()\n RETURNS text\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::text$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function auth.role()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema auth",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "auth.role()",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_auth_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "text",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_auth_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_auth_admin",
+            "grantor": "supabase_auth_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION auth.uid()\n RETURNS uuid\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::uuid$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function auth.uid()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema auth",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "auth.uid()",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_auth_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "uuid",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_auth_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "PUBLIC",
+            "grantor": "supabase_realtime_admin",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "supabase_realtime_admin",
+            "grantor": "supabase_realtime_admin",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": null,
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION realtime.apply_rls(wal jsonb, max_record_bytes integer)\n RETURNS jsonb\n LANGUAGE sql\n STABLE\nAS $function$SELECT NULL::jsonb$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_proc",
+            "identity": "function realtime.apply_rls(jsonb,integer)",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema realtime",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [],
+        "identity": "realtime.apply_rls(wal jsonb, max_record_bytes integer)",
+        "kind": "f",
+        "language": "sql",
+        "leakproof": false,
+        "owner": "supabase_realtime_admin",
+        "parallel": "u",
+        "rawAcl": null,
+        "returnType": "jsonb",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": false,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "supabase_realtime_admin",
+            "type": "o"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "s"
+      },
+      {
+        "acl": [
+          {
+            "grantable": false,
+            "grantee": "anon",
+            "grantor": "postgres",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "authenticated",
+            "grantor": "postgres",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "postgres",
+            "grantor": "postgres",
+            "privilege": "EXECUTE"
+          },
+          {
+            "grantable": false,
+            "grantee": "service_role",
+            "grantor": "postgres",
+            "privilege": "EXECUTE"
+          }
+        ],
+        "config": [
+          "search_path=pg_catalog"
+        ],
+        "cost": 100,
+        "definition": "CREATE OR REPLACE FUNCTION public.rls_auto_enable()\n RETURNS event_trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'pg_catalog'\nAS $function$BEGIN RETURN;END$function$\n",
+        "dependencies": [
+          {
+            "class": "pg_event_trigger",
+            "identity": "event trigger ensure_rls",
+            "referencedClass": "pg_proc",
+            "referencedIdentity": "function rls_auto_enable()",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          },
+          {
+            "class": "pg_proc",
+            "identity": "function rls_auto_enable()",
+            "referencedClass": "pg_language",
+            "referencedIdentity": "language plpgsql",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          },
+          {
+            "class": "pg_proc",
+            "identity": "function rls_auto_enable()",
+            "referencedClass": "pg_namespace",
+            "referencedIdentity": "schema public",
+            "referencedSubid": 0,
+            "subid": 0,
+            "type": "n"
+          }
+        ],
+        "events": [
+          {
+            "enabled": "O",
+            "event": "ddl_command_end",
+            "name": "ensure_rls",
+            "owner": "supabase_admin",
+            "signature": "public.rls_auto_enable()",
+            "tags": [
+              "CREATE TABLE AS",
+              "CREATE TABLE",
+              "SELECT INTO"
+            ]
+          }
+        ],
+        "identity": "public.rls_auto_enable()",
+        "kind": "f",
+        "language": "plpgsql",
+        "leakproof": false,
+        "owner": "postgres",
+        "parallel": "u",
+        "rawAcl": [
+          "anon=X/postgres",
+          "authenticated=X/postgres",
+          "postgres=X/postgres",
+          "service_role=X/postgres"
+        ],
+        "returnType": "event_trigger",
+        "returnsSet": false,
+        "rows": 0,
+        "securityDefiner": true,
+        "sharedDependencies": [
+          {
+            "class": "pg_authid",
+            "role": "anon",
+            "type": "a"
+          },
+          {
+            "class": "pg_authid",
+            "role": "authenticated",
+            "type": "a"
+          },
+          {
+            "class": "pg_authid",
+            "role": "postgres",
+            "type": "o"
+          },
+          {
+            "class": "pg_authid",
+            "role": "service_role",
+            "type": "a"
+          }
+        ],
+        "strict": false,
+        "support": null,
+        "volatility": "v"
+      }
+    ]
+  }
+}

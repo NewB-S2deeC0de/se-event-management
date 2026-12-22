@@ -73,3 +73,47 @@ Existing managed harness now prepares local Exact-deny040 lifecycle on clean/upg
 Inventory includes relation kinds r/p/v/m/f/S with table/column vs sequence privilege predicates, WMS role ownership/ACL/initial-ACL pg_shdepend dependencies in current/shared database scope (including objects outside business schemas), role presence/absence and PUBLIC effects on future WMS roles. Catalog visibility failure or unsupported/incomplete collection is insufficient, never a clean inventory. Existing-role effective privileges and named-role dependencies are preinstall invariants; explicit anon/authenticated effective business-table/column/sequence and private-routine rights are separately labeled FINAL_BROWSER_DENY. Legitimate Auth/browser service privileges are observed without a blanket deny. Default ACL risks are reported separately as future-object risks; privileged operations/hosted authority remain unverified.
 
 CLI prints structured JSON and exits0 **only** for complete ELIGIBLE_FOR_POLICY_REVIEW evidence. DRIFT, BLOCKED_TARGET, INSUFFICIENT_AUTHORITY, incomplete/unknown status and unexpected failure exit2. Exit0 is advisory evidence capture, not deployment authorization: review target, exact object/role/privilege/grantor/dependency and concrete operator authority separately. No automatic ACL repair or Owner-ACL fallback. Remote remains BLOCKED_TARGET; actual operator inputs are required before any hosted connection.
+
+
+<a id="issue3-completion-candidate"></a>
+
+## Issue #3 completion candidate — 21/12/2026
+
+This section supersedes historical BLOCKED_TARGET statements above: the bounded isolated TEST target is pinned to `mvvrejbrsiqihxkgwmtd`, PG17.12, postgres/session pooler5432/verify-full. It does not establish authority. The user reports joint local agreement with Trang; final owner review, exact E2 manifest approval and separate E4–E7 operation records remain required. #26/#28 remain Draft. No push, merge, activation or Issue closure is authorized.
+
+1. Reconcile [E1.7 delta](review/E1_7_DELTA.md), review the new collector source/hash and grant private reviewer access. Run only from clean pinned evidence checkout, preserving old captures. Actual Realtime evidence must enter a new immutable v2 manifest; no synthetic function fixture is acceptable as provider evidence.
+2. Validate raw JSON with `validateManifest`, bind external canonical digest with `verifyExpectedManifest`, review bounded call paths, H01 exact exceptions, H03 Auth rollback and H04-B threat model. Current draft remains INCOMPLETE until actual capture. A remains binding until B is explicitly approved.
+3. Prepare exact source/build attestation and operation-specific protected records. `node backend/tools/test-operation-gates.mjs --plan` is offline. References in a record are externally attested inputs, not authority proven by the checker. No partial H02 remediation before later bootstrap/rollback/recovery gates are resolved.
+4. [H02 rehearsal](review/H02_REHEARSAL.md) provides a runnable adapter: default offline, exact protected target/manifest/snapshots, separate rehearsal authorization, BEGIN/REVOKE/restore/ROLLBACK, no COMMIT. The helper is not an E4 deployment mechanism. E5 must independently recompute actual effective/shared dependencies against the expected ACL delta.
+5. Review NEW-only candidate and [operator backfill SQL](../foundation/candidate/). `backfill-count.sql` is read-only and rolls back; `backfill-insert.sql` never auto-commits. Temporary normalization-helper EXECUTE belongs only to the specifically approved operator and must be removed. Preserve trusted role and idempotency; do not restore the retired privileged bridge. Actual committed Auth trigger requires a separately proven rollback actor before installation.
+6. Rehearse local010→040 and H04-B harnesses. The bootstrap fixture superuser is not evidence that Supabase exposes that actor. Record actual M/B/D/O/Auth rollback/custodian actions and compensation before E6, then separately approve E7 fixtures, bucket/provider restoration, session drain/old-secret rejection/recovery, cancellation and actual #3 runtime checks using existing runtime/readiness tools.
+
+The completion review packet contains the consolidated remaining actor/approval list. No real credentials, provider definitions, fixture approvals or verification flags are bundled. No live E4–E7 operation is implied by local success.
+
+## Completion review R2 delta (F01–F05)
+
+Use `materializeVerifiedFoundation` rather than composing the old helper/B/managed substitutions separately. Input is the four pinned accepted sources, explicit A/B policy, immutable reviewed manifest digest and verified evidence packet. Output has SQL010/020/030/040, postcleanup SQL and deterministic artifact hashes; it never connects or approves deployment. Actual context absent/UNKNOWN blocks reviewed materialization. Keep A binding until external policy approval; `localFixture:true` is only for disposable test code and produces SYNTHETIC_LOCAL_NOT_RELEASE.
+
+Local reproducible commands (Node24.24.0, disposable pinned Docker only):
+```sh
+node backend/tools/local-unified-candidate.mjs
+node backend/tools/local-h02-rehearsal.mjs
+```
+The first runs full clean/historical B installation under restricted installer actors, bound guard negatives, failed040 compensation, existing RPC/lock/signup/backfill coverage and surviving credential rotation. The second owns its fixture cluster, uses actual PG17 snapshotSql/adapter and verifies savepoint/final rollback; its transport/record seam is explicitly synthetic, not actual TLS or approval evidence.
+
+The protected H02 artifact now includes `evidencePacket`, with base64 source/scope bytes and externally referenced register hash (`encodeEvidencePacket`/`decodeEvidencePacket`). Production adapter verifies semantic evidence before connection, as well as exact raw manifest/artifact digests and full H02 function/event/dependency snapshots. Old structurally valid packets without evidence are blocked. No COMMIT option exists. Postcommit compensation and supported authority remain separate gates.
+
+E1.7.4 additionally requires `WMS_E17_SCOPE_RECORD` and independently reviewed `WMS_E17_SCOPE_RECORD_SHA256`. The protected scope schema is in realtime-scope.mjs: exact source/support hashes, pinned evidence revision, target, scope/restrictions, designated reviewer/access references and expiry. CLI scope flag alone is insufficient. Support bytes are verified before import; supplemental catalog-policy capture is within the same read-only transaction, fixed six functions/schema/caller closure, without user data or arbitrary bodies. Review the new source hashes before authorization; old digests/old preinstall-catalog approval cannot be reused. Never generate a record and treat its own hash as owner authorization.
+
+Filesystem-only reviewed artifact preparation (no DB connection):
+```sh
+node backend/tools/prepare-foundation-candidate.mjs
+node backend/tools/prepare-foundation-candidate.mjs --prepare MANIFEST EXTERNAL_MANIFEST_SHA PACKET EXTERNAL_PACKET_RAW_SHA EXTERNAL_REGISTER_SHA NEW_PROTECTED_OUTPUT_DIR
+```
+All inputs/output must be owner-only under the protected evidence root. Supply
+independently reviewed digests, not values derived as approval from untrusted
+inputs. Default preparation rejects synthetic packets, missing/UNKNOWN context
+and mismatched source/scope. Output is still pending external owner approval;
+no SQL is executed, no existing artifact is overwritten. New collector records
+must hash the full supportSourceNames set in realtime-scope.mjs. The bounded
+recursive caller query includes authenticator and relevant inherited roles.

@@ -1,0 +1,2 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {doBlock} from '../tools/sql-quote.mjs';
+test('DO delimiter is deterministic and absent from embedded catalog text',()=>{const body="BEGIN PERFORM '$guard$ $context$ $wms_block_0$ $wms_block_1$'; END";const a=doBlock(body);assert.equal(a,doBlock(body));assert.ok(a.startsWith('DO $wms_block_2$'));assert.ok(a.includes(body));});

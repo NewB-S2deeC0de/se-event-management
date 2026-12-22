@@ -232,6 +232,8 @@ try{
  for(let i=0;i<100;i++){try{admin=new pg.Client({connectionString:base});await admin.connect();break}catch{await admin?.end().catch(()=>{});admin=undefined;await new Promise(r=>setTimeout(r,100))}}
  assert.ok(admin,'local PostgreSQL startup');startupAdmin=admin;
  const version=(await admin.query('SHOW server_version')).rows[0].server_version;
+ if(process.argv.includes('--managed-candidate'))await (await import('./hosted-event-local.mjs')).runHostedEventLocal(admin,check);
+ if(process.argv.includes('--managed-candidate'))await (await import('./local-helper-binding.mjs')).localHelperBinding(admin,check);
  await admin.query('CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN');
  await check('D26-01 actual local non-super CREATEROLE automatic membership conflicts with strict draft inventory',async()=>{
   await admin.query('CREATE ROLE wms_managed_creator LOGIN CREATEROLE NOINHERIT');

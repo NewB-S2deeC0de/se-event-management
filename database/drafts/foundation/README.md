@@ -78,3 +78,70 @@ Current execution gate: selected Exact-deny procedure is not promoted by policy 
 
 
 DEC-04 implementation delta is owned by #28 (API/shared TS/SQL/tests atomically); previous finer-fraction/policy discussion is historical, not permission to accept input precision beyond6. The optional managed harness hook supports clean/historical-upgrade040 on #28, failed040 transaction rollback/committed-phase ledger, local CREATEROLE revocation and explicit retained NOLOGIN maintenance schema/table ownership. This prepares the approved local candidate without choosing actual principals or changing accepted010; actual inventory/authority remains BLOCKED_TARGET.
+
+### Local policy candidate (pending owner review)
+
+`backend/tools/foundation-policy-candidate.mjs` keeps membership policy A as
+its default and exposes explicit B validation for exactly four retained
+`supabase_admin` grantor → `postgres` member edges, ADMIN true, SET/INHERIT
+false. Retained ADMIN can later grant SET/INHERIT and manage credentials;
+this is a policy change, not equivalent authority to A. Provider authority,
+credential survival, issuance/revocation and recovery still require actual proof.
+No deployed guard selects B automatically.
+
+The same module renders a NEW-only provisioning candidate from the unchanged
+030 baseline, removes provisioning Auth reads and retires the legacy backfill
+bridge with RESTRICT. `candidate/backfill-count.sql` is the separate trusted
+operator read-only count; `candidate/backfill-insert.sql` is a separately
+approved transaction with explicit operator commit. Neither is installed or
+run automatically. Trigger compensation requires supported authority over
+`auth.users`; local candidate generation does not prove that authority.
+
+Targeted tests: `node --test backend/test/foundation-policy-candidate.test.mjs`.
+These verify policy/schema transformation only; SQL integration, role lifecycle,
+H01/H02 event behavior and Hosted acceptance remain separate checks.
+
+The disposable integration harness now installs this NEW-only 030 candidate
+with 010→040 for both clean and historical fixtures, including legacy bridge
+RESTRICT-dependency rejection, bridge absence, trusted operator count/insert,
+no provisioning Auth SELECT, and failed-signup rollback analogue. The accepted
+030 remains unchanged. Old `dry_run=true/NULL` checks map to operator count;
+`false` maps to operator insert/idempotency, with no role overwrite.
+
+`node backend/tools/local-h04-b.mjs` starts its own pinned disposable PG17
+container with bootstrap `supabase_admin` and restricted maintenance `postgres`.
+It checks exact automatic edges, self-REVOKE warning/no-op, temporary issuance
+and revocation, and surviving custodian rotation with SCRAM old-secret rejection.
+This proves a local analogue only; provider authority and production session
+controls remain unproven. `local-foundation.mjs --managed-candidate --issue3`
+also invokes synthetic H01 metadata-binding and H02 event before/revoke/restore
+and caught-failure tests. H01 supplemental binding alone does not replace the reachability guard.
+
+The dedicated H04-B harness additionally installs full candidate010 using
+`candidateRolesSql` with bound synthetic helpers. Negative fixtures cover an
+unintended SQL wrapper, stored-OID view exposure, changed helper body and
+namespace CREATE grants. Forged claim GUCs do not grant runtime Auth/profile
+lookup or namespace access. This is bounded local path evidence, not exhaustive
+dynamic/cached reachability or actual provider-helper review. Existing runtime
+sessions survive password rotation; separate fixture provider termination drains
+the old session, and new SCRAM connections reject the old secret.
+
+
+Current target note (21/12): historical BLOCKED_TARGET above is superseded by
+bounded TEST target metadata. Actual E1.7.4/private review, exact E2 manifest,
+bootstrap/trigger rollback and credential/session authority remain blocked.
+Local exact-helper exceptions require reviewed bindings and explicit candidate
+materialization; default/deployed010 is not silently switched to B. Candidate
+source changes are reviewed separately from evidence pinned to old #28.
+
+### Completion review R2 unified candidate
+
+`materialize-foundation-candidate.mjs` pins all four accepted baseline hashes and
+renders a single evidence-bound010→040 artifact. The broad public-function REVOKE
+is replaced by preflight/precommit effective-deny assertions, not silent ACL repair.
+010 explicitly enables/asserts WMS RLS, policies, direct-access/counter boundaries;
+postcleanup checks bind full helper/H02 metadata and bounded caller context plus
+minimal runtime RPCs and temporary CREATE removal. The same renderer and SQL are
+used by `local-unified-candidate.mjs` with restricted maintenance/deployer actors
+and a separate fixture bootstrap/table owner. Fixture provider event ownership is
+labeled as an analogue; it is not proof of supported Hosted ownership/authority.

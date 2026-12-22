@@ -1,0 +1,24 @@
+# Strict offline manifest candidate
+
+`strict-manifest.mjs` defines `wms-hosted-manifest/v2`, independent of the immutable v1 extractor. It exports `validateManifest(text)` (use text to retain duplicate-key detection), `verifyExpectedManifest(text, reviewerDigest)`, `normalizeFunction`, `projectH02`, and `fingerprint`. Canonical digest is SHA256 of recursively key-sorted UTF8 JSON plus LF. Set-valued arrays are normalized by the validator; configuration order is retained. Definition text changes only actual CRLF to LF. Literal escapes, body spacing and lone CR remain distinct.
+
+The synthetic constructor in `test/strict-manifest.test.mjs` documents exact fixed keys. It is test data, not provider evidence. No real manifest is generated or promoted by this module. Input ACLs are catalog `text[]` ACL items, or null for default ACL, with separate canonical tuples; mismatches fail. OIDs do not enter semantic fields. Evidence raw and canonical digests remain distinct. Validate the actual private source captures and compare these digests independently before review; hash strings alone cannot establish authenticity.
+
+INCOMPLETE permits development before the bounded Realtime capture. The other accepted status remains LOCAL_CANDIDATE_PENDING_REVIEW: it requires the six exact functions, evidence stages, and exact event binding, and never authorizes deployment. H02 projects only the five known postgres-granted non-grantable EXECUTE tuples to four. PUBLIC has no pg_authid shared dependency; all role tuples remain so the ACL shared-dependency delta is explicitly empty. Actual effective privilege closure must be recalculated at E5, not copied from before-state.
+
+External reviewer approval, authority/recovery proof, actual Hosted capture, E5 effective-right evidence, final source/build attestation, and review of definitions/call paths remain release gates. This structural validator does not prove those facts. Feed only reviewed bounded private definitions; do not print or commit provider definitions or credentials. Existing v1 artifacts are unchanged.
+
+
+Complete candidates additionally bind the immutable E1.6 raw digest. Conflicting ACL/member identity tuples, duplicate schema/event names, invalid Unicode identities/body text and invalid calendar dates are rejected. `candidateRolesSql` derives an unapplied explicit A/B010 candidate: exact helper bindings run before role creation; only the four bound OIDs receive an exception; B permits exactly four ADMIN-only creator edges. The accepted010 file and raw inventory classifier/exit behavior stay unchanged. Actual helper/Realtime definitions and authority must be reviewed independently before materialization for TEST.
+
+## Completion review R2: shape versus evidence versus approval
+
+`validateManifest(text)` validates shape/canonical semantics, including raw ACL consistency. It accepts pending drafts and does not certify coverage or capture authenticity. Historical E1.6 digest enforcement is an evidence gate rather than a shape rule. Optional fixed-key `evidenceBinding` binds coverage+installation-policy context, expected postcleanup context, raw/canonical capture set and exact raw scope-record digest.
+
+`buildFromCaptures` in `manifest-evidence.mjs` is the deterministic v1 snake_case/v2 Realtime adapter. PostgreSQL ACL text[] is parsed with quoting/escape preservation. B5 sourceRevision/target metadata and absent schema rows use their original contracts. Missing capture/coverage remains INCOMPLETE or UNKNOWN; no provider manifest is supplied by tests.
+
+`evidenceEligibility` requires an independently supplied register digest, pinned evidence source, actual extractor/collector/support bytes, protected scope record, exact raw/canonical receipt chain, bounded catalog coverage and completed separate private-review reference. Context/query/role/schema/function metadata must agree. The synthetic path returns ELIGIBLE_LOCAL_FIXTURE and is rejected by the default reviewed materializer/operator path. Neither path returns owner approval or release authorization.
+
+`materializeVerifiedFoundation` is the single reviewed candidate entry point. It verifies evidence and immutable manifest digest, then renders the same010→020→030→040 used by the restricted PG17 harness. `renderSyntheticFoundation` is explicitly a fixture-only low-level renderer. Accepted drafts are unchanged. Full canonical function snapshots and the same bounded recursive catalog context query are bound in transaction preflight and postcleanup SQL. Auth USAGE/CREATE, direct access, helper attrs/config/ACL/dependencies, B edges and retained rights fail closed. Only exact semantic sets sort; function configuration remains ordered.
+
+Actual evidence/actor approval is absent: current TEST manifest remains INCOMPLETE, E2–E7/G2/#3G3 remain NOT_RUN. Local fixture records are not approvals and must never be promoted by relabeling provenance.
