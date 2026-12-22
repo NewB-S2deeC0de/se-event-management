@@ -37,17 +37,21 @@ export function normalizeCatalogContext(c){
 export async function capturePolicy(client,actors=[]){if((await client.query("SELECT pg_catalog.current_setting('search_path') AS path")).rows[0].path!=='pg_catalog')throw Error('CATALOG_SEARCH_PATH_REQUIRED');const context=normalizeCatalogContext((await client.query(contextSql(actors))).rows[0].context);const functions=[];for(const signature of targetSignatures){const result=await client.query(functionSnapshotSql(signature));if(result.rows.length!==1)throw Error('INCOMPLETE_FUNCTION_CAPTURE');functions.push(normalizeSnapshot(result.rows[0].snapshot));}return {actors:[...actors].sort(),context,functions:canonicalSet(functions)};}
 function contextNorm(x){return `(SELECT jsonb_object_agg(key,(SELECT COALESCE(jsonb_agg(v ORDER BY v::text),'[]'::jsonb) FROM(SELECT CASE WHEN key='schemas' THEN (r-'acl')||jsonb_build_object('acl',(SELECT jsonb_agg(a ORDER BY a::text) FROM jsonb_array_elements(r->'acl') a)) WHEN key='defaultPrivileges' THEN (r-'acl')||jsonb_build_object('acl',(SELECT jsonb_agg(a ORDER BY a::text) FROM jsonb_array_elements(r->'acl') a)) ELSE r END v FROM jsonb_array_elements(value) r) q)) FROM jsonb_each(${x}))`;}
 export function policyBindingSql(policy){const c=normalizeCatalogContext(policy.context),json=literal(canonical(c));const sql=contextSql(policy.actors);return doBlock(` DECLARE actual pg_catalog.jsonb; expected pg_catalog.jsonb:=${json}::pg_catalog.jsonb; BEGIN PERFORM pg_catalog.set_config('search_path','pg_catalog',true); SELECT context INTO actual FROM(${sql}) q; IF ${contextNorm('actual')} IS DISTINCT FROM ${contextNorm('expected')} THEN RAISE EXCEPTION 'Catalog context mismatch'; END IF; END `)+'\n'+canonicalSet(policy.functions.map(normalizeSnapshot)).map(fn=>snapshotBindingSql(fn).replaceAll("to_regprocedure('public.rls_auto_enable()')",oidLookup(fn.identity.startsWith('realtime.')?'realtime.apply_rls(jsonb,integer)':fn.identity))).join('\n');}
-export function assertPolicy(c,policy){
+export function assertPolicy(c,policy,{phase='E6'}={}){
+ if(!['E1','E5','E6','POSTCLEANUP'].includes(phase))throw Error('POLICY_PHASE');
+ const early=['E1','E5'].includes(phase);
  normalizeCatalogContext(c.context);if(c.functions.length!==6||new Set(c.functions.map(f=>f.identity)).size!==6||c.functions.some(f=>![...helperSignatures,'public.rls_auto_enable()','realtime.apply_rls(wal jsonb, max_record_bytes integer)'].includes(f.identity)))throw Error('FUNCTION_COVERAGE');
  for(const sig of helperSignatures){const f=c.functions.find(x=>x.identity===sig);if(!f||f.volatility!=='s'||f.parallel!=='u'||f.securityDefiner||f.strict||f.leakproof||f.returnsSet||f.language!=='sql'||f.owner!=='supabase_auth_admin')throw Error('H01_METADATA');}
+ const rt=c.functions.find(f=>f.identity.startsWith('realtime.'));
+ if(rt.dependencies.some(d=>d.referencedClass==='pg_proc'&&/^(?:function )?realtime\.apply_rls\(/u.test(d.referencedIdentity)))throw Error('UNREVIEWED_REALTIME_STORED_PATH');
  if(!['auth','public','realtime'].every(n=>c.context.schemas.some(x=>x.name===n)))throw Error('SCHEMA_COVERAGE');
- if(policy)assertMembershipPolicy(c.context.memberships,policy);
+ if(early){if(c.context.schemas.some(s=>s.acl.some(a=>wmsRoles.includes(a.grantee))))throw Error('EARLY_WMS_GRANT');if(c.context.roles.some(r=>wmsRoles.includes(r.name)))throw Error('EARLY_WMS_ROLE');assertMembershipPolicy(c.context.memberships,'A');}else if(policy)assertMembershipPolicy(c.context.memberships,policy);
  for(const r of c.context.roles.filter(r=>wmsRoles.includes(r.name)))if(r.super||r.bypass||r.createRole||r.createDb||r.inherit||r.replication||r.login!==(r.name==='wms_app_runtime'))throw Error('WMS_ROLE_FLAGS');
  if(c.context.schemas.find(s=>s.name==='auth')?.acl.some(a=>a.grantee==='PUBLIC'&&a.privilege==='USAGE'))throw Error('PUBLIC_AUTH_USAGE');
  const expected=new Set(c.context.roles.flatMap(r=>['auth','public','realtime'].map(n=>r.name+'|'+n)));const actual=c.context.schemaPrivileges.map(r=>r.role+'|'+r.schema);if(actual.length!==expected.size||new Set(actual).size!==expected.size||actual.some(k=>!expected.has(k)))throw Error('SCHEMA_MATRIX');
  const rights=new Set(c.context.roles.flatMap(r=>c.functions.map(f=>r.name+'|'+f.identity)));const got=c.context.effectivePrivileges.map(r=>r.role+'|'+r.signature);if(got.length!==rights.size||new Set(got).size!==rights.size||got.some(k=>!rights.has(k)))throw Error('EFFECTIVE_MATRIX');
- for(const row of c.context.schemaPrivileges)if(wmsRoles.includes(row.role)&&(row.create||row.schema==='auth'&&row.usage))throw Error('UNSAFE_NAMESPACE');
- for(const role of ['postgres','anon','authenticated','service_role','dashboard_user','authenticator','supabase_auth_admin','supabase_realtime_admin',...wmsRoles])if(!c.context.roles.some(r=>r.name===role))throw Error('ROLE_COVERAGE');
+ for(const row of c.context.schemaPrivileges)if(wmsRoles.includes(row.role)&&(row.create||['auth','realtime'].includes(row.schema)&&row.usage))throw Error('UNSAFE_NAMESPACE');
+ for(const role of ['postgres','anon','authenticated','service_role','dashboard_user','authenticator','supabase_auth_admin','supabase_realtime_admin',...(early?[]:wmsRoles)])if(!c.context.roles.some(r=>r.name===role))throw Error('ROLE_COVERAGE');
 }
 export const policyQueryText=actors=>contextSql(actors)+'\n'+targetSignatures.map(functionSnapshotSql).join('\n');
 export function projectCleanup(pre,{owner,deployer}={}){
@@ -56,5 +60,6 @@ export function projectCleanup(pre,{owner,deployer}={}){
  const r=post.context.roles.find(r=>r.name===deployer);if(r)r.createRole=false;
  const schema=post.context.schemas.find(s=>s.name==='public');
  for(const role of wmsRoles)if(!schema.acl.some(a=>a.grantee===role&&a.privilege==='USAGE'))schema.acl.push({grantee:role,grantor:owner,privilege:'USAGE',grantable:false});
+ post.context.schemaPrivileges=post.context.schemaPrivileges.map(r=>r.schema==='public'&&wmsRoles.includes(r.role)?{...r,usage:true}:r);
  return {...post,context:normalizeCatalogContext(post.context)};
 }

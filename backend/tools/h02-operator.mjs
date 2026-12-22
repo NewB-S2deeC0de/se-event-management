@@ -1,5 +1,6 @@
 // Isolated TEST rehearsal adapter. Always rollback; never commits.
 import {evidenceEligibility,decodeEvidencePacket} from './manifest-evidence.mjs';
+import {policyBindingSql} from './catalog-policy.mjs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
@@ -9,7 +10,7 @@ import {parseStrictJson,fixedKeys,canonical} from './strict-json.mjs';
 import {validateManifest,verifyExpectedManifest,fingerprint,normalizeFunction} from './strict-manifest.mjs';
 import {rehearseH02,normalizeSnapshot} from './h02-rehearsal.mjs';
 const sourceRoot=fileURLToPath(new URL('../../',import.meta.url));
-export async function runH02Operator(args,{load=protectedBytes,connect,write=console.log,verifyEvidence=(m,a)=>evidenceEligibility(m,decodeEvidencePacket(a.evidencePacket)),localFixture=false,checkout=()=>({revision:execFileSync('git',['-C',sourceRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:execFileSync('git',['-C',sourceRoot,'status','--porcelain'],{encoding:'utf8'}).trim()})}={}){
+export async function runH02Operator(args,{load=protectedBytes,connect,write=console.log,verifyEvidence=(m,a)=>evidenceEligibility(m,decodeEvidencePacket(a.evidencePacket),{purpose:'E4'}),localFixture=false,checkout=()=>({revision:execFileSync('git',['-C',sourceRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:execFileSync('git',['-C',sourceRoot,'status','--porcelain'],{encoding:'utf8'}).trim()})}={}){
  let client;
  try{
   if(args.length===0){write(JSON.stringify({status:'PREPARED_NOT_AUTHORIZED',network:'NONE',commitSupported:false}));return 0;}
@@ -27,7 +28,7 @@ export async function runH02Operator(args,{load=protectedBytes,connect,write=con
   verifyExpectedManifest(manifestBytes.toString(),artifact.manifestCanonicalSha256);
   const eligibility=verifyEvidence(manifest,artifact);if(!eligibility?.eligible||(!localFixture&&eligibility.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))throw Error('SEMANTIC_EVIDENCE_REQUIRED');
   if(artifact.evidencePacket){
-   const context=decodeEvidencePacket(artifact.evidencePacket).prePolicy.functions.find(f=>f.identity==='public.rls_auto_enable()');if(!context)throw Error('H02_CONTEXT_REQUIRED');
+   const context=decodeEvidencePacket(artifact.evidencePacket).lifecycle.e1.policy.functions.find(f=>f.identity==='public.rls_auto_enable()');if(!context)throw Error('H02_CONTEXT_REQUIRED');
    for(const raw of [artifact.before,artifact.after]){const snap=normalizeSnapshot(raw);if(canonical(snap.dependencies)!==canonical(context.dependencies)||canonical(snap.sharedDependencies)!==canonical(context.sharedDependencies))throw Error('H02_DEPENDENCY_BINDING');}
   }
   for(const [snapshot,fn] of [[artifact.before,manifest.h02.before],[artifact.after,manifest.h02.after]]){
@@ -43,7 +44,7 @@ export async function runH02Operator(args,{load=protectedBytes,connect,write=con
   const config={host:u.hostname,port:5432,database:'postgres',user:decodeURIComponent(u.username),password:decodeURIComponent(u.password),ssl:{rejectUnauthorized:true,servername:u.hostname,ca:ca.toString()},connectionTimeoutMillis:5000,query_timeout:12000};
   if(connect)client=await connect(config);else{const {Client}=await import('pg');client=new Client(config);client.on('error',()=>{});await client.connect();}
   if(client.connection?.stream?.encrypted!==true||client.connection.stream.authorized!==true)throw Error();
-  const result=await rehearseH02(client,{before:artifact.before,after:artifact.after,gateVerified:true});
+  const result=await rehearseH02(client,{before:artifact.before,after:artifact.after,gateVerified:true,preflightSql:artifact.evidencePacket?policyBindingSql(decodeEvidencePacket(artifact.evidencePacket).lifecycle.e1.policy):undefined});
   write(JSON.stringify(result));return 0;
  }catch{write(JSON.stringify({status:'BLOCKED_OR_FAILED',code:'H02_OPERATOR_BLOCKED',committed:false}));return 2;}
  finally{if(client)await client.end().catch(()=>{});}

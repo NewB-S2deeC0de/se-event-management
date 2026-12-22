@@ -21,12 +21,13 @@ export function renderSyntheticFoundation({sources,policy='A',reviewedHelpers,gu
 
 import {validateManifest,verifyExpectedManifest,fingerprint} from './strict-manifest.mjs';
 import {evidenceEligibility} from './manifest-evidence.mjs';
+import {realtimeDenySql,realtimeResiduals} from './realtime-deny.mjs';
 import {policyBindingSql} from './catalog-policy.mjs';
 import {snapshotFunction} from './h02-rehearsal.mjs';
 import {canonical} from './strict-json.mjs';
 export function materializeVerifiedFoundation({sources,manifestText,expectedManifestSha256,evidencePacket,policy='A',localFixture=false}){
  const m=verifyExpectedManifest(manifestText,expectedManifestSha256);
- const result=evidenceEligibility(m,evidencePacket);
+ const result=evidenceEligibility(m,evidencePacket,{purpose:'MATERIALIZE'});
  if(!result.eligible||(!localFixture&&result.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))throw Error('EVIDENCE_GATE:'+result.reason);
  if((policy==='B')!==(m.policies.h04==='B_LOCAL_CANDIDATE'))throw Error('POLICY_MISMATCH');
  for(const fn of evidencePacket.prePolicy.functions){const expected=fn.identity==='public.rls_auto_enable()'?m.h02.after:m.functions.find(f=>f.signature===fn.identity);if(!expected||canonical(snapshotFunction(fn))!==canonical(expected))throw Error('FUNCTION_POLICY_MISMATCH');}
@@ -34,8 +35,11 @@ export function materializeVerifiedFoundation({sources,manifestText,expectedMani
  const deployer=evidencePacket.postPolicy.context.roles.find(r=>evidencePacket.postPolicy.actors.includes(r.name)&&r.login);
  if(!deployer)throw Error('DEPLOYER_SCOPE');
  const actorCleanup="DO $actor_cleanup$ BEGIN IF has_schema_privilege('"+deployer.name.replace(/'/g,"''")+"','wms','CREATE') OR has_database_privilege('"+deployer.name.replace(/'/g,"''")+"',current_database(),'CREATE') THEN RAISE EXCEPTION 'Residual deployer CREATE'; END IF; END $actor_cleanup$;";
- const rendered=renderSyntheticFoundation({sources,policy,reviewedHelpers,guard:{provenance:'SYNTHETIC_LOCAL_NOT_RELEASE',preflightSql:policyBindingSql(evidencePacket.prePolicy),postcleanupSql:policyBindingSql(evidencePacket.postPolicy)+'\n'+accessPostconditionsSql+'\n'+effectiveDenySql+'\n'+cleanupPostconditionsSql+'\n'+actorCleanup}});
+ const rendered=renderSyntheticFoundation({sources,policy,reviewedHelpers,guard:{provenance:'SYNTHETIC_LOCAL_NOT_RELEASE',preflightSql:policyBindingSql(evidencePacket.prePolicy)+'\n'+realtimeDenySql,postcleanupSql:policyBindingSql(evidencePacket.postPolicy)+'\n'+realtimeDenySql+'\n'+accessPostconditionsSql+'\n'+effectiveDenySql+'\n'+cleanupPostconditionsSql+'\n'+actorCleanup}});
+ for(const phase of Object.keys(rendered.sql))rendered.sql[phase]=rendered.sql[phase].replace(/COMMIT;\s*$/,realtimeDenySql+'\nCOMMIT;\n');
+ rendered.receipt.sqlSha256=Object.fromEntries(Object.entries(rendered.sql).map(([k,v])=>[k,sha256(v)]));
  rendered.receipt.provenance=result.status==='ELIGIBLE_LOCAL_FIXTURE'?'SYNTHETIC_LOCAL_NOT_RELEASE':'VERIFIED_EVIDENCE_PENDING_OWNER_APPROVAL';
+ rendered.receipt.lifecycleSha256=fingerprint(evidencePacket.lifecycle);rendered.receipt.runtimeEvidence='PENDING_FRESH_E5_E6_AND_EXTERNAL_GATES';rendered.receipt.realtimeResiduals=realtimeResiduals(evidencePacket.prePolicy);
  rendered.receipt.manifestSha256=fingerprint(m);rendered.receipt.registerSha256=evidencePacket.registerSha256;
  return rendered;
 }

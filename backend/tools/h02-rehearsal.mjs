@@ -28,7 +28,7 @@ export const snapshotSql=`SELECT jsonb_build_object(
  'dependencies',COALESCE((SELECT jsonb_agg(jsonb_build_object('class',d.classid::regclass::text,'identity',pg_describe_object(d.classid,d.objid,d.objsubid),'subid',d.objsubid,'referencedClass',d.refclassid::regclass::text,'referencedIdentity',pg_describe_object(d.refclassid,d.refobjid,d.refobjsubid),'referencedSubid',d.refobjsubid,'type',d.deptype) ORDER BY d.refclassid,d.refobjid,d.refobjsubid,d.deptype) FROM pg_depend d WHERE (d.classid='pg_proc'::regclass AND d.objid=p.oid) OR (d.refclassid='pg_proc'::regclass AND d.refobjid=p.oid)),'[]'::jsonb),
  'sharedDependencies',COALESCE((SELECT jsonb_agg(jsonb_build_object('class',d.refclassid::regclass::text,'role',pg_get_userbyid(d.refobjid),'type',d.deptype) ORDER BY d.refclassid,d.refobjid,d.deptype) FROM pg_shdepend d WHERE d.dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND d.classid='pg_proc'::regclass AND d.objid=p.oid),'[]'::jsonb)
 ) AS snapshot FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang WHERE p.oid=to_regprocedure('public.rls_auto_enable()')`;
-export async function rehearseH02(client,{before,after,gateVerified=false}={}){
+export async function rehearseH02(client,{before,after,gateVerified=false,preflightSql}={}){
  before=normalizeSnapshot(before);after=normalizeSnapshot(after);
  if(!gateVerified||!before||!after||before.identity!=='rls_auto_enable()'&&before.identity!=='public.rls_auto_enable()'||before.owner!=='postgres')fail();
  const removed=before.acl.filter(a=>a.grantee==='PUBLIC');
@@ -43,6 +43,7 @@ export async function rehearseH02(client,{before,after,gateVerified=false}={}){
   const r=await client.query("SELECT current_user,session_user,current_database() AS database,current_setting('server_version_num') AS version");
   const i=r.rows[0];if(i.current_user!=='postgres'||i.session_user!=='postgres'||i.database!=='postgres'||i.version!=='170012')fail();
   if(hash(await capture())!==hash(before))fail();
+  if(preflightSql)await client.query(preflightSql);
   await client.query('SAVEPOINT h02_restore');
   await client.query('REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC RESTRICT');
   if(hash(await capture())!==hash(after))fail();

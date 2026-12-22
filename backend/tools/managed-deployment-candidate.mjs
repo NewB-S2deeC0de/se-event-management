@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {newOnlyProvisioning} from './foundation-policy-candidate.mjs';
 import {materializeVerifiedFoundation,effectiveDenySql} from './materialize-foundation-candidate.mjs';
 import {capturePolicy,projectCleanup} from './catalog-policy.mjs';
+import {realtimeDenySql} from './realtime-deny.mjs';
 import {localEvidence} from '../test/support/r2-evidence.mjs';
 import {fingerprint} from './strict-manifest.mjs';
 import {readdir} from 'node:fs/promises';
@@ -27,7 +28,7 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
   // membership. Do not make an exception in the accepted inventory for it.
   if(membershipPolicy==='A')await admin.query(roles.slice(roles.indexOf('DO $body$'),roles.indexOf('-- Existing role drift')));
   if(membershipPolicy==='B'){
-   await admin.query("CREATE SCHEMA realtime; CREATE FUNCTION realtime.apply_rls(wal jsonb,max_record_bytes integer) RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; ALTER FUNCTION realtime.apply_rls(jsonb,integer) OWNER TO supabase_realtime_admin; CREATE FUNCTION auth.email() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT NULL::uuid /* $guard$ $context$ $wms_block_0$ */'");
+   await admin.query("CREATE SCHEMA realtime; GRANT USAGE ON SCHEMA realtime TO supabase_realtime_admin; CREATE FUNCTION realtime.apply_rls(wal jsonb,max_record_bytes integer) RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; ALTER FUNCTION realtime.apply_rls(jsonb,integer) OWNER TO supabase_realtime_admin; CREATE FUNCTION auth.email() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb'; CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS 'SELECT NULL::text'; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT NULL::uuid /* $guard$ $context$ $wms_block_0$ */'");
    for(const fn of ['email','jwt','role','uid'])await admin.query(`ALTER FUNCTION auth.${fn}() OWNER TO supabase_auth_admin`);
    await admin.query("CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$BEGIN RETURN;END$$; ALTER FUNCTION public.rls_auto_enable() OWNER TO postgres; GRANT EXECUTE ON FUNCTION public.rls_auto_enable() TO anon,authenticated,service_role; CREATE EVENT TRIGGER ensure_rls ON ddl_command_end WHEN TAG IN ('CREATE TABLE','CREATE TABLE AS','SELECT INTO') EXECUTE FUNCTION public.rls_auto_enable()");
    const maintenanceUrl=new URL(target);maintenanceUrl.username='postgres';const maintenance=new pg.Client({connectionString:maintenanceUrl.href});await maintenance.connect();try{await maintenance.query('REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC RESTRICT')}finally{await maintenance.end()}
@@ -57,6 +58,19 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
    rendered=materializeVerifiedFoundation({sources:{roles,helpers:await sql('database/drafts/foundation/020_shared_helpers.sql'),provisioning:await sql('database/drafts/foundation/030_provisioning.sql'),routines:await sql('database/drafts/issue3/040_routines.sql')},manifestText:JSON.stringify(packet.manifest),expectedManifestSha256:fingerprint(packet.manifest),evidencePacket:packet.evidencePacket,policy:'B',localFixture:true});
    evidence.materialization=rendered.receipt;evidence.generatedSql=rendered.sql;evidence.generatedPostcleanupSql=rendered.postcleanupSql;
   }
+  const realtimeCases=[
+   'GRANT USAGE ON SCHEMA realtime TO PUBLIC',
+   'GRANT USAGE ON SCHEMA realtime TO wms_app_runtime',
+   'CREATE ROLE wms_rt_bridge; GRANT USAGE ON SCHEMA realtime TO wms_rt_bridge; GRANT wms_rt_bridge TO wms_app_runtime WITH INHERIT TRUE',
+   "CREATE VIEW public.rt_oid_bridge AS SELECT realtime.apply_rls('{}'::jsonb,1) AS value; GRANT SELECT ON public.rt_oid_bridge TO wms_app_runtime",
+   "CREATE FUNCTION public.rt_stored_wrapper() RETURNS jsonb LANGUAGE SQL BEGIN ATOMIC SELECT realtime.apply_rls('{}'::jsonb,1); END"
+  ];
+  const assertRealtime=async()=>{await admin.query(realtimeDenySql);for(const inject of realtimeCases){await admin.query('BEGIN');try{await admin.query(inject);await assert.rejects(admin.query(realtimeDenySql),e=>e.code==='P0001');}finally{await admin.query('ROLLBACK')}}await admin.query(realtimeDenySql);};
+  if(rendered){await assertRealtime();
+   await admin.query('BEGIN');try{await admin.query('SET LOCAL ROLE supabase_realtime_admin');await admin.query("SELECT realtime.apply_rls('{}'::jsonb,1)");}finally{await admin.query('ROLLBACK')}
+   await admin.query('BEGIN');try{await admin.query('SET LOCAL ROLE wms_app_runtime');await assert.rejects(admin.query("SELECT realtime.apply_rls('{}'::jsonb,1)"),e=>e.code==='42501');}finally{await admin.query('ROLLBACK')}
+   checks.push('Realtime standalone deny: PUBLIC/explicit/inherited USAGE and stored view/function paths; provider lookup preserved, WMS lookup denied');
+  }
   const prefix=(rendered?.sql['010']??roles).slice(0,(rendered?.sql['010']??roles).indexOf('CREATE SCHEMA wms;'));
   const guard=()=>actor.query(prefix+'ROLLBACK;');
   await guard();
@@ -72,6 +86,7 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
   checks.push('explicit/PUBLIC/function/column and incoming/outgoing membership drift rejected before repair');
   if(rendered){
    for(const [inject,undo] of [
+    ...realtimeCases.map(inject=>[inject,null]),
     ['GRANT USAGE ON SCHEMA auth TO PUBLIC','REVOKE USAGE ON SCHEMA auth FROM PUBLIC'],
     ["CREATE FUNCTION public.jsonb_build_object(text,jsonb,text,jsonb,text,jsonb,text,jsonb,text,jsonb,text,jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION USING ERRCODE='P0099',MESSAGE='Untrusted shadow invoked';END$$",'DROP FUNCTION public.jsonb_build_object(text,jsonb,text,jsonb,text,jsonb,text,jsonb,text,jsonb,text,jsonb)'],
 
@@ -154,7 +169,7 @@ async function runCandidate({base,pg,sql,issue3Extension,membershipPolicy='A'},p
    assert.equal(evidence.residualMaintenanceOwnership.roleCanLogin,false);
    checks.push('local lifecycle revokes CREATEROLE; retained NOLOGIN maintenance ownership explicitly inventoried');
   }
-  if(rendered){await admin.query(rendered.postcleanupSql);await admin.query(`GRANT CREATE ON SCHEMA wms TO ${deployer}`);try{await assert.rejects(admin.query(rendered.postcleanupSql),e=>e.code==='P0001')}finally{await admin.query(`REVOKE CREATE ON SCHEMA wms FROM ${deployer}`)}await admin.query(rendered.postcleanupSql);
+  if(rendered){await assertRealtime();for(const inject of realtimeCases){await admin.query('BEGIN');try{await admin.query(inject);await assert.rejects(admin.query(rendered.postcleanupSql),e=>e.code==='P0001');}finally{await admin.query('ROLLBACK')}}checks.push('late Realtime schema and stored-path grants rejected by postcleanup');await admin.query(rendered.postcleanupSql);await admin.query(`GRANT CREATE ON SCHEMA wms TO ${deployer}`);try{await assert.rejects(admin.query(rendered.postcleanupSql),e=>e.code==='P0001')}finally{await admin.query(`REVOKE CREATE ON SCHEMA wms FROM ${deployer}`)}await admin.query(rendered.postcleanupSql);
    for(const [create,drop] of [["CREATE FUNCTION public.late_wrapper() RETURNS int LANGUAGE sql AS 'SELECT 1'",'DROP FUNCTION public.late_wrapper()'],["CREATE FUNCTION auth.late_wrapper() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'",'DROP FUNCTION auth.late_wrapper()']]){await admin.query(create);try{await assert.rejects(admin.query(rendered.postcleanupSql),e=>['42501','P0001'].includes(e.code))}finally{await admin.query(drop)}}
    await admin.query(rendered.postcleanupSql);checks.push('same rendered SQL full context/H02 postcleanup PASS; retained effective CREATE and late PUBLIC/Auth wrappers reject');}
   const id='77777777-7777-4777-8777-777777777777';
