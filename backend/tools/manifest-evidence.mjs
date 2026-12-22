@@ -7,12 +7,15 @@ import {snapshotFunction} from './h02-rehearsal.mjs';
 import {makeLifecycle,validateLifecycle,samePolicy} from './evidence-phases.mjs';
 import {validateCoverage,manifestDependencies} from './semantic-coverage.mjs';
 import {protectedBytes,checkPhaseCompletion} from './test-operation-gates.mjs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 const protectedPhaseContexts=new WeakMap();
 export async function loadProtectedPhaseContext(packet,path,{root}={}){
  const index=parseStrictJson((await protectedBytes(path,root)).toString('utf8'));
  const contexts={};
  for(const [phase,entry] of Object.entries(index)){
   const context={...entry};
+  if(root===undefined){const revision=execFileSync('git',['-C',fileURLToPath(new URL('../../',import.meta.url)),'rev-parse','HEAD'],{encoding:'utf8'}).trim();need(context.source===revision,'PHASE_CANDIDATE_SOURCE');}
   for(const key of ['approval','completion','manifest','artifact','query']){
    const bytes=await protectedBytes(entry[key+'Path'],root);
    need(digest(bytes)===entry[key+'Sha256'],'PROTECTED_PHASE_DIGEST');
