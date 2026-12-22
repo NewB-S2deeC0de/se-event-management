@@ -34,9 +34,9 @@ export function projectBootstrap(after,plan){
  // The exact owner and grantor tuples observed at E1 remain authoritative.
  p.actors=canonicalSet([plan.owner,plan.deployer]);return recomputeRights(p);
 }
-export function phaseObservation(phase,policy,{sourceRevision,authorizationReference,target,identity,observedAt=new Date().toISOString(),sequence=1,previousReceiptSha256='GENESIS',querySha256=digest('wms-phase-capture/v1:'+phase),windowStart=observedAt,windowEnd=observedAt,operationReference=authorizationReference}={}){
+export function phaseObservation(phase,policy,{sourceRevision,authorizationReference,target,identity,observedAt=new Date().toISOString(),sequence=1,previousReceiptSha256='GENESIS',querySha256=digest('wms-phase-capture/v1:'+phase),windowStart=observedAt,windowEnd=observedAt,operationReference=authorizationReference,authorizationRecordSha256='SYNTHETIC_NOT_APPROVAL',operationRecordSha256='SYNTHETIC_NOT_APPROVAL'}={}){
  // This serializes an operator-supplied observation; it neither captures nor approves one.
- return {captureFormat:'wms-phase-capture/v1',phase,kind:'OBSERVED',sourceRevision,authorizationReference,operationReference,target,identity,observedAt,sequence,previousReceiptSha256,querySha256,windowStart,windowEnd,mutations:'NONE',catalogPolicy:normalizePolicy(policy)};
+ return {captureFormat:'wms-phase-capture/v1',phase,kind:'OBSERVED',sourceRevision,authorizationReference,operationReference,authorizationRecordSha256,operationRecordSha256,target,identity,observedAt,sequence,previousReceiptSha256,querySha256,windowStart,windowEnd,mutations:'NONE',catalogPolicy:normalizePolicy(policy)};
 }
 const pending=phase=>({phase,kind:'PENDING'});
 const projected=(phase,source,transition,policy)=>({phase,kind:'PROJECTED',sourceSha256:fingerprint(source),transition,policy:normalizePolicy(policy)});
@@ -59,6 +59,8 @@ export function validateLifecycle(life,{e1Policy,e1RawSha,observations=[],policy
  const expected=makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan:life.plan.bootstrapPlan,observations});
  need(canonical(life.plan)===canonical(expected.plan),'PHASE_SOURCE_TRANSITION_OR_KIND');
  for(const key of ['e1','e4Before','e4After','e6Expected','postExpected'])need(canonical(life[key])===canonical(expected[key]),'PHASE_PLAN_DRIFT');
+ for(const key of ['e5','e6','post'])need(canonical(life[key])===canonical(expected[key]),'PHASE_OBSERVATION_BINDING');
+ need(canonical(life.realtimeResiduals)===canonical(expected.realtimeResiduals),'REALTIME_RESIDUAL_BINDING');
  assertPolicy(life.e1.policy,policy,{phase:'E1'});
 
  need(!life.e1.policy.context.roles.some(r=>wmsRoles.includes(r.name)),'E1_INVENTED_ROLE_PRESENCE');

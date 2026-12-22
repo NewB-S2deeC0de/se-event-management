@@ -74,6 +74,23 @@ test('G02: phase receipts require monotonic sequence, receipt chain, approved wi
  p.phaseCaptures=[{stage:phaseNames.e5,text:JSON.stringify(stale)}];assert.equal(evidenceEligibility(x.manifest,p).eligible,false);
 });
 
+test('G02a: rehashed stale and future receipts are rejected after register rebinding',()=>{
+ const x=setup(),p=x.evidencePacket,rt=JSON.parse(p.captures.find(c=>c.stage==='E1.7.4').text);
+ for(const observedAt of ['2000-01-01T00:00:00.000Z','2099-01-01T00:00:00.000Z']){
+  const raw=phaseObservation(phaseNames.e5,p.lifecycle.e4After.policy,{sourceRevision:x.manifest.baselineSource,authorizationReference:'SYNTHETIC_NOT_APPROVAL',target:rt.target,identity:rt.identity,observedAt,windowStart:'1999-01-01T00:00:00.000Z',windowEnd:'2100-01-01T00:00:00.000Z'});
+  p.phaseCaptures=[{stage:phaseNames.e5,text:JSON.stringify(raw)}];p.register.phaseCaptures=captureReceipts(p.phaseCaptures).map(({raw,...r})=>r);p.registerSha256=fingerprint(p.register);
+  assert.match(evidenceEligibility(x.manifest,p).reason,/PHASE_OBSERVATION/);
+ }
+});
+
+test('G02b: invented lifecycle observations and cleared residuals fail without receipt evidence',()=>{
+ const x=setup(),p=x.evidencePacket,life=structuredClone(p.lifecycle);
+ life.e5={phase:phaseNames.e5,kind:'OBSERVED',observationSha256:'0'.repeat(64),policy:life.e4After.policy};
+ life.e6={phase:phaseNames.e6,kind:'OBSERVED',observationSha256:'0'.repeat(64),policy:life.e6Expected.policy};
+ life.realtimeResiduals=[];p.lifecycle=life;
+ assert.equal(evidenceEligibility(x.manifest,p).eligible,false);
+});
+
 test('G03: bootstrap projection preserves provider schema owners and unrelated ACL grantors',()=>{
  const x=setup(),before=x.evidencePacket.lifecycle.e1.policy,ownerMap=new Map(before.context.schemas.map(s=>[s.name,{owner:s.owner,acl:canonicalSet(s.acl)}])),projected=x.evidencePacket.lifecycle.e6Expected.policy;
  for(const s of projected.context.schemas.filter(s=>ownerMap.has(s.name))){assert.equal(s.owner,ownerMap.get(s.name).owner);assert.deepEqual(s.acl,ownerMap.get(s.name).acl);}
