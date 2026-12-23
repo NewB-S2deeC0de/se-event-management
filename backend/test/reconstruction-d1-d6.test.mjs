@@ -27,7 +27,7 @@ test('D6 rejects runtime membership into maintenance boundary',()=>{
 });
 
 test('D3 accepts only the exact four residual identities and bounded namespace state',()=>{
- const p=projectBootstrap(empty,{...plan,realtimeAcceptance:undefined});
+ const p=projectBootstrap(empty,plan);
  const policy={...p,context:{...p.context,effectivePrivileges:creatorRoles.slice(0,4).map(role=>({role,signature:'realtime.apply_rls(wal jsonb, max_record_bytes integer)',execute:true,grantable:false})),schemaPrivileges:creatorRoles.slice(0,4).map(role=>({role,schema:'realtime',usage:false,create:false}))}};
  const accepted=acceptExactRealtimeResiduals(policy,{signature:'realtime.apply_rls(wal jsonb, max_record_bytes integer)',roles:creatorRoles.slice(0,4),disposition:'CONDITIONALLY_ACCEPTED_HOSTED_BOUNDARY'});
  assert.equal(accepted.length,4);assert.ok(accepted.every(r=>r.acceptanceBound));
