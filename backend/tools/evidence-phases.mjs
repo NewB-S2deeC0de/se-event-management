@@ -6,6 +6,7 @@ import {canonical,canonicalSet,fixedKeys} from './strict-json.mjs';
 import {fingerprint,projectH02} from './strict-manifest.mjs';
 import {normalizeSnapshot,snapshotFunction} from './h02-rehearsal.mjs';
 import {normalizeCatalogContext,assertPolicy,wmsRoles,projectCleanup} from './catalog-policy.mjs';
+import {creatorRoles} from './foundation-policy-candidate.mjs';
 export const phaseNames={e1:'E1_OBSERVED_PREINSTALL',e4Before:'E4_BEFORE',e4After:'E4_EXPECTED_AFTER',e5:'E5_OBSERVED_AFTER',e6Expected:'E6_EXPECTED_BOOTSTRAP',e6:'E6_OBSERVED_BOOTSTRAP',postExpected:'POSTCLEANUP_EXPECTED',post:'POSTCLEANUP_OBSERVED'};
 const need=(b,s)=>{if(!b)throw Error(s);};
 export function normalizePolicy(p){fixedKeys(p,['actors','context','functions']);return {actors:canonicalSet(p.actors),context:normalizeCatalogContext(p.context),functions:canonicalSet(p.functions.map(normalizeSnapshot))};}
@@ -27,8 +28,8 @@ export function validateBootstrapPlan(plan){fixedKeys(plan,['policy','owner','de
 export function projectBootstrap(after,plan){
  validateBootstrapPlan(plan);const p=normalizePolicy(after),c=p.context;need(!c.roles.some(r=>wmsRoles.includes(r.name)),'BOOTSTRAP_SOURCE_ROLES_PRESENT');
  for(const r of [profile(plan.owner,false),profile(plan.deployer,true,true)]){const old=c.roles.find(x=>x.name===r.name);if(old)need(canonical(old)===canonical(r),'BOOTSTRAP_ACTOR_PROFILE');else c.roles.push(r);}
- c.roles.push(...wmsRoles.map(n=>profile(n,n==='wms_app_runtime')));
- if(plan.policy==='B')c.memberships.push(...wmsRoles.map(role=>({role,member:'postgres',grantor:plan.grantor,admin:true,set:false,inherit:false})));
+ c.roles.push(...creatorRoles.filter(n=>n!==plan.owner&&n!==plan.deployer).map(n=>profile(n,n==='wms_app_runtime')));
+ if(plan.policy==='B')c.memberships.push(...creatorRoles.map(role=>({role,member:'postgres',grantor:plan.grantor,admin:true,set:false,inherit:false})));
  const edge={role:plan.owner,member:plan.deployer,grantor:plan.grantor,admin:false,set:true,inherit:false};if(!c.memberships.some(e=>canonical(e)===canonical(edge)))c.memberships.push(edge);
  // Provider-owned schemas are never transferred as part of the candidate.
  // The exact owner and grantor tuples observed at E1 remain authoritative.
