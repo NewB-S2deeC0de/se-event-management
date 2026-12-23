@@ -69,7 +69,7 @@ export function validateLifecycle(life,{e1Policy,e1RawSha,observations=[],policy
  need(!life.e1.policy.context.roles.some(r=>wmsRoles.includes(r.name)),'E1_INVENTED_ROLE_PRESENCE');
  need(snapshotFunction(life.e1.policy.functions.find(f=>f.identity==='public.rls_auto_enable()')).acl.length===5,'E1_H02_NOT_BEFORE');
  if(life.e5.kind==='OBSERVED'){need(samePolicy(life.e5.policy,life.e4After.policy),'E5_UNEXPECTED_DELTA');assertPolicy(life.e5.policy,policy,{phase:'E5'});}
- if(life.plan.bootstrapPlan){need(life.plan.bootstrapPlan.policy===policy,'BOOTSTRAP_POLICY');assertPolicy(life.e6Expected.policy,policy);assertPolicy(life.postExpected.policy,policy);}
+ if(life.plan.bootstrapPlan){need(life.plan.bootstrapPlan.policy===policy,'BOOTSTRAP_POLICY');assertPolicy(life.e6Expected.policy,policy,{phase:'E6',bootstrapPlan:life.plan.bootstrapPlan});assertPolicy(life.postExpected.policy,policy,{phase:'POSTCLEANUP',bootstrapPlan:life.plan.bootstrapPlan});}
  if(life.e6.kind==='OBSERVED'){need(life.e6Expected.kind==='PROJECTED'&&samePolicy(life.e6.policy,life.e6Expected.policy),'E6_BOOTSTRAP_MISMATCH');assertPolicy(life.e6.policy,policy);}
  if(life.post.kind==='OBSERVED')need(life.postExpected.kind==='PROJECTED'&&samePolicy(life.post.policy,life.postExpected.policy),'POSTCLEANUP_MISMATCH');
  if(purpose==='MATERIALIZE')need(life.e6Expected.kind==='PROJECTED'&&life.postExpected.kind==='PROJECTED','PENDING_INSTALL_PROJECTION');
