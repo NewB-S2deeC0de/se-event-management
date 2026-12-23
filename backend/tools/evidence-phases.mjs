@@ -24,12 +24,13 @@ export function projectE4(observed){
  const projected=recomputeRights(p);projected.context.schemaPrivileges=p.context.schemaPrivileges;projected.context.effectivePrivileges=canonicalSet(p.context.effectivePrivileges.map(r=>r.signature==='public.rls_auto_enable()'?projected.context.effectivePrivileges.find(q=>q.role===r.role&&q.signature===r.signature):r));return normalizePolicy(projected);
 }
 const profile=(name,login,createRole=false)=>({name,login,super:false,bypass:false,createRole,createDb:false,inherit:false,replication:false,config:null});
-export function validateBootstrapPlan(plan){fixedKeys(plan,['policy','owner','deployer','grantor']);need(['A','B'].includes(plan.policy)&&plan.grantor==='supabase_admin'&&[plan.owner,plan.deployer].every(n=>typeof n==='string'&&/^\w{1,63}$/u.test(n))&&plan.owner!==plan.deployer&&[plan.owner,plan.deployer].every(n=>![...wmsRoles,'postgres','supabase_admin','anon','authenticated','service_role','dashboard_user','authenticator','supabase_auth_admin','supabase_realtime_admin'].includes(n)),'BOOTSTRAP_PLAN');return plan;}
+export function validateBootstrapPlan(plan){fixedKeys(plan,['policy','owner','deployer','grantor','maintenanceBoundary']);need(['A','B'].includes(plan.policy)&&typeof plan.maintenanceBoundary==='boolean'&&plan.grantor==='supabase_admin'&&[plan.owner,plan.deployer].every(n=>typeof n==='string'&&/^\w{1,63}$/u.test(n))&&plan.owner!==plan.deployer&&[plan.owner,plan.deployer].every(n=>![...wmsRoles,'postgres','supabase_admin','anon','authenticated','service_role','dashboard_user','authenticator','supabase_auth_admin','supabase_realtime_admin'].includes(n)),'BOOTSTRAP_PLAN');return plan;}
 export function projectBootstrap(after,plan){
  validateBootstrapPlan(plan);const p=normalizePolicy(after),c=p.context;need(!c.roles.some(r=>wmsRoles.includes(r.name)),'BOOTSTRAP_SOURCE_ROLES_PRESENT');
  for(const r of [profile(plan.owner,false),profile(plan.deployer,true,true)]){const old=c.roles.find(x=>x.name===r.name);if(old)need(canonical(old)===canonical(r),'BOOTSTRAP_ACTOR_PROFILE');else c.roles.push(r);}
- c.roles.push(...creatorRoles.filter(n=>n!==plan.owner&&n!==plan.deployer).map(n=>profile(n,n==='wms_app_runtime')));
- if(plan.policy==='B')c.memberships.push(...creatorRoles.map(role=>({role,member:'postgres',grantor:plan.grantor,admin:true,set:false,inherit:false})));
+ const retained=plan.maintenanceBoundary===true?creatorRoles:wmsRoles;
+ c.roles.push(...retained.filter(n=>n!==plan.owner&&n!==plan.deployer).map(n=>profile(n,n==='wms_app_runtime')));
+ if(plan.policy==='B')c.memberships.push(...retained.map(role=>({role,member:'postgres',grantor:plan.grantor,admin:true,set:false,inherit:false})));
  const edge={role:plan.owner,member:plan.deployer,grantor:plan.grantor,admin:false,set:true,inherit:false};if(!c.memberships.some(e=>canonical(e)===canonical(edge)))c.memberships.push(edge);
  // Provider-owned schemas are never transferred as part of the candidate.
  // The exact owner and grantor tuples observed at E1 remain authoritative.

@@ -4,7 +4,7 @@ import {projectBootstrap} from '../tools/evidence-phases.mjs';
 import {assertMembershipPolicy,creatorRoles} from '../tools/foundation-policy-candidate.mjs';
 
 const empty={actors:[],context:{roles:[],schemas:[],memberships:[],schemaPrivileges:[],effectivePrivileges:[],defaultPrivileges:[]},functions:[]};
-const plan={policy:'B',owner:'wms_test_owner',deployer:'wms_test_deployer',grantor:'supabase_admin'};
+const plan={policy:'B',owner:'wms_test_owner',deployer:'wms_test_deployer',grantor:'supabase_admin',maintenanceBoundary:true};
 
 test('D1/D2/D5 projects six creator ADMIN edges with distinct grantor policy',()=>{
  const p=projectBootstrap(empty,plan);
