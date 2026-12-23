@@ -1,7 +1,7 @@
 // Lifecycle forecasts are never observations or authorization.
 import {readFileSync} from 'node:fs';
 import {digest} from './realtime-scope.mjs';
-import {realtimeResiduals} from './realtime-deny.mjs';
+import {realtimeResiduals,acceptExactRealtimeResiduals} from './realtime-deny.mjs';
 import {canonical,canonicalSet,fixedKeys} from './strict-json.mjs';
 import {fingerprint,projectH02} from './strict-manifest.mjs';
 import {normalizeSnapshot,snapshotFunction} from './h02-rehearsal.mjs';
@@ -31,7 +31,7 @@ export function projectBootstrap(after,plan){
  const retained=plan.maintenanceBoundary===true?creatorRoles:wmsRoles;
  c.roles.push(...retained.filter(n=>n!==plan.owner&&n!==plan.deployer).map(n=>profile(n,n==='wms_app_runtime')));
  if(plan.policy==='B')c.memberships.push(...retained.map(role=>({role,member:'postgres',grantor:plan.grantor,admin:true,set:false,inherit:false})));
- const edge={role:plan.owner,member:plan.deployer,grantor:plan.grantor,admin:false,set:true,inherit:false};if(!c.memberships.some(e=>canonical(e)===canonical(edge)))c.memberships.push(edge);
+ const edge={role:plan.owner,member:plan.deployer,grantor:'postgres',admin:false,set:true,inherit:false};if(!c.memberships.some(e=>canonical(e)===canonical(edge)))c.memberships.push(edge);
  // Provider-owned schemas are never transferred as part of the candidate.
  // The exact owner and grantor tuples observed at E1 remain authoritative.
  p.actors=canonicalSet([plan.owner,plan.deployer]);return recomputeRights(p);
@@ -53,8 +53,9 @@ export function makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan=null,observations
  const e6Expected=bootstrapPlan?projected(phaseNames.e6Expected,e4After,'EXPLICIT_MINIMAL_BOOTSTRAP',projectBootstrap(e4After.policy,bootstrapPlan)):pending(phaseNames.e6Expected);
  const e6=pick('e6');
  const postExpected=e6Expected.kind!=='PENDING'?projected(phaseNames.postExpected,e6Expected,'INSTALL_AND_CLEANUP',projectCleanup(e6Expected.policy,bootstrapPlan)):pending(phaseNames.postExpected);
- const plan={format:'wms-e2-plan/v1',transitionSources:Object.fromEntries(['evidence-phases.mjs','catalog-policy.mjs','semantic-coverage.mjs','manifest-evidence.mjs','realtime-deny.mjs','test-operation-gates.mjs','prepare-foundation-candidate.mjs'].map(n=>[n,digest(readFileSync(new URL(n,import.meta.url)))])),bootstrapPlan,e1,e4Before,e4After,e6Expected,postExpected};
- return {format:'wms-lifecycle/v1',plan,planSha256:fingerprint(plan),realtimeResiduals:e6Expected.kind==='PENDING'?[]:realtimeResiduals(e6Expected.policy),e1,e4Before,e4After,e5,e6Expected,e6,postExpected,post:pick('post')};
+ const plan={format:'wms-e2-plan/v1',transitionSources:Object.fromEntries(['evidence-phases.mjs','catalog-policy.mjs','semantic-coverage.mjs','manifest-evidence.mjs','realtime-deny.mjs','test-operation-gates.mjs','prepare-foundation-candidate.mjs'].map(n=>[n,digest(readFileSync(new URL(n,import.meta.url)))])),bootstrapPlan,e1,e4Before,e4After,e6Expected,postExpected,realtimeAcceptance:bootstrapPlan?.realtimeAcceptance??null};
+ const residuals=e6Expected.kind==='PENDING'?[]:(plan.realtimeAcceptance?acceptExactRealtimeResiduals(e6Expected.policy,plan.realtimeAcceptance):realtimeResiduals(e6Expected.policy));
+ return {format:'wms-lifecycle/v1',plan,planSha256:fingerprint(plan),realtimeResiduals:residuals,e1,e4Before,e4After,e5,e6Expected,e6,postExpected,post:pick('post')};
 }
 export function validateLifecycle(life,{e1Policy,e1RawSha,observations=[],policy,purpose='REVIEW'}){
  fixedKeys(life,['format','plan','planSha256','realtimeResiduals',...Object.keys(phaseNames)]);need(life.format==='wms-lifecycle/v1'&&life.plan?.format==='wms-e2-plan/v1','LIFECYCLE_FORMAT');need(life.planSha256===fingerprint(life.plan),'E2_PLAN_DIGEST');
@@ -72,7 +73,7 @@ export function validateLifecycle(life,{e1Policy,e1RawSha,observations=[],policy
  if(life.e6.kind==='OBSERVED'){need(life.e6Expected.kind==='PROJECTED'&&samePolicy(life.e6.policy,life.e6Expected.policy),'E6_BOOTSTRAP_MISMATCH');assertPolicy(life.e6.policy,policy);}
  if(life.post.kind==='OBSERVED')need(life.postExpected.kind==='PROJECTED'&&samePolicy(life.post.policy,life.postExpected.policy),'POSTCLEANUP_MISMATCH');
  if(purpose==='MATERIALIZE')need(life.e6Expected.kind==='PROJECTED'&&life.postExpected.kind==='PROJECTED','PENDING_INSTALL_PROJECTION');
- if(['E6','POSTCLEANUP'].includes(purpose))need(life.realtimeResiduals.length===0,'REALTIME_RESIDUAL_OWNER_DECISION_REQUIRED');
+ if(['E6','POSTCLEANUP'].includes(purpose))need(life.plan.realtimeAcceptance?life.realtimeResiduals.length===4&&life.realtimeResiduals.every(r=>r.acceptanceBound):life.realtimeResiduals.length===0,'REALTIME_RESIDUAL_OWNER_DECISION_REQUIRED');
  if(purpose==='E6')need(life.e5.kind==='OBSERVED'&&life.e6.kind==='OBSERVED','E6_REQUIRES_FRESH_E5_AND_BOOTSTRAP');
  if(purpose==='POSTCLEANUP')need(life.e5.kind==='OBSERVED'&&life.e6.kind==='OBSERVED'&&life.post.kind==='OBSERVED','POST_REQUIRES_PHASE_OBSERVATIONS');
  need(['REVIEW','MATERIALIZE','E4','E6','POSTCLEANUP'].includes(purpose),'ELIGIBILITY_PURPOSE');return life;

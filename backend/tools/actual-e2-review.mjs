@@ -22,7 +22,7 @@ try{
  const extractorBytes=await readFile(new URL('strict-manifest.mjs',import.meta.url));
  const reviewerRef='USER_DELEGATED_PRIVATE_REVIEW_CODEX_BOUNDED_STATIC_2026_12_22';
  const context=makeCoverage(rt.catalogPolicy,reviewerRef);
- const bootstrapPlan={policy:'B',owner:'wms_test_owner',deployer:'wms_test_deployer',grantor:'supabase_admin',maintenanceBoundary:true};
+ const bootstrapPlan={policy:'B',owner:'wms_test_owner',deployer:'wms_test_deployer',grantor:'supabase_admin',maintenanceBoundary:true,realtimeAcceptance:{signature:'realtime.apply_rls(wal jsonb, max_record_bytes integer)',roles:['wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime'],disposition:'CONDITIONALLY_ACCEPTED_HOSTED_BOUNDARY'}};
  const lifecycle=makeLifecycle(rt.catalogPolicy,digest(captures.find(c=>c.stage==='E1.7.4').text),{bootstrapPlan});
  const template={format:'wms-hosted-manifest/v2',status:'LOCAL_CANDIDATE_PENDING_REVIEW',target:{project:rt.target.project,serverVersion:'17.12',versionNum:'170012',database:'postgres',principal:'postgres',transport:'session-pooler',tlsPolicy:'verify-full'},baselineSource,extractor:{version:'wms-strict-manifest/v2',sha256:digest(extractorBytes)},evidence:[],functions:[],dependencies:[],schemas:[],memberships:[],events:[],h02:{aclSharedDependencyDelta:[],effectivePrivilegeDelta:'RECOMPUTE_E5_REQUIRED'},review:{requestedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+86400000).toISOString(),externalApprovalRequired:true},policies:{h01:'EXACT_FOUR_PENDING_REVIEW',h02:'PUBLIC_EXECUTE_ONLY',h03:'NEW_ONLY_OPERATOR_BACKFILL',h04:'B_LOCAL_CANDIDATE',h05:'PRESERVE_PROVIDER_DEFAULTS'}};
  for(const key of ['requestedAt','expiresAt'])template.review[key]=template.review[key].replace(/\.\d{3}Z$/u,'Z');

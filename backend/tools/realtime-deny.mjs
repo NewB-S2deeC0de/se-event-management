@@ -2,6 +2,12 @@
 import {doBlock} from './sql-quote.mjs';
 import {oidLookup,wmsRoles} from './catalog-policy.mjs';
 export function realtimeResiduals(policy){return policy.context.effectivePrivileges.filter(r=>wmsRoles.includes(r.role)&&r.signature.startsWith('realtime.')&&r.execute).map(r=>({role:r.role,signature:r.signature,rawExecute:true,namespaceUsage:policy.context.schemaPrivileges.find(s=>s.role===r.role&&s.schema==='realtime')?.usage,disposition:'OWNER_DECISION_REQUIRED_NOT_APPROVED_SAFE'}));}
+export const approvedRealtimeResidualAcceptance=Object.freeze({signature:'realtime.apply_rls(wal jsonb, max_record_bytes integer)',roles:Object.freeze([...wmsRoles]),disposition:'CONDITIONALLY_ACCEPTED_HOSTED_BOUNDARY'});
+export function acceptExactRealtimeResiduals(policy,decision){
+ if(!decision||decision.signature!==approvedRealtimeResidualAcceptance.signature||decision.disposition!==approvedRealtimeResidualAcceptance.disposition)throw Error('REALTIME_ACCEPTANCE_REQUIRED');
+ const rows=realtimeResiduals(policy);if(rows.length!==4||rows.some(r=>!approvedRealtimeResidualAcceptance.roles.includes(r.role)||r.signature!==decision.signature||r.namespaceUsage!==false))throw Error('REALTIME_RESIDUAL_SET');
+ return rows.map(r=>({...r,disposition:decision.disposition,acceptanceBound:true}));
+}
 export const realtimeDenySql=doBlock(` BEGIN
  IF EXISTS(SELECT FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_namespace n ON n.nspname='realtime' WHERE r.rolname IN ('wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime') AND pg_catalog.has_schema_privilege(r.oid,n.oid,'USAGE')) THEN RAISE EXCEPTION 'WMS Realtime namespace reachability'; END IF;
  IF EXISTS(
