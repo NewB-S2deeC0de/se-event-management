@@ -12,8 +12,8 @@ export function verifyRealtimeScope(bytes,{expectedRecordSha256,collectorBytes,s
  try{
   if(!/^[a-f0-9]{64}$/u.test(expectedRecordSha256??'')||digest(bytes)!==expectedRecordSha256||!collectorBytes)fail();
   const r=parseStrictJson(Buffer.from(bytes).toString('utf8'));
-  fixedKeys(r,['format','environment','operation','operator','ownerAuthorizationReference','operatorAuthorizationReference','reviewer','reviewerAccessReference','evidenceSourceRevision','collectorSha256','supportSources','target','scope','restrictions','validFrom','expiresAt']);
-  if(r.format!=='wms-e17-scope/v1'||r.environment!=='isolated-test'||r.operation!=='E1.7.4_BOUNDED_READ_ONLY_CAPTURE'||r.operator!==operator||r.evidenceSourceRevision!==evidenceRevision||sourceRevision!==evidenceRevision||r.collectorSha256!==digest(collectorBytes)||!['ownerAuthorizationReference','operatorAuthorizationReference','reviewer','reviewerAccessReference'].every(k=>text(r[k])))fail();
+  fixedKeys(r,['format','environment','operation','operator','ownerAuthorizationReference','operatorAuthorizationReference','reviewer','reviewerAccessReference','evidenceSourceRevision','authorizedSourceRevision','collectorSha256','supportSources','target','scope','restrictions','validFrom','expiresAt']);
+  if(r.format!=='wms-e17-scope/v1'||r.environment!=='isolated-test'||r.operation!=='E1.7.4_BOUNDED_READ_ONLY_CAPTURE'||r.operator!==operator||r.evidenceSourceRevision!==evidenceRevision||!/^[a-f0-9]{40}$/u.test(r.authorizedSourceRevision)||sourceRevision!==r.authorizedSourceRevision||r.collectorSha256!==digest(collectorBytes)||!['ownerAuthorizationReference','operatorAuthorizationReference','reviewer','reviewerAccessReference'].every(k=>text(r[k])))fail();
   fixedKeys(r.supportSources,supportSourceNames);fixedKeys(supportSources,supportSourceNames);
   if(Object.keys(r.supportSources).some(k=>r.supportSources[k]!==digest(supportSources[k])))fail();
   fixedKeys(r.target,Object.keys(realtimeTarget));if(Object.keys(realtimeTarget).some(k=>r.target[k]!==realtimeTarget[k]))fail();

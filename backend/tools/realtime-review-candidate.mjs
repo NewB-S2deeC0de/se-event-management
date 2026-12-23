@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url';
 
 const project = 'mvvrejbrsiqihxkgwmtd';
 const host = 'aws-1-ap-northeast-2.pooler.supabase.com';
-const revision = '73e4877369db0295012d39854cb92f23e8227fce';
 const root = join(homedir(), '.config', 'wms-test');
 const ca = join(root, 'supabase-ca.crt');
 const fail = code => { throw Object.assign(new Error('Capture stopped'), { code }); };
@@ -31,7 +30,7 @@ async function main() {
   process.umask(0o077);
   if (process.argv.length !== 3 || process.argv[2] !== "--owner-operator-scope-confirmed") fail("SCOPE_CONFIRMATION_REQUIRED");
   if (userInfo().username !== 'anhnguyen' || process.versions.node !== '24.24.0') fail('LOCAL_USER_OR_NODE_MISMATCH');
-  if (git('rev-parse', 'HEAD') !== revision || git('status', '--porcelain')) fail('SOURCE_MISMATCH_OR_DIRTY');
+  if (git('status', '--porcelain')) fail('SOURCE_MISMATCH_OR_DIRTY');
   const dir = protectedPath(root,true);
   if (!dir.isDirectory() || (dir.mode & 0o077) !== 0 || dir.uid !== process.getuid()) fail('UNPROTECTED_EVIDENCE_DIRECTORY');
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0' || process.env.NODE_EXTRA_CA_CERTS !== ca || !protectedPath(ca).isFile()) fail('TLS_CONFIGURATION_INVALID');
@@ -41,12 +40,13 @@ async function main() {
   protectedPath(scopePath);
   const scopeBytes=readFileSync(scopePath);
   if(!/^[a-f0-9]{64}$/.test(process.env.WMS_E17_SCOPE_RECORD_SHA256)||createHash('sha256').update(scopeBytes).digest('hex')!==process.env.WMS_E17_SCOPE_RECORD_SHA256)fail('SCOPE_RECORD_REJECTED');
-  const scopeEnvelope=JSON.parse(scopeBytes.toString('utf8')),supportSources={};
+  const scopeEnvelope=JSON.parse(scopeBytes.toString('utf8')),revision=scopeEnvelope.authorizedSourceRevision,supportSources={};
   for(const name of ['realtime-scope.mjs','strict-json.mjs','catalog-policy.mjs','h02-rehearsal.mjs','strict-manifest.mjs','foundation-policy-candidate.mjs','sql-quote.mjs']){
     supportSources[name]=readFileSync(new URL(name,import.meta.url));
     if(createHash('sha256').update(supportSources[name]).digest('hex')!==scopeEnvelope.supportSources?.[name])fail('SCOPE_RECORD_REJECTED');
   }
   const {verifyRealtimeScope}=await import('./realtime-scope.mjs');
+  if (git('rev-parse','HEAD') !== revision) fail('SOURCE_MISMATCH_OR_DIRTY');
   const scopeBinding=verifyRealtimeScope(scopeBytes,{expectedRecordSha256:process.env.WMS_E17_SCOPE_RECORD_SHA256,collectorBytes:readFileSync(fileURLToPath(import.meta.url)),supportSources,sourceRevision:git('rev-parse','HEAD'),operator:userInfo().username});
   const envPath = process.env.WMS_TEST_ENV_FILE;
   if (!envPath) fail('CREDENTIAL_FILE_PATH_MISSING');
