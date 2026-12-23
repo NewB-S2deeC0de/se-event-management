@@ -9,7 +9,7 @@ const plan={policy:'B',owner:'wms_test_owner',deployer:'wms_test_deployer',grant
 test('D1/D2/D5 projects six creator ADMIN edges with distinct grantor policy',()=>{
  const p=projectBootstrap(empty,plan);
  assert.deepEqual(p.context.roles.filter(r=>creatorRoles.includes(r.name)).map(r=>r.name).sort(),[...creatorRoles].sort());
- assert.equal(p.context.memberships.filter(e=>e.grantor==='supabase_admin').length,6);
+ assert.equal(p.context.memberships.filter(e=>e.grantor==='supabase_admin'&&e.admin===true).length,6);
  assert.ok(p.context.memberships.every(e=>e.admin===true&&e.set===false&&e.inherit===false));
 });
 
