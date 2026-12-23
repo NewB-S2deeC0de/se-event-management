@@ -31,7 +31,8 @@ export function projectBootstrap(after,plan){
  const retained=plan.maintenanceBoundary===true?creatorRoles:wmsRoles;
  c.roles.push(...retained.filter(n=>n!==plan.owner&&n!==plan.deployer).map(n=>profile(n,n==='wms_app_runtime')));
  if(plan.policy==='B')c.memberships.push(...retained.map(role=>({role,member:'postgres',grantor:plan.grantor,admin:true,set:false,inherit:false})));
- const edge={role:plan.owner,member:plan.deployer,grantor:'postgres',admin:false,set:true,inherit:false};if(!c.memberships.some(e=>canonical(e)===canonical(edge)))c.memberships.push(edge);
+ const tempGrantor=plan.maintenanceBoundary===true?'postgres':plan.grantor;
+ const edge={role:plan.owner,member:plan.deployer,grantor:tempGrantor,admin:false,set:true,inherit:false};if(!c.memberships.some(e=>canonical(e)===canonical(edge)))c.memberships.push(edge);
  // Provider-owned schemas are never transferred as part of the candidate.
  // The exact owner and grantor tuples observed at E1 remain authoritative.
  p.actors=canonicalSet([plan.owner,plan.deployer]);return recomputeRights(p);
@@ -70,8 +71,8 @@ export function validateLifecycle(life,{e1Policy,e1RawSha,observations=[],policy
  need(snapshotFunction(life.e1.policy.functions.find(f=>f.identity==='public.rls_auto_enable()')).acl.length===5,'E1_H02_NOT_BEFORE');
  if(life.e5.kind==='OBSERVED'){need(samePolicy(life.e5.policy,life.e4After.policy),'E5_UNEXPECTED_DELTA');assertPolicy(life.e5.policy,policy,{phase:'E5'});}
  if(life.plan.bootstrapPlan){need(life.plan.bootstrapPlan.policy===policy,'BOOTSTRAP_POLICY');assertPolicy(life.e6Expected.policy,policy,{phase:'E6',bootstrapPlan:life.plan.bootstrapPlan});assertPolicy(life.postExpected.policy,policy,{phase:'POSTCLEANUP',bootstrapPlan:life.plan.bootstrapPlan});}
- if(life.e6.kind==='OBSERVED'){need(life.e6Expected.kind==='PROJECTED'&&samePolicy(life.e6.policy,life.e6Expected.policy),'E6_BOOTSTRAP_MISMATCH');assertPolicy(life.e6.policy,policy);}
- if(life.post.kind==='OBSERVED')need(life.postExpected.kind==='PROJECTED'&&samePolicy(life.post.policy,life.postExpected.policy),'POSTCLEANUP_MISMATCH');
+ if(life.e6.kind==='OBSERVED'){need(life.e6Expected.kind==='PROJECTED'&&samePolicy(life.e6.policy,life.e6Expected.policy),'E6_BOOTSTRAP_MISMATCH');assertPolicy(life.e6.policy,policy,{phase:'E6',bootstrapPlan:life.plan.bootstrapPlan});}
+ if(life.post.kind==='OBSERVED'){need(life.postExpected.kind==='PROJECTED'&&samePolicy(life.post.policy,life.postExpected.policy),'POSTCLEANUP_MISMATCH');assertPolicy(life.post.policy,policy,{phase:'POSTCLEANUP',bootstrapPlan:life.plan.bootstrapPlan});}
  if(purpose==='MATERIALIZE')need(life.e6Expected.kind==='PROJECTED'&&life.postExpected.kind==='PROJECTED','PENDING_INSTALL_PROJECTION');
  if(['E6','POSTCLEANUP'].includes(purpose))need(life.plan.realtimeAcceptance?life.realtimeResiduals.length===4&&life.realtimeResiduals.every(r=>r.acceptanceBound):life.realtimeResiduals.length===0,'REALTIME_RESIDUAL_OWNER_DECISION_REQUIRED');
  if(purpose==='E6')need(life.e5.kind==='OBSERVED'&&life.e6.kind==='OBSERVED','E6_REQUIRES_FRESH_E5_AND_BOOTSTRAP');

@@ -21,6 +21,6 @@ export function verifyRealtimeScope(bytes,{expectedRecordSha256,collectorBytes,s
   fixedKeys(r.restrictions,['readOnlyTransaction','functionInvocation','additionalBodies','userData','mutations']);
   if(r.restrictions.readOnlyTransaction!==true||['functionInvocation','additionalBodies','userData','mutations'].some(k=>r.restrictions[k]!==false))fail();
   if(!instant(r.validFrom)||!instant(r.expiresAt)||Date.parse(r.validFrom)>now||Date.parse(r.expiresAt)<=now||Date.parse(r.validFrom)>=Date.parse(r.expiresAt))fail();
-  return {scopeRecordSha256:expectedRecordSha256,collectorSha256:r.collectorSha256,supportSources:r.supportSources,evidenceSourceRevision:sourceRevision,authorization:'EXTERNAL_RECORD_MATCHED_NOT_INDEPENDENTLY_AUTHENTICATED',privateReviewComplete:false,approvedManifest:false};
+  return {scopeRecordSha256:expectedRecordSha256,collectorSha256:r.collectorSha256,supportSources:r.supportSources,evidenceSourceRevision:r.evidenceSourceRevision,authorizedSourceRevision:r.authorizedSourceRevision,authorization:'EXTERNAL_RECORD_MATCHED_NOT_INDEPENDENTLY_AUTHENTICATED',privateReviewComplete:false,approvedManifest:false};
  }catch{fail();}
 }

@@ -4,8 +4,12 @@ import {oidLookup,wmsRoles} from './catalog-policy.mjs';
 export function realtimeResiduals(policy){return policy.context.effectivePrivileges.filter(r=>wmsRoles.includes(r.role)&&r.signature.startsWith('realtime.')&&r.execute).map(r=>({role:r.role,signature:r.signature,rawExecute:true,namespaceUsage:policy.context.schemaPrivileges.find(s=>s.role===r.role&&s.schema==='realtime')?.usage,disposition:'OWNER_DECISION_REQUIRED_NOT_APPROVED_SAFE'}));}
 export const approvedRealtimeResidualAcceptance=Object.freeze({signature:'realtime.apply_rls(wal jsonb, max_record_bytes integer)',roles:Object.freeze([...wmsRoles]),disposition:'CONDITIONALLY_ACCEPTED_HOSTED_BOUNDARY'});
 export function acceptExactRealtimeResiduals(policy,decision){
- if(!decision||decision.signature!==approvedRealtimeResidualAcceptance.signature||decision.disposition!==approvedRealtimeResidualAcceptance.disposition)throw Error('REALTIME_ACCEPTANCE_REQUIRED');
- const rows=realtimeResiduals(policy);if(rows.length!==4||rows.some(r=>!approvedRealtimeResidualAcceptance.roles.includes(r.role)||r.signature!==decision.signature||r.namespaceUsage!==false))throw Error('REALTIME_RESIDUAL_SET');
+ if(!decision||decision.signature!==approvedRealtimeResidualAcceptance.signature||decision.disposition!==approvedRealtimeResidualAcceptance.disposition||!Array.isArray(decision.roles)||decision.roles.length!==approvedRealtimeResidualAcceptance.roles.length||new Set(decision.roles).size!==approvedRealtimeResidualAcceptance.roles.length||!decision.roles.every(r=>approvedRealtimeResidualAcceptance.roles.includes(r)))throw Error('REALTIME_ACCEPTANCE_REQUIRED');
+ const rt=policy.functions?.find(f=>f.identity===decision.signature);
+ if(!rt||rt.owner!=='supabase_realtime_admin'||rt.securityDefiner!==false||!Array.isArray(rt.dependencies)||rt.dependencies.some(d=>d.referencedClass==='pg_proc'&&/^(?:function )?realtime\.apply_rls\(/u.test(d.referencedIdentity)))throw Error('REALTIME_RESIDUAL_SET');
+ if(policy.context.effectivePrivileges.some(r=>wmsRoles.includes(r.role)&&r.signature.startsWith('realtime.')&&r.grantable!==false))throw Error('REALTIME_RESIDUAL_SET');
+ if(policy.context.schemaPrivileges.some(s=>wmsRoles.includes(s.role)&&s.schema==='realtime'&&(s.usage!==false||s.create!==false)))throw Error('REALTIME_RESIDUAL_SET');
+ const rows=realtimeResiduals(policy);if(rows.length!==4||new Set(rows.map(r=>r.role)).size!==4||rows.some(r=>!approvedRealtimeResidualAcceptance.roles.includes(r.role)||r.signature!==decision.signature||r.namespaceUsage!==false))throw Error('REALTIME_RESIDUAL_SET');
  return rows.map(r=>({...r,disposition:decision.disposition,acceptanceBound:true}));
 }
 export const realtimeDenySql=doBlock(` BEGIN

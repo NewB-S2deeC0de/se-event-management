@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {roles,assertMembershipPolicy,newOnlyProvisioning} from '../tools/foundation-policy-candidate.mjs';
+import {roles,creatorRoles,assertMembershipPolicy,newOnlyProvisioning} from '../tools/foundation-policy-candidate.mjs';
 const edges=roles.map(role=>({role,member:'postgres',grantor:'supabase_admin',admin:true,set:false,inherit:false}));
 test('A remains default and B requires four exact retained edges',()=>{
  assert.equal(assertMembershipPolicy([]),true);assert.throws(()=>assertMembershipPolicy(edges));
@@ -12,6 +12,15 @@ test('A remains default and B requires four exact retained edges',()=>{
  }
  assert.throws(()=>assertMembershipPolicy([...edges,edges[0]],'B'));
  assert.throws(()=>assertMembershipPolicy([...edges,{role:'attacker',member:roles[0]}],'B'));
+});
+test('F04 requires exact four local or six hosted creator role sets, never a count',()=>{
+ const hostedEdges=creatorRoles.map(role=>({role,member:'postgres',grantor:'supabase_admin',admin:true,set:false,inherit:false}));
+ const substituted=['wms_read_owner','wms_mutation_owner','wms_test_owner','wms_test_deployer'].map(role=>({role,member:'postgres',grantor:'supabase_admin',admin:true,set:false,inherit:false}));
+ assert.throws(()=>assertMembershipPolicy(substituted,'B'),/Unexpected H04-B edge/);
+ assert.throws(()=>assertMembershipPolicy(substituted,'B',{maintenanceBoundary:true}),/Missing retained creator edge/);
+ assert.equal(assertMembershipPolicy(hostedEdges,'B',{maintenanceBoundary:true}),true);
+ assert.throws(()=>assertMembershipPolicy(edges,'B',{maintenanceBoundary:true}),/Missing retained creator edge/);
+ assert.throws(()=>assertMembershipPolicy(hostedEdges,'B'),/Unexpected H04-B edge/);
 });
 test('NEW-only candidate retires bridge without changing trigger or normalization',()=>{
  const source=readFileSync(new URL('../../database/drafts/foundation/030_provisioning.sql',import.meta.url),'utf8');
