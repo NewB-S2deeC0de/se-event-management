@@ -283,7 +283,7 @@ test('E6 rejects invalid E5 completion/observation, handles temp-authority recov
  assert.equal(await runHostedPhaseExecutor(['--e5-observe','a5','m','p','art5',join('out-e4','e4-completion.json'),'env','ca',SOURCE,'out-e5-badid'],{...deps(badIdClient),write:s=>out=JSON.parse(s)}),2);
  assert.equal(out.code,'IDENTITY_OR_VERSION_MISMATCH');
 
- // Failure inside 020 after granting temp owner authority triggers ROLLBACK, full revocation, and persists failure ledger.
+ // Failure inside 020 after granting temp owner authority triggers ROLLBACK, full revocation (owners + deployer), and persists failure ledger.
  const failClient=makeChainClient({e6Expected,postExpected,failSql:'-- 020\n'});
  const failMem=makeMemoryFs(files);
  const rcFail=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-fail'],{...failMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>failClient,write:s=>out=JSON.parse(s)});
@@ -292,12 +292,16 @@ test('E6 rejects invalid E5 completion/observation, handles temp-authority recov
  assert.equal(out.committed,true);
  assert.equal(out.recovery.attempted,true);
  assert.deepEqual(out.recovery.failed,[]);
- assert.equal(out.recovery.revoked.length,6);
+ assert.equal(out.recovery.revoked.length,8);
+ assert.deepEqual(out.residualAuthority,{tempOwnerAuthority:false,deployerTempGrant:false,deployerCreateRole:false});
  assert.ok(failClient.queries.includes('REVOKE "wms_read_owner" FROM postgres GRANTED BY postgres'));
  assert.ok(failClient.queries.includes('REVOKE CREATE ON SCHEMA wms FROM "wms_mutation_owner"'));
+ assert.ok(failClient.queries.includes('REVOKE "wms_test_owner" FROM "wms_test_deployer"'));
+ assert.ok(failClient.queries.includes('ALTER ROLE "wms_test_deployer" NOCREATEROLE'));
  const savedLedger=JSON.parse(failMem.written.get(join('out-e6-fail','e6-failure-ledger.json')).toString('utf8'));
- assert.equal(savedLedger.tempOwnerAuthorityGranted,true);
- assert.equal(savedLedger.recovery.revoked.length,6);
+ assert.equal(savedLedger.tempOwnerAuthorityGranted,false);
+ assert.deepEqual(savedLedger.residualAuthority,{tempOwnerAuthority:false,deployerTempGrant:false,deployerCreateRole:false});
+ assert.equal(savedLedger.recovery.revoked.length,8);
 
  // Post-commit receipt write failure in E6 reports exit 4 and committed=true.
  const rwMem=makeMemoryFs(files);
@@ -394,4 +398,119 @@ test('full E4 -> E5 -> E6 -> E7 chain aligns identity, unifies POSTCLEANUP_OBSER
  pkt.registerSha256=fingerprint(pkt.register);
  const postElig=evidenceEligibility(m,pkt,{purpose:'POSTCLEANUP',now:NOW});
  assert.equal(postElig.eligible,true,JSON.stringify(postElig));
+});
+
+test('E6 edge cases: partial CREATE ROLE tracking, post-commit expiry ledger, deployer residual recovery, and expiry boundary parity',async()=>{
+ const {x,manifestBytes,packetBytes}=buildHostedFixture();
+ const c=buildChainArtifacts(x,manifestBytes);
+ const e4After=x.evidencePacket.lifecycle.e4After.policy;
+ const e6Expected=x.evidencePacket.lifecycle.e6Expected.policy;
+ const postExpected=x.evidencePacket.lifecycle.postExpected.policy;
+ const files=new Map([
+  ['m',manifestBytes],['p',packetBytes],['env',ENV_BYTES],['ca',CA_BYTES],
+  ['a4',c.a4],['art4',c.e4Art],['a5',c.a5],['art5',c.e5Art],['a6',c.a6],['art6',c.e6Art],
+  [join('gen','receipt.json'),c.receiptBytes],
+  [join('gen','010.sql'),c.sqlFiles['010']],
+  [join('gen','020.sql'),c.sqlFiles['020']],
+  [join('gen','030.sql'),c.sqlFiles['030']],
+  [join('gen','040.sql'),c.sqlFiles['040']],
+  [join('gen','postcleanup.sql'),c.sqlPost],
+ ]);
+ const mem=makeMemoryFs(files);
+ let out;
+ assert.equal(await runHostedPhaseExecutor(['--e4-commit','a4','m','p','art4','env','ca',SOURCE,'out-e4'],{...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>makeChainClient({before:c.before,after:c.after}),write:s=>out=JSON.parse(s)}),0);
+ for(const [k,v] of mem.written)files.set(k,v);
+ assert.equal(await runHostedPhaseExecutor(['--e5-observe','a5','m','p','art5',join('out-e4','e4-completion.json'),'env','ca',SOURCE,'out-e5'],{...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>makeChainClient({e4After}),write:s=>out=JSON.parse(s)}),0);
+ for(const [k,v] of mem.written)files.set(k,v);
+
+ // 1. Second CREATE ROLE fails -> committed=true, createdRoles=['wms_test_owner'], phaseLedger=[].
+ const partialMem=makeMemoryFs(files);
+ const rcPartial=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-partial'],{
+  ...partialMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),
+  connect:async()=>makeChainClient({e6Expected,postExpected,failSql:'CREATE ROLE "wms_test_deployer" LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT NOBYPASSRLS'}),
+  write:s=>out=JSON.parse(s),
+ });
+ assert.equal(rcPartial,2);
+ assert.equal(out.committed,true);
+ assert.deepEqual(out.createdRoles,['wms_test_owner']);
+ assert.deepEqual(out.phaseLedger,[]);
+ assert.equal(out.recovery.attempted,false);
+ const partialLedger=JSON.parse(partialMem.written.get(join('out-e6-partial','e6-failure-ledger.json')).toString('utf8'));
+ assert.equal(partialLedger.committed,true);
+ assert.deepEqual(partialLedger.createdRoles,['wms_test_owner']);
+
+ // 2. Approval expires during final E6 checkPhaseCompletion (after DB mutations & postcleanup verified) -> exit 4, committed=true, ledger saved.
+ let tick=0;
+ const expE6Mem=makeMemoryFs(files);
+ const rcExpE6=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-exp'],{
+  ...expE6Mem,nodeVersion:'24.24.0',env:{},nowFn:()=>++tick>=4?Date.parse(EXPIRES):NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),
+  connect:async()=>makeChainClient({e6Expected,postExpected}),
+  write:s=>out=JSON.parse(s),
+ });
+ assert.equal(rcExpE6,4);
+ assert.equal(out.status,'COMMITTED_POSTCOMMIT_GATE_FAILED');
+ assert.equal(out.committed,true);
+ assert.equal(out.postcleanupVerified,true);
+ assert.equal(out.receiptWritten,false);
+ assert.equal(out.code,'OPERATION_GATE_BLOCKED');
+ const expLedger=JSON.parse(expE6Mem.written.get(join('out-e6-exp','e6-failure-ledger.json')).toString('utf8'));
+ assert.equal(expLedger.status,'COMMITTED_POSTCOMMIT_GATE_FAILED');
+ assert.equal(expLedger.committed,true);
+
+ // 3. Failure during 010 where deployer revoke fails -> residualAuthority clearly flags deployerCreateRole & tempGrant.
+ const baseResClient=makeChainClient({e6Expected,postExpected,failSql:'-- 010\n'});
+ const origQuery=baseResClient.query;
+ baseResClient.query=async sql=>{
+  if(sql==='REVOKE "wms_test_owner" FROM "wms_test_deployer"'||sql==='ALTER ROLE "wms_test_deployer" NOCREATEROLE'){
+   throw Object.assign(Error('revoke denied'),{code:'42501'});
+  }
+  return origQuery(sql);
+ };
+ const resMem=makeMemoryFs(files);
+ const rcRes=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-res'],{
+  ...resMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),
+  connect:async()=>baseResClient,
+  write:s=>out=JSON.parse(s),
+ });
+ assert.equal(rcRes,2);
+ assert.equal(out.committed,true);
+ assert.equal(out.recovery.attempted,true);
+ assert.equal(out.recovery.failed.length,2);
+ assert.deepEqual(out.residualAuthority,{tempOwnerAuthority:false,deployerTempGrant:true,deployerCreateRole:true});
+ const resLedger=JSON.parse(resMem.written.get(join('out-e6-res','e6-failure-ledger.json')).toString('utf8'));
+ assert.deepEqual(resLedger.residualAuthority,{tempOwnerAuthority:false,deployerTempGrant:true,deployerCreateRole:true});
+
+ // 4. Expiry boundary parity: completedAt === windowEnd and observedAt === windowEnd must be rejected before connecting.
+ for(const mutate of [
+  (comp,obs)=>{comp.completedAt=EXPIRES;obs.observedAt=EXPIRES;},
+  (comp,obs)=>{obs.observedAt=EXPIRES;},
+ ]){
+  const e5c=JSON.parse(files.get(join('out-e5','e5-completion.json')).toString('utf8'));
+  const e5o=JSON.parse(files.get(join('out-e5','e5-observation.json')).toString('utf8'));
+  mutate(e5c,e5o);
+  const compBuf=jsonBuf(e5c);
+  e5o.operationRecordSha256=digest(compBuf);
+  const bFiles=new Map(files);
+  bFiles.set(join('out-e5','e5-completion.json'),compBuf);
+  bFiles.set(join('out-e5','e5-observation.json'),jsonBuf(e5o));
+  const bMem=makeMemoryFs(bFiles);
+  const rcBoundary=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-bnd'],{
+   ...bMem,nodeVersion:'24.24.0',env:{},nowFn:()=>Date.parse(EXPIRES)+1000,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),
+   connect:()=>assert.fail('must not connect'),
+   write:s=>out=JSON.parse(s),
+  });
+  assert.equal(rcBoundary,2);
+  assert.ok(['E5_OBSERVATION_INVALID','OPERATION_GATE_BLOCKED'].includes(out.code),out.code);
+  // Check with non-expired E6 approval window so validatePriorObservation itself fires.
+  const a6Fresh=makeApproval('E6',manifestBytes,c.e6Art,{expiresAt:'2026-12-24T16:00:00Z'});
+  bFiles.set('a6',a6Fresh);
+  const bMem2=makeMemoryFs(bFiles);
+  const rcBoundary2=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-bnd2'],{
+   ...bMem2,nodeVersion:'24.24.0',env:{},nowFn:()=>Date.parse(EXPIRES)+1000,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),
+   connect:()=>assert.fail('must not connect'),
+   write:s=>out=JSON.parse(s),
+  });
+  assert.equal(rcBoundary2,2);
+  assert.equal(out.code,'E5_OBSERVATION_INVALID');
+ }
 });

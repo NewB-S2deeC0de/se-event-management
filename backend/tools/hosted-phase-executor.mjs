@@ -242,8 +242,9 @@ function validatePriorObservation(obsBytes,obs,{phase,sequence,previousReceiptSh
   !Number.isFinite(obsMs)||
   !Number.isFinite(now)||
   startMs>compStartMs||
+  compEndMs>=endMs||
   compEndMs>obsMs||
-  obsMs>endMs||
+  obsMs>=endMs||
   obsMs>now||
   now-obsMs>MAX_OBSERVATION_AGE_MS
  )fail(invalidCode);
@@ -554,15 +555,28 @@ export async function runHostedPhaseExecutor(args,{
    if(!assertWindowActive(approval,manifest,nowFn()))fail('WINDOW_EXPIRED_BEFORE_MUTATION');
    const dir=await makeOutDir(outPath);
    const phaseLedger=[];
+   const createdRoles=[];
+   let dbMutated=false;
    let tempOwnerAuthorityGranted=false;
+   let deployerCreateRoleActive=false;
+   let deployerTempGrantActive=false;
    let e6ObsPolicy,postObsPolicy,e6Identity;
    try{
     await client.query(`CREATE ROLE ${quoteIdent(owner)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`);
+    dbMutated=true;
+    createdRoles.push(owner);
     await client.query(`CREATE ROLE ${quoteIdent(deployer)} LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT NOBYPASSRLS`);
+    dbMutated=true;
+    createdRoles.push(deployer);
+    deployerCreateRoleActive=true;
     for(const r of wmsRoles){
      await client.query(`CREATE ROLE ${quoteIdent(r)} ${r==='wms_app_runtime'?'LOGIN':'NOLOGIN'} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`);
+     dbMutated=true;
+     createdRoles.push(r);
     }
     await client.query(`GRANT ${quoteIdent(owner)} TO ${quoteIdent(deployer)} WITH ADMIN FALSE, INHERIT FALSE, SET TRUE`);
+    dbMutated=true;
+    deployerTempGrantActive=true;
     phaseLedger.push('bootstrap-roles');
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try{
@@ -591,7 +605,9 @@ export async function runHostedPhaseExecutor(args,{
     }
     tempOwnerAuthorityGranted=false;
     await client.query(`REVOKE ${quoteIdent(owner)} FROM ${quoteIdent(deployer)}`);
+    deployerTempGrantActive=false;
     await client.query(`ALTER ROLE ${quoteIdent(deployer)} NOCREATEROLE`);
+    deployerCreateRoleActive=false;
     phaseLedger.push('revoke-temp-authority');
     await client.query(sqlPost.toString('utf8'));
     phaseLedger.push('postcleanup');
@@ -609,24 +625,47 @@ export async function runHostedPhaseExecutor(args,{
     const recovery={attempted:false,revoked:[],failed:[]};
     if(tempOwnerAuthorityGranted){
      recovery.attempted=true;
+     let ownerRevokeFailed=false;
      for(const r of OWNER_ROLES){
       const revokeCreate=`REVOKE CREATE ON SCHEMA wms FROM ${quoteIdent(r)}`;
       try{await client.query(revokeCreate);recovery.revoked.push(revokeCreate);}
-      catch(re){recovery.failed.push({action:revokeCreate,code:safeCode(re)});}
+      catch(re){ownerRevokeFailed=true;recovery.failed.push({action:revokeCreate,code:safeCode(re)});}
       const revokeMember=`REVOKE ${quoteIdent(r)} FROM postgres GRANTED BY postgres`;
       try{await client.query(revokeMember);recovery.revoked.push(revokeMember);}
-      catch(re){recovery.failed.push({action:revokeMember,code:safeCode(re)});}
+      catch(re){ownerRevokeFailed=true;recovery.failed.push({action:revokeMember,code:safeCode(re)});}
      }
+     tempOwnerAuthorityGranted=ownerRevokeFailed;
     }
+    if(deployerTempGrantActive){
+     recovery.attempted=true;
+     const revokeDeployer=`REVOKE ${quoteIdent(owner)} FROM ${quoteIdent(deployer)}`;
+     try{await client.query(revokeDeployer);recovery.revoked.push(revokeDeployer);deployerTempGrantActive=false;}
+     catch(re){recovery.failed.push({action:revokeDeployer,code:safeCode(re)});}
+    }
+    if(deployerCreateRoleActive){
+     recovery.attempted=true;
+     const dropCreateRole=`ALTER ROLE ${quoteIdent(deployer)} NOCREATEROLE`;
+     try{await client.query(dropCreateRole);recovery.revoked.push(dropCreateRole);deployerCreateRoleActive=false;}
+     catch(re){recovery.failed.push({action:dropCreateRole,code:safeCode(re)});}
+    }
+    const residualAuthority={
+     tempOwnerAuthority:tempOwnerAuthorityGranted,
+     deployerTempGrant:deployerTempGrantActive,
+     deployerCreateRole:deployerCreateRoleActive,
+    };
+    const committed=dbMutated||phaseLedger.length>0;
     const code=safeCode(e);
     const ledgerPath=join(dir,'e6-failure-ledger.json');
     const failLedger={
      stage:'E6',
      source,
      status:'E6_FAILED_PARTIAL_OR_BLOCKED',
+     committed,
+     createdRoles,
      code,
      phaseLedger,
      tempOwnerAuthorityGranted,
+     residualAuthority,
      recovery,
      startedAt,
      failedAt:toUtcSecond(Math.max(Date.parse(startedAt),nowFn())),
@@ -639,8 +678,10 @@ export async function runHostedPhaseExecutor(args,{
     write(JSON.stringify({
      status:'E6_FAILED_PARTIAL_OR_BLOCKED',
      stage:'E6',
-     committed:phaseLedger.length>0,
+     committed,
+     createdRoles,
      phaseLedger,
+     residualAuthority,
      recovery,
      ledgerPath:ledgerWritten?ledgerPath:null,
      code,
@@ -684,12 +725,48 @@ export async function runHostedPhaseExecutor(args,{
     windowEnd:approval.expiresAt,
    });
    const e6ObsBytes=Buffer.from(JSON.stringify(e6Obs,null,2)+'\n','utf8');
-   checkGateOrFail(()=>checkPhaseCompletion(e6Obs,{
-    approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E6',
-    actor:approval.actor,operator:approval.operator,
-    previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
-    now:Math.max(nowFn(),Date.parse(e6Obs.observedAt)),
-   }));
+   try{
+    checkGateOrFail(()=>checkPhaseCompletion(e6Obs,{
+     approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E6',
+     actor:approval.actor,operator:approval.operator,
+     previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
+     now:Math.max(nowFn(),Date.parse(e6Obs.observedAt)),
+    }));
+   }catch(e){
+    const code=safeCode(e);
+    const ledgerPath=join(dir,'e6-failure-ledger.json');
+    const failLedger={
+     stage:'E6',
+     source,
+     status:'COMMITTED_POSTCOMMIT_GATE_FAILED',
+     committed:true,
+     postcleanupVerified:true,
+     receiptWritten:false,
+     code,
+     phaseLedger,
+     createdRoles,
+     startedAt,
+     completedAt,
+     failedAt:toUtcSecond(Math.max(Date.parse(completedAt),nowFn())),
+    };
+    let ledgerWritten=false;
+    try{
+     await writeFile(ledgerPath,Buffer.from(JSON.stringify(failLedger,null,2)+'\n','utf8'));
+     ledgerWritten=true;
+    }catch{}
+    write(JSON.stringify({
+     status:'COMMITTED_POSTCOMMIT_GATE_FAILED',
+     stage:'E6',
+     committed:true,
+     postcleanupVerified:true,
+     receiptWritten:false,
+     path:dir,
+     phaseLedger,
+     ledgerPath:ledgerWritten?ledgerPath:null,
+     code,
+    }));
+    return 4;
+   }
    const queryPath=join(dir,'e6-query.sql'),completionPath=join(dir,'e6-completion.json'),e6ObsPath=join(dir,'e6-observation.json'),ledgerPath=join(dir,'e6-phase-ledger.json');
    const ledgerBytes=Buffer.from(JSON.stringify({stage:'E6',source,phaseLedger,postcleanupVerified:true,startedAt,completedAt},null,2)+'\n','utf8');
    try{
