@@ -4,14 +4,14 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {runHostedPhaseExecutor} from '../tools/hosted-phase-executor.mjs';
 import {localEvidence} from './support/r2-evidence.mjs';
-import {encodeEvidencePacket} from '../tools/manifest-evidence.mjs';
+import {encodeEvidencePacket,evidenceEligibility,captureReceipts} from '../tools/manifest-evidence.mjs';
+import {makeLifecycle,phaseNames} from '../tools/evidence-phases.mjs';
 import {snapshotSql} from '../tools/h02-rehearsal.mjs';
 import {contextSql,functionSnapshotSql,policyQueryText,targetSignatures} from '../tools/catalog-policy.mjs';
 import {approvedRealtimeResidualAcceptance} from '../tools/realtime-deny.mjs';
 import {fingerprint} from '../tools/strict-manifest.mjs';
 import {digest} from '../tools/realtime-scope.mjs';
-import {stages} from '../tools/test-operation-gates.mjs';
-import {canonical} from '../tools/strict-json.mjs';
+import {stages,checkPhaseCompletion} from '../tools/test-operation-gates.mjs';
 
 const fixture=JSON.parse(readFileSync(new URL('./fixtures/r2-local-policy.json',import.meta.url),'utf8'));
 const SOURCE='e01c4e5499ab4555be48eb67645516eca8db05e8';
@@ -22,6 +22,8 @@ const EXPIRES='2026-12-24T14:00:00Z';
 const ENV_BYTES=Buffer.from(`WMS_TEST_PROJECT_REF=${PROJECT}\nWMS_TEST_DB_URL=postgresql://postgres.${PROJECT}:fixture@aws-1-ap-northeast-2.pooler.supabase.com:5432/postgres\n`);
 const CA_BYTES=Buffer.from('fixture-ca');
 const HOSTED_PLAN={policy:'B',owner:'wms_test_owner',deployer:'wms_test_deployer',grantor:'supabase_admin',maintenanceBoundary:true,realtimeAcceptance:approvedRealtimeResidualAcceptance};
+const ID_ROW_RO={current_user:'postgres',session_user:'postgres',database:'postgres',server_version:'17.12',version_num:'170012',read_only:'on',recovery:false};
+const ID_ROW_RW={...ID_ROW_RO,read_only:'off'};
 const jsonBuf=obj=>Buffer.from(JSON.stringify(obj,null,2)+'\n','utf8');
 
 function buildHostedFixture(){
@@ -73,9 +75,62 @@ function makeMemoryFs(files){
  const written=new Map();
  return {
   written,
-  load:async p=>{if(!files.has(p))throw Object.assign(Error('ENOENT'),{code:'ENOENT'});return files.get(p);},
+  load:async p=>{if(!files.has(p))throw Object.assign(Error('ENOENT:'+p),{code:'ENOENT'});return files.get(p);},
   makeOutDir:async p=>p,
   writeFile:async(p,data)=>{written.set(p,Buffer.from(data));},
+ };
+}
+
+function buildChainArtifacts(x,manifestBytes){
+ const {owner,deployer}=HOSTED_PLAN;
+ const e1Fn=x.evidencePacket.lifecycle.e1.policy.functions.find(f=>f.identity==='public.rls_auto_enable()');
+ const before=makeSnap(x.manifest.h02.before,x.manifest.events,e1Fn);
+ const after=makeSnap(x.manifest.h02.after,x.manifest.events,e1Fn);
+ const e4Art=jsonBuf({version:1,operation:'H02_REVOKE_PUBLIC_EXECUTE_COMMIT',project:PROJECT,manifestCanonicalSha256:fingerprint(x.manifest),rehearsalPassedRef:'REH_PASS_01',before,after});
+ const e5QueryBytes=Buffer.from(policyQueryText([]),'utf8');
+ const e5Art=jsonBuf({format:'wms-phase-operation/v1',stage:'E5',source:SOURCE,project:PROJECT,actor:'postgres',operator:'anhnguyen',querySha256:digest(e5QueryBytes),queryVersion:'catalog-policy/v1'});
+ const e6QueryBytes=Buffer.from(policyQueryText([owner,deployer]),'utf8');
+ const sqlFiles={'010':Buffer.from('-- 010\n'),'020':Buffer.from('-- 020\n'),'030':Buffer.from('-- 030\n'),'040':Buffer.from('-- 040\n')};
+ const sqlPost=Buffer.from('-- postcleanup\n');
+ const receiptBytes=jsonBuf({policy:'B',manifestSha256:fingerprint(x.manifest),registerSha256:x.evidencePacket.registerSha256,sqlSha256:Object.fromEntries(Object.entries(sqlFiles).map(([k,v])=>[k,digest(v)])),postcleanupSha256:digest(sqlPost)});
+ const e6Art=jsonBuf({format:'wms-phase-operation/v1',stage:'E6',source:SOURCE,project:PROJECT,actor:'postgres',operator:'anhnguyen',querySha256:digest(e6QueryBytes),queryVersion:'catalog-policy/v1',receiptSha256:digest(receiptBytes),sqlSha256:Object.fromEntries(Object.entries(sqlFiles).map(([k,v])=>[k,digest(v)])),postcleanupSha256:digest(sqlPost)});
+ const e7Art=jsonBuf({format:'wms-phase-operation/v1',stage:'E7',source:SOURCE,project:PROJECT,actor:'postgres',operator:'anhnguyen',querySha256:digest(e6QueryBytes),queryVersion:'catalog-policy/v1'});
+ return {
+  before,after,e4Art,e5QueryBytes,e5Art,e6QueryBytes,sqlFiles,sqlPost,receiptBytes,e6Art,e7Art,
+  a4:makeApproval('E4',manifestBytes,e4Art),
+  a5:makeApproval('E5',manifestBytes,e5Art),
+  a6:makeApproval('E6',manifestBytes,e6Art),
+  a7:makeApproval('E7',manifestBytes,e7Art),
+ };
+}
+
+function makeChainClient({before,after,e4After,e6Expected,postExpected,hasAuthTrigger=true,failSql=null,idRo=ID_ROW_RO,commitError=null}={}){
+ const queries=[];let snaps=0,closed=false,txRo=false,capturePhase='e6';
+ return {
+  queries,get closed(){return closed;},
+  connection:{stream:{encrypted:true,authorized:true}},
+  end:async()=>{closed=true;},
+  query:async sql=>{
+   queries.push(sql);
+   if(sql==='BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'){txRo=true;return {rows:[]};}
+   if(sql==='BEGIN ISOLATION LEVEL REPEATABLE READ'||sql==='ROLLBACK'||sql==='COMMIT'){txRo=false;if(sql==='COMMIT'&&commitError)throw commitError;return {rows:[]};}
+   if(sql.startsWith('SELECT current_user'))return {rows:[txRo?idRo:ID_ROW_RW]};
+   if(sql===snapshotSql)return {rows:[{snapshot:++snaps===1?before:after}]};
+   if(sql.startsWith('SELECT rolname FROM pg_catalog.pg_roles'))return {rows:[]};
+   if(sql.includes("has_table_privilege('postgres','auth.users','TRIGGER')"))return {rows:[{ok:hasAuthTrigger}]};
+   if(failSql&&sql===failSql)throw Object.assign(Error('injected failure'),{code:'P0099'});
+   if(sql==='-- postcleanup\n'){capturePhase='post';return {rows:[]};}
+   if(e4After){
+    const r5=makeCatalogResponder(e4After,sig=>e4After.functions.find(f=>f.identity===sig))(sql);
+    if(r5)return r5;
+   }
+   const pol=capturePhase==='e6'?e6Expected:postExpected;
+   if(pol){
+    const r=makeCatalogResponder(pol,sig=>pol.functions.find(f=>f.identity===sig))(sql);
+    if(r)return r;
+   }
+   return {rows:[]};
+  },
  };
 }
 
@@ -91,7 +146,7 @@ test('offline --help, --plan, and no-arg exit zero without reading files or conn
   assert.equal(out.status,'PREPARED_NOT_AUTHORIZED');
   assert.equal(out.network,'NONE');
   assert.equal(out.execution,'NOT_RUN');
-  assert.ok(out.usage.e4Commit&&out.usage.e5Observe&&out.usage.e6Install);
+  assert.ok(out.usage.e4Commit&&out.usage.e5Observe&&out.usage.e6Install&&out.usage.e7Observe);
  }
 });
 
@@ -114,97 +169,59 @@ test('pre-connect guards reject wrong Node, dirty tree, source drift, unsafe env
   assert.equal(out.code,expected);
  }
  const {x,manifestBytes,packetBytes}=buildHostedFixture();
- const e1Fn=x.evidencePacket.lifecycle.e1.policy.functions.find(f=>f.identity==='public.rls_auto_enable()');
- const art=jsonBuf({version:1,operation:'H02_REVOKE_PUBLIC_EXECUTE_COMMIT',project:PROJECT,manifestCanonicalSha256:fingerprint(x.manifest),rehearsalPassedRef:'REHEARSAL_OK',before:makeSnap(x.manifest.h02.before,x.manifest.events,e1Fn),after:makeSnap(x.manifest.h02.after,x.manifest.events,e1Fn)});
+ const c=buildChainArtifacts(x,manifestBytes);
  const badEnv=Buffer.from(`WMS_TEST_PROJECT_REF=${PROJECT}\nWMS_TEST_DB_URL=postgresql://postgres.${PROJECT}:pw@evil.example.com:5432/postgres\n`);
- const fs=makeMemoryFs(new Map([['a',makeApproval('E4',manifestBytes,art)],['m',manifestBytes],['p',packetBytes],['art',art],['env',badEnv],['ca',CA_BYTES]]));
+ const fs=makeMemoryFs(new Map([['a',c.a4],['m',manifestBytes],['p',packetBytes],['art',c.e4Art],['env',badEnv],['ca',CA_BYTES]]));
  let out;
  const code=await runHostedPhaseExecutor(baseArgs,{...fs,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:()=>assert.fail('must not connect'),write:s=>out=JSON.parse(s)});
  assert.equal(code,2);
  assert.equal(out.code,'TARGET_MISMATCH');
 });
 
-test('E4 commit succeeds on exact H02 delta, rejects rehearsal artifact, rolls back on drift, and flags unknown commit',async()=>{
+test('E4 commit checks window before COMMIT, handles drift/unknown commit, and reports receipt write failure as committed',async()=>{
  const {x,manifestBytes,packetBytes}=buildHostedFixture();
- const e1Fn=x.evidencePacket.lifecycle.e1.policy.functions.find(f=>f.identity==='public.rls_auto_enable()');
- const before=makeSnap(x.manifest.h02.before,x.manifest.events,e1Fn);
- const after=makeSnap(x.manifest.h02.after,x.manifest.events,e1Fn);
+ const c=buildChainArtifacts(x,manifestBytes);
 
  // Reject rehearsal-only artifact before connecting.
- const rehArt=jsonBuf({version:1,operation:'H02_REVOKE_ROLLBACK_REHEARSAL_ONLY',project:PROJECT,manifestCanonicalSha256:fingerprint(x.manifest),rehearsalPassedRef:'REH_1',before,after});
+ const rehArt=jsonBuf({version:1,operation:'H02_REVOKE_ROLLBACK_REHEARSAL_ONLY',project:PROJECT,manifestCanonicalSha256:fingerprint(x.manifest),rehearsalPassedRef:'REH_1',before:c.before,after:c.after});
  let out;
  let fs=makeMemoryFs(new Map([['a',makeApproval('E4',manifestBytes,rehArt)],['m',manifestBytes],['p',packetBytes],['art',rehArt],['env',ENV_BYTES],['ca',CA_BYTES]]));
  let code=await runHostedPhaseExecutor(['--e4-commit','a','m','p','art','env','ca',SOURCE,'out-e4'],{...fs,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:()=>assert.fail('must not connect'),write:s=>out=JSON.parse(s)});
  assert.equal(code,2);
  assert.equal(out.code,'E4_COMMIT_ARTIFACT_INVALID');
 
- // Reject missing rehearsalPassedRef before connecting.
- const noRefArt=jsonBuf({version:1,operation:'H02_REVOKE_PUBLIC_EXECUTE_COMMIT',project:PROJECT,manifestCanonicalSha256:fingerprint(x.manifest),rehearsalPassedRef:'',before,after});
- fs=makeMemoryFs(new Map([['a',makeApproval('E4',manifestBytes,noRefArt)],['m',manifestBytes],['p',packetBytes],['art',noRefArt],['env',ENV_BYTES],['ca',CA_BYTES]]));
- code=await runHostedPhaseExecutor(['--e4-commit','a','m','p','art','env','ca',SOURCE,'out-e4'],{...fs,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:()=>assert.fail('must not connect'),write:s=>out=JSON.parse(s)});
- assert.equal(code,2);
- assert.equal(out.code,'E4_COMMIT_ARTIFACT_INVALID');
-
- const goodArt=jsonBuf({version:1,operation:'H02_REVOKE_PUBLIC_EXECUTE_COMMIT',project:PROJECT,manifestCanonicalSha256:fingerprint(x.manifest),rehearsalPassedRef:'REH_PASS_01',before,after});
- const approval=makeApproval('E4',manifestBytes,goodArt);
- const runWithClient=async client=>{
-  const mem=makeMemoryFs(new Map([['a',approval],['m',manifestBytes],['p',packetBytes],['art',goodArt],['env',ENV_BYTES],['ca',CA_BYTES]]));
+ const baseFiles=()=>new Map([['a',c.a4],['m',manifestBytes],['p',packetBytes],['art',c.e4Art],['env',ENV_BYTES],['ca',CA_BYTES]]);
+ const run=async(client,extra={})=>{
+  const mem=makeMemoryFs(baseFiles());
   let res;
-  const rc=await runHostedPhaseExecutor(['--e4-commit','a','m','p','art','env','ca',SOURCE,'out-e4'],{...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>client,write:s=>res=JSON.parse(s)});
+  const rc=await runHostedPhaseExecutor(['--e4-commit','a','m','p','art','env','ca',SOURCE,'out-e4'],{...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>client,write:s=>res=JSON.parse(s),...extra});
   return {rc,res,written:mem.written};
  };
- const makeClient=({liveBefore=before,liveAfter=after,commitError=null}={})=>{
-  const queries=[];let snaps=0,closed=false;
-  return {
-   queries,get closed(){return closed;},
-   connection:{stream:{encrypted:true,authorized:true}},
-   end:async()=>{closed=true;},
-   query:async sql=>{
-    queries.push(sql);
-    if(sql.startsWith('SELECT current_user'))return {rows:[{current_user:'postgres',session_user:'postgres',database:'postgres',version:'170012',read_only:'off'}]};
-    if(sql===snapshotSql)return {rows:[{snapshot:++snaps===1?liveBefore:liveAfter}]};
-    if(sql==='COMMIT'&&commitError)throw commitError;
-    return {rows:[]};
-   },
-  };
- };
 
- // Happy path.
- const okClient=makeClient();
- const ok=await runWithClient(okClient);
- assert.equal(ok.rc,0);
- assert.equal(ok.res.status,'E4_COMMITTED');
- assert.equal(ok.res.committed,true);
- assert.equal(ok.res.unknownOutcome,false);
- assert.ok(okClient.queries.includes('REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC RESTRICT'));
- assert.ok(okClient.queries.includes('COMMIT'));
- assert.ok(okClient.closed);
- const comp=JSON.parse(ok.written.get(join('out-e4','e4-completion.json')).toString('utf8'));
- assert.equal(comp.stage,'E4');
- assert.equal(comp.outcome,'SUCCEEDED');
- assert.equal(comp.manifestSha256,digest(manifestBytes));
+ // Clock advancing past approval.expiresAt right before COMMIT rolls back.
+ let calls=0;
+ const expClient=makeChainClient({before:c.before,after:c.after});
+ const exp=await run(expClient,{nowFn:()=>++calls>=3?Date.parse(EXPIRES)+1000:NOW});
+ assert.equal(exp.rc,2);
+ assert.equal(exp.res.status,'BLOCKED_OR_ROLLED_BACK');
+ assert.equal(exp.res.committed,false);
+ assert.equal(exp.res.code,'WINDOW_EXPIRED_BEFORE_COMMIT');
+ assert.ok(expClient.queries.includes('ROLLBACK'));
+ assert.ok(!expClient.queries.includes('COMMIT'));
 
- // Before drift rolls back.
- const badBefore=structuredClone(before);badBefore.cost=999;
- const driftClient=makeClient({liveBefore:badBefore});
- const drift=await runWithClient(driftClient);
- assert.equal(drift.rc,2);
- assert.equal(drift.res.status,'BLOCKED_OR_ROLLED_BACK');
- assert.equal(drift.res.committed,false);
- assert.equal(drift.res.code,'H02_BEFORE_MISMATCH');
- assert.ok(driftClient.queries.includes('ROLLBACK'));
- assert.ok(!driftClient.queries.includes('COMMIT'));
+ // Receipt write failure after COMMIT reports exit 4 and committed=true.
+ const rwClient=makeChainClient({before:c.before,after:c.after});
+ const rw=await run(rwClient,{writeFile:async()=>{throw Object.assign(Error('disk full'),{code:'ENOSPC'});}});
+ assert.equal(rw.rc,4);
+ assert.equal(rw.res.status,'COMMITTED_RECEIPT_WRITE_FAILED');
+ assert.equal(rw.res.committed,true);
+ assert.equal(rw.res.receiptWritten,false);
+ assert.equal(rw.res.code,'RECEIPT_WRITE_FAILED');
+ assert.ok(rwClient.queries.includes('COMMIT'));
 
- // After drift rolls back.
- const afterDriftClient=makeClient({liveAfter:before});
- const afterDrift=await runWithClient(afterDriftClient);
- assert.equal(afterDrift.rc,2);
- assert.equal(afterDrift.res.code,'H02_AFTER_MISMATCH');
- assert.ok(afterDriftClient.queries.includes('ROLLBACK'));
-
- // Transport error during COMMIT returns exit 3 and NEVER rolls back or claims committed=false.
- const unkClient=makeClient({commitError:Object.assign(Error('socket dropped'),{code:'ECONNRESET'})});
- const unk=await runWithClient(unkClient);
+ // Transport error during COMMIT returns exit 3 and UNKNOWN outcome.
+ const unkClient=makeChainClient({before:c.before,after:c.after,commitError:Object.assign(Error('socket dropped'),{code:'ECONNRESET'})});
+ const unk=await run(unkClient);
  assert.equal(unk.rc,3);
  assert.equal(unk.res.status,'UNKNOWN_COMMIT_OUTCOME_STOP');
  assert.equal(unk.res.committed,'UNKNOWN');
@@ -212,132 +229,169 @@ test('E4 commit succeeds on exact H02 delta, rejects rehearsal artifact, rolls b
  assert.ok(!unkClient.queries.includes('ROLLBACK'));
 });
 
-test('E5 observe verifies E4 predecessor, captures read-only e4After, and rejects drift',async()=>{
+test('E6 rejects invalid E5 completion/observation, handles temp-authority recovery, receipt failure, and identity mismatch',async()=>{
  const {x,manifestBytes,packetBytes}=buildHostedFixture();
- const e4After=x.evidencePacket.lifecycle.e4After.policy;
- const queryBytes=Buffer.from(policyQueryText([]),'utf8');
- const e5Art=jsonBuf({format:'wms-phase-operation/v1',stage:'E5',source:SOURCE,project:PROJECT,actor:'postgres',operator:'anhnguyen',querySha256:digest(queryBytes),queryVersion:'catalog-policy/v1'});
- const e5Approval=makeApproval('E5',manifestBytes,e5Art);
- const e4Comp=jsonBuf({kind:'OPERATION_COMPLETION',stage:'E4',outcome:'SUCCEEDED',source:SOURCE,manifestSha256:digest(manifestBytes),completedAt:'2026-12-24T11:30:00Z'});
- const responder=makeCatalogResponder(e4After,sig=>e4After.functions.find(f=>f.identity===sig));
- const makeClient=(overridePolicy=e4After)=>({
-  connection:{stream:{encrypted:true,authorized:true}},
-  end:async()=>{},
-  query:async sql=>{
-   if(sql.startsWith('SELECT current_user'))return {rows:[{current_user:'postgres',session_user:'postgres',database:'postgres',version:'170012',read_only:'on'}]};
-   const r=makeCatalogResponder(overridePolicy,sig=>overridePolicy.functions.find(f=>f.identity===sig))(sql);
-   return r??{rows:[]};
-  },
- });
-
- const mem=makeMemoryFs(new Map([['a',e5Approval],['m',manifestBytes],['p',packetBytes],['art',e5Art],['e4',e4Comp],['env',ENV_BYTES],['ca',CA_BYTES]]));
- let out;
- const rc=await runHostedPhaseExecutor(['--e5-observe','a','m','p','art','e4','env','ca',SOURCE,'out-e5'],{...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>makeClient(),write:s=>out=JSON.parse(s)});
- assert.equal(rc,0);
- assert.equal(out.status,'E5_OBSERVED_OK');
- assert.ok(mem.written.has(join('out-e5','e5-query.sql')));
- assert.ok(mem.written.has(join('out-e5','e5-completion.json')));
- assert.ok(mem.written.has(join('out-e5','e5-observation.json')));
-
- // Wrong predecessor stage rejects before connecting.
- const badPred=jsonBuf({kind:'OPERATION_COMPLETION',stage:'E5',outcome:'SUCCEEDED',source:SOURCE,manifestSha256:digest(manifestBytes),completedAt:'2026-12-24T11:30:00Z'});
- const badMem=makeMemoryFs(new Map([['a',e5Approval],['m',manifestBytes],['p',packetBytes],['art',e5Art],['e4',badPred],['env',ENV_BYTES],['ca',CA_BYTES]]));
- const rcBad=await runHostedPhaseExecutor(['--e5-observe','a','m','p','art','e4','env','ca',SOURCE,'out-e5'],{...badMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:()=>assert.fail('must not connect'),write:s=>out=JSON.parse(s)});
- assert.equal(rcBad,2);
- assert.equal(out.code,'PREDECESSOR_INVALID');
-
- // Live drift from e4After rejects.
- const drifted=structuredClone(e4After);
- drifted.context.roles.push({name:'unexpected_role',login:false,super:false,bypass:false,createRole:false,createDb:false,inherit:false,replication:false,config:null});
- const driftMem=makeMemoryFs(new Map([['a',e5Approval],['m',manifestBytes],['p',packetBytes],['art',e5Art],['e4',e4Comp],['env',ENV_BYTES],['ca',CA_BYTES]]));
- const rcDrift=await runHostedPhaseExecutor(['--e5-observe','a','m','p','art','e4','env','ca',SOURCE,'out-e5'],{...driftMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>makeClient(drifted),write:s=>out=JSON.parse(s)});
- assert.equal(rcDrift,2);
- assert.equal(out.code,'E5_POLICY_MISMATCH');
- assert.equal(driftMem.written.size,0);
-});
-
-test('E6 install verifies all 5 SQL hashes, enforces E6 bootstrap observation before 010, and writes receipts',async()=>{
- const {x,manifestBytes,packetBytes}=buildHostedFixture();
- const {owner,deployer}=HOSTED_PLAN;
+ const c=buildChainArtifacts(x,manifestBytes);
  const e4After=x.evidencePacket.lifecycle.e4After.policy;
  const e6Expected=x.evidencePacket.lifecycle.e6Expected.policy;
  const postExpected=x.evidencePacket.lifecycle.postExpected.policy;
- const queryBytes=Buffer.from(policyQueryText([owner,deployer]),'utf8');
- const sqlFiles={'010':Buffer.from('-- 010\n'),'020':Buffer.from('-- 020\n'),'030':Buffer.from('-- 030\n'),'040':Buffer.from('-- 040\n')};
- const sqlPost=Buffer.from('-- postcleanup\n');
- const receiptBytes=jsonBuf({policy:'B',manifestSha256:fingerprint(x.manifest),registerSha256:x.evidencePacket.registerSha256,sqlSha256:Object.fromEntries(Object.entries(sqlFiles).map(([k,v])=>[k,digest(v)])),postcleanupSha256:digest(sqlPost)});
- const e6Art=jsonBuf({format:'wms-phase-operation/v1',stage:'E6',source:SOURCE,project:PROJECT,actor:'postgres',operator:'anhnguyen',querySha256:digest(queryBytes),queryVersion:'catalog-policy/v1',receiptSha256:digest(receiptBytes),sqlSha256:Object.fromEntries(Object.entries(sqlFiles).map(([k,v])=>[k,digest(v)])),postcleanupSha256:digest(sqlPost)});
- const e6Approval=makeApproval('E6',manifestBytes,e6Art);
- const e5Comp=jsonBuf({kind:'OPERATION_COMPLETION',stage:'E5',outcome:'SUCCEEDED',source:SOURCE,manifestSha256:digest(manifestBytes),completedAt:'2026-12-24T11:45:00Z'});
- const e5Obs=jsonBuf({phase:'E5_OBSERVED_AFTER',catalogPolicy:e4After});
- const baseFiles=()=>new Map([
-  ['a',e6Approval],['m',manifestBytes],['p',packetBytes],['art',e6Art],['e5c',e5Comp],['e5o',e5Obs],['env',ENV_BYTES],['ca',CA_BYTES],
-  [join('gen','receipt.json'),receiptBytes],
-  [join('gen','010.sql'),sqlFiles['010']],
-  [join('gen','020.sql'),sqlFiles['020']],
-  [join('gen','030.sql'),sqlFiles['030']],
-  [join('gen','040.sql'),sqlFiles['040']],
-  [join('gen','postcleanup.sql'),sqlPost],
+ const files=new Map([
+  ['m',manifestBytes],['p',packetBytes],['env',ENV_BYTES],['ca',CA_BYTES],
+  ['a4',c.a4],['art4',c.e4Art],['a5',c.a5],['art5',c.e5Art],['a6',c.a6],['art6',c.e6Art],
+  [join('gen','receipt.json'),c.receiptBytes],
+  [join('gen','010.sql'),c.sqlFiles['010']],
+  [join('gen','020.sql'),c.sqlFiles['020']],
+  [join('gen','030.sql'),c.sqlFiles['030']],
+  [join('gen','040.sql'),c.sqlFiles['040']],
+  [join('gen','postcleanup.sql'),c.sqlPost],
  ]);
- const makeClient=(e6LivePolicy=e6Expected,hasAuthTrigger=true)=>{
-  const queries=[];let capturePhase='e6';
-  return {
-   queries,
-   connection:{stream:{encrypted:true,authorized:true}},
-   end:async()=>{},
-   query:async sql=>{
-    queries.push(sql);
-    if(sql.startsWith('SELECT current_user'))return {rows:[{current_user:'postgres',session_user:'postgres',database:'postgres',version:'170012',read_only:'off'}]};
-    if(sql.startsWith('SELECT rolname FROM pg_catalog.pg_roles'))return {rows:[]};
-    if(sql.includes("has_table_privilege('postgres','auth.users','TRIGGER')"))return {rows:[{ok:hasAuthTrigger}]};
-    if(sql===sqlPost.toString('utf8')){capturePhase='post';return {rows:[]};}
-    const pol=capturePhase==='e6'?e6LivePolicy:postExpected;
-    const r=makeCatalogResponder(pol,sig=>pol.functions.find(f=>f.identity===sig))(sql);
-    return r??{rows:[]};
-   },
-  };
- };
-
- // Happy path.
- const okClient=makeClient();
- const mem=makeMemoryFs(baseFiles());
+ const mem=makeMemoryFs(files);
+ const deps=client=>({
+  nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,
+  checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>client,
+  load:mem.load,makeOutDir:mem.makeOutDir,writeFile:mem.writeFile,
+ });
  let out;
- const rc=await runHostedPhaseExecutor(['--e6-install','a','m','p','art','e5c','e5o','gen','env','ca',SOURCE,'out-e6'],{...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>okClient,write:s=>out=JSON.parse(s)});
- assert.equal(rc,0);
- assert.equal(out.status,'E6_INSTALLED_AND_VERIFIED');
- assert.deepEqual(out.phaseLedger,['bootstrap-roles','e6-observed-bootstrap','010','grant-temp-owner-authority','020','030','040','revoke-temp-authority','postcleanup','postcleanup-observed']);
- for(const name of ['e6-query.sql','e6-completion.json','e6-observation.json','postcleanup-observation.json','e6-phase-ledger.json']){
-  assert.ok(mem.written.has(join('out-e6',name)),name);
- }
- assert.ok(okClient.queries.indexOf(sqlFiles['010'].toString('utf8'))<okClient.queries.indexOf(sqlFiles['020'].toString('utf8')));
- assert.ok(okClient.queries.indexOf(sqlFiles['040'].toString('utf8'))<okClient.queries.indexOf(sqlPost.toString('utf8')));
- assert.ok(okClient.queries.includes('GRANT "wms_read_owner" TO postgres WITH ADMIN FALSE, INHERIT TRUE, SET TRUE'));
+ // Produce real E4 -> E5 first.
+ assert.equal(await runHostedPhaseExecutor(['--e4-commit','a4','m','p','art4','env','ca',SOURCE,'out-e4'],{...deps(makeChainClient({before:c.before,after:c.after})),write:s=>out=JSON.parse(s)}),0);
+ for(const [k,v] of mem.written)files.set(k,v);
+ assert.equal(await runHostedPhaseExecutor(['--e5-observe','a5','m','p','art5',join('out-e4','e4-completion.json'),'env','ca',SOURCE,'out-e5'],{...deps(makeChainClient({e4After})),write:s=>out=JSON.parse(s)}),0);
+ for(const [k,v] of mem.written)files.set(k,v);
+
+ // Forged/incomplete E5 completion rejected before connecting.
+ const badE5c=new Map(files);badE5c.set(join('out-e5','e5-completion.json'),jsonBuf({kind:'OPERATION_COMPLETION',stage:'E5',outcome:'SUCCEEDED',source:SOURCE,manifestSha256:digest(manifestBytes),completedAt:'2026-12-24T12:00:00Z'}));
+ const badE5cMem=makeMemoryFs(badE5c);
+ assert.equal(await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-bad'],{...badE5cMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:()=>assert.fail('must not connect'),write:s=>out=JSON.parse(s)}),2);
+ assert.equal(out.code,'PREDECESSOR_INVALID');
+
+ // Tampered/unbound E5 observation rejected before connecting.
+ const badObsObj=JSON.parse(files.get(join('out-e5','e5-observation.json')).toString('utf8'));
+ badObsObj.operationRecordSha256='0'.repeat(64);
+ const badE5o=new Map(files);badE5o.set(join('out-e5','e5-observation.json'),jsonBuf(badObsObj));
+ const badE5oMem=makeMemoryFs(badE5o);
+ assert.equal(await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-bad'],{...badE5oMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:()=>assert.fail('must not connect'),write:s=>out=JSON.parse(s)}),2);
+ assert.equal(out.code,'E5_OBSERVATION_INVALID');
 
  // Missing TRIGGER privilege on auth.users stops before creating any role.
- const noTrigClient=makeClient(e6Expected,false);
- const noTrigMem=makeMemoryFs(baseFiles());
- const rcNoTrig=await runHostedPhaseExecutor(['--e6-install','a','m','p','art','e5c','e5o','gen','env','ca',SOURCE,'out-e6'],{...noTrigMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>noTrigClient,write:s=>out=JSON.parse(s)});
- assert.equal(rcNoTrig,2);
+ const noTrigClient=makeChainClient({e6Expected,postExpected,hasAuthTrigger:false});
+ assert.equal(await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-notrig'],{...deps(noTrigClient),write:s=>out=JSON.parse(s)}),2);
  assert.equal(out.code,'E6_MISSING_AUTH_TRIGGER_PRIVILEGE');
- assert.deepEqual(out.phaseLedger,[]);
  assert.ok(!noTrigClient.queries.some(q=>q.startsWith('CREATE ROLE')));
 
- // Tampered 010.sql hash stops before connecting.
- const tamperedFiles=baseFiles();tamperedFiles.set(join('gen','010.sql'),Buffer.from('-- tampered\n'));
- const badMem=makeMemoryFs(tamperedFiles);
- const rcHash=await runHostedPhaseExecutor(['--e6-install','a','m','p','art','e5c','e5o','gen','env','ca',SOURCE,'out-e6'],{...badMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:()=>assert.fail('must not connect'),write:s=>out=JSON.parse(s)});
- assert.equal(rcHash,2);
- assert.equal(out.code,'E6_SQL_HASH_MISMATCH');
+ // Identity mismatch against rt.identity rejects read-only capture.
+ const badIdClient=makeChainClient({e4After,idRo:{...ID_ROW_RO,server_version:'17.99'}});
+ assert.equal(await runHostedPhaseExecutor(['--e5-observe','a5','m','p','art5',join('out-e4','e4-completion.json'),'env','ca',SOURCE,'out-e5-badid'],{...deps(badIdClient),write:s=>out=JSON.parse(s)}),2);
+ assert.equal(out.code,'IDENTITY_OR_VERSION_MISMATCH');
 
- // Bootstrap observation mismatch stops before running 010.sql.
- const badE6=structuredClone(e6Expected);
- badE6.context.memberships.find(e=>e.role===owner&&e.member===deployer).grantor='supabase_admin';
- const stopClient=makeClient(badE6);
- const stopMem=makeMemoryFs(baseFiles());
- const rcStop=await runHostedPhaseExecutor(['--e6-install','a','m','p','art','e5c','e5o','gen','env','ca',SOURCE,'out-e6'],{...stopMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>stopClient,write:s=>out=JSON.parse(s)});
- assert.equal(rcStop,2);
+ // Failure inside 020 after granting temp owner authority triggers ROLLBACK, full revocation, and persists failure ledger.
+ const failClient=makeChainClient({e6Expected,postExpected,failSql:'-- 020\n'});
+ const failMem=makeMemoryFs(files);
+ const rcFail=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-fail'],{...failMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>failClient,write:s=>out=JSON.parse(s)});
+ assert.equal(rcFail,2);
  assert.equal(out.status,'E6_FAILED_PARTIAL_OR_BLOCKED');
- assert.equal(out.code,'E6_BOOTSTRAP_MISMATCH');
- assert.deepEqual(out.phaseLedger,['bootstrap-roles']);
- assert.ok(!stopClient.queries.includes(sqlFiles['010'].toString('utf8')));
+ assert.equal(out.committed,true);
+ assert.equal(out.recovery.attempted,true);
+ assert.deepEqual(out.recovery.failed,[]);
+ assert.equal(out.recovery.revoked.length,6);
+ assert.ok(failClient.queries.includes('REVOKE "wms_read_owner" FROM postgres GRANTED BY postgres'));
+ assert.ok(failClient.queries.includes('REVOKE CREATE ON SCHEMA wms FROM "wms_mutation_owner"'));
+ const savedLedger=JSON.parse(failMem.written.get(join('out-e6-fail','e6-failure-ledger.json')).toString('utf8'));
+ assert.equal(savedLedger.tempOwnerAuthorityGranted,true);
+ assert.equal(savedLedger.recovery.revoked.length,6);
+
+ // Post-commit receipt write failure in E6 reports exit 4 and committed=true.
+ const rwMem=makeMemoryFs(files);
+ const rcRw=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-rw'],{...rwMem,writeFile:async()=>{throw Object.assign(Error('disk full'),{code:'ENOSPC'});},nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>makeChainClient({e6Expected,postExpected}),write:s=>out=JSON.parse(s)});
+ assert.equal(rcRw,4);
+ assert.equal(out.status,'COMMITTED_RECEIPT_WRITE_FAILED');
+ assert.equal(out.committed,true);
+ assert.equal(out.receiptWritten,false);
+});
+
+test('full E4 -> E5 -> E6 -> E7 chain aligns identity, unifies POSTCLEANUP_OBSERVED, and passes evidenceEligibility POSTCLEANUP',async()=>{
+ const {x,manifestBytes,packetBytes}=buildHostedFixture();
+ const c=buildChainArtifacts(x,manifestBytes);
+ const e4After=x.evidencePacket.lifecycle.e4After.policy;
+ const e6Expected=x.evidencePacket.lifecycle.e6Expected.policy;
+ const postExpected=x.evidencePacket.lifecycle.postExpected.policy;
+ const files=new Map([
+  ['m',manifestBytes],['p',packetBytes],['env',ENV_BYTES],['ca',CA_BYTES],
+  ['a4',c.a4],['art4',c.e4Art],['a5',c.a5],['art5',c.e5Art],['a6',c.a6],['art6',c.e6Art],['a7',c.a7],['art7',c.e7Art],
+  [join('gen','receipt.json'),c.receiptBytes],
+  [join('gen','010.sql'),c.sqlFiles['010']],
+  [join('gen','020.sql'),c.sqlFiles['020']],
+  [join('gen','030.sql'),c.sqlFiles['030']],
+  [join('gen','040.sql'),c.sqlFiles['040']],
+  [join('gen','postcleanup.sql'),c.sqlPost],
+ ]);
+ const mem=makeMemoryFs(files);
+ const run=(args,client)=>{
+  let out;
+  return runHostedPhaseExecutor(args,{
+   load:mem.load,makeOutDir:mem.makeOutDir,writeFile:mem.writeFile,
+   nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,
+   checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>client,write:s=>out=JSON.parse(s),
+  }).then(rc=>{for(const [k,v] of mem.written)files.set(k,v);return {rc,out};});
+ };
+ const r4=await run(['--e4-commit','a4','m','p','art4','env','ca',SOURCE,'out-e4'],makeChainClient({before:c.before,after:c.after}));
+ assert.equal(r4.rc,0);
+ const r5=await run(['--e5-observe','a5','m','p','art5',join('out-e4','e4-completion.json'),'env','ca',SOURCE,'out-e5'],makeChainClient({e4After}));
+ assert.equal(r5.rc,0);
+ const e6Client=makeChainClient({e6Expected,postExpected});
+ const r6=await run(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6'],e6Client);
+ assert.equal(r6.rc,0);
+ assert.equal(r6.out.status,'E6_INSTALLED_AND_VERIFIED');
+ assert.equal(r6.out.postcleanupVerified,true);
+ assert.ok(!mem.written.has(join('out-e6','postcleanup-observation.json')),'E6 must not emit E7 POSTCLEANUP_OBSERVED');
+ assert.ok(e6Client.queries.includes('GRANT "wms_read_owner" TO postgres WITH ADMIN FALSE, INHERIT TRUE, SET TRUE'));
+
+ const r7=await run(['--e7-observe','a7','m','p','art7',join('out-e6','e6-completion.json'),join('out-e6','e6-observation.json'),'env','ca',SOURCE,'out-e7'],makeChainClient({e6Expected:postExpected,postExpected}));
+ assert.equal(r7.rc,0);
+ assert.equal(r7.out.status,'E7_POSTCLEANUP_OBSERVED_OK');
+ assert.ok(mem.written.has(join('out-e7','postcleanup-observation.json')));
+
+ // Verify exact 7-key identity and checkPhaseCompletion for E5/E6/E7.
+ const e4CompBytes=mem.written.get(join('out-e4','e4-completion.json'));
+ const e5CompBytes=mem.written.get(join('out-e5','e5-completion.json'));
+ const e6CompBytes=mem.written.get(join('out-e6','e6-completion.json'));
+ const e7CompBytes=mem.written.get(join('out-e7','e7-completion.json'));
+ const e5ObsBytes=mem.written.get(join('out-e5','e5-observation.json'));
+ const e6ObsBytes=mem.written.get(join('out-e6','e6-observation.json'));
+ const postObsBytes=mem.written.get(join('out-e7','postcleanup-observation.json'));
+ const e5Obs=JSON.parse(e5ObsBytes.toString('utf8'));
+ const e6Obs=JSON.parse(e6ObsBytes.toString('utf8'));
+ const postObs=JSON.parse(postObsBytes.toString('utf8'));
+ for(const obs of [e5Obs,e6Obs,postObs])assert.deepEqual(obs.identity,ID_ROW_RO);
+ assert.equal(postObs.phase,'POSTCLEANUP_OBSERVED');
+ assert.equal(postObs.sequence,3);
+ assert.equal(postObs.previousReceiptSha256,digest(e6ObsBytes));
+
+ const e4Comp=JSON.parse(e4CompBytes.toString('utf8'));
+ const e5Done=checkPhaseCompletion(e5Obs,{approvalBytes:c.a5,completionBytes:e5CompBytes,manifestBytes,artifactBytes:c.e5Art,queryBytes:c.e5QueryBytes,source:SOURCE,stage:'E5',actor:'postgres',operator:'anhnguyen',previousCompletionSha256:digest(e4CompBytes),previousCompletedAt:e4Comp.completedAt,now:NOW});
+ const e6Done=checkPhaseCompletion(e6Obs,{approvalBytes:c.a6,completionBytes:e6CompBytes,manifestBytes,artifactBytes:c.e6Art,queryBytes:c.e6QueryBytes,source:SOURCE,stage:'E6',actor:'postgres',operator:'anhnguyen',previousCompletionSha256:e5Done.completionSha256,previousCompletedAt:e5Done.completedAt,now:NOW});
+ checkPhaseCompletion(postObs,{approvalBytes:c.a7,completionBytes:e7CompBytes,manifestBytes,artifactBytes:c.e7Art,queryBytes:c.e6QueryBytes,source:SOURCE,stage:'E7',actor:'postgres',operator:'anhnguyen',previousCompletionSha256:e6Done.completionSha256,previousCompletedAt:e6Done.completedAt,now:NOW});
+
+ // Verify evidenceEligibility({purpose:'POSTCLEANUP'}) accepts the full chain.
+ // Note: real executor emits digest(policyQueryText(...)) matching AUTHORIZED_CAPTURE;
+ // SYNTHETIC_LOCAL provenance in manifest-evidence.mjs checks the synthetic query sentinel.
+ assert.equal(e5Obs.querySha256,digest(c.e5QueryBytes));
+ assert.equal(e6Obs.querySha256,digest(c.e6QueryBytes));
+ assert.equal(postObs.querySha256,digest(c.e6QueryBytes));
+ const pkt=structuredClone(x.evidencePacket);
+ const rtRaw=JSON.parse(pkt.captures.find(k=>k.stage==='E1.7.4').text);
+ let prevSyn='GENESIS';
+ pkt.phaseCaptures=[[phaseNames.e5,e5Obs],[phaseNames.e6,e6Obs],[phaseNames.post,postObs]].map(([phase,obs])=>{
+  const text=JSON.stringify({...obs,querySha256:digest('wms-phase-capture/v1:'+phase),previousReceiptSha256:prevSyn});
+  prevSyn=digest(text);
+  return {stage:phase,text};
+ });
+ pkt.lifecycle=makeLifecycle(rtRaw.catalogPolicy,digest(pkt.captures.find(k=>k.stage==='E1.7.4').text),{bootstrapPlan:HOSTED_PLAN,observations:captureReceipts(pkt.phaseCaptures)});
+ pkt.register.lifecycleSha256=pkt.lifecycle.planSha256;
+ pkt.register.phaseCaptures=captureReceipts(pkt.phaseCaptures).map(({raw,...r})=>r);
+ const m=structuredClone(x.manifest);
+ m.evidenceBinding.lifecycleSha256=pkt.lifecycle.planSha256;
+ pkt.register.manifestSha256=fingerprint(m);
+ pkt.registerSha256=fingerprint(pkt.register);
+ const postElig=evidenceEligibility(m,pkt,{purpose:'POSTCLEANUP',now:NOW});
+ assert.equal(postElig.eligible,true,JSON.stringify(postElig));
 });

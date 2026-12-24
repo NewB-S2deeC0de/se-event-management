@@ -1,4 +1,4 @@
-// Reviewed fail-closed operator executor for E4 commit, E5 observation, and E6 install/postcleanup.
+// Reviewed fail-closed operator executor for E4 commit, E5 observation, E6 install/postcleanup, and E7 postcleanup observation.
 // Never bypasses external approval gates; never retries uncertain commits.
 import {mkdir,lstat,writeFile as fsWriteFile} from 'node:fs/promises';
 import {dirname,join,relative,resolve} from 'node:path';
@@ -20,12 +20,14 @@ const PROJECT='mvvrejbrsiqihxkgwmtd';
 const HOST='aws-1-ap-northeast-2.pooler.supabase.com';
 const PORT=5432;
 const VERSION_NUM='170012';
+const MAX_OBSERVATION_AGE_MS=24*60*60*1000;
 const OWNER_ROLES=['wms_read_owner','wms_mutation_owner','wms_provision_owner'];
 const SOURCE_ROOT=fileURLToPath(new URL('../../',import.meta.url));
 const IDENT_RE=/^\w{1,63}$/u;
 const SHA40_RE=/^[a-f0-9]{40}$/u;
 const SHA64_RE=/^[a-f0-9]{64}$/u;
 const toUtcSecond=ms=>new Date(ms).toISOString().replace(/\.\d{3}Z$/u,'Z');
+const instant=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u.test(s)&&Number.isFinite(Date.parse(s))&&toUtcSecond(Date.parse(s))===s;
 const safeCode=e=>{
  const raw=e?.code??e?.message;
  return typeof raw==='string'&&/^[A-Z0-9_]{2,64}$/u.test(raw)?raw:'PHASE_EXECUTION_FAILED';
@@ -37,6 +39,13 @@ const text=s=>typeof s==='string'&&s.trim().length>0&&!/[\x00-\x1f]/u.test(s);
 
 function assertCleanEnv(env){
  if(env.PGOPTIONS||env.PGSSLKEY||env.PGSSLCERT||env.PGSSLROOTCERT||env.PGSERVICE||env.NODE_TLS_REJECT_UNAUTHORIZED==='0')fail('UNEXPECTED_PG_OR_TLS_ENV');
+}
+
+function assertWindowActive(approval,manifest,nowMs){
+ return Number.isFinite(nowMs)&&
+  nowMs>=Date.parse(approval.startsAt)&&
+  nowMs<Date.parse(approval.expiresAt)&&
+  nowMs<Date.parse(manifest.review.expiresAt);
 }
 
 function parseTargetConfig(envBytes,caBytes){
@@ -96,11 +105,30 @@ async function connectVerified(config,connectFn){
  return client;
 }
 
-async function assertIdentity(client,{readOnly=false}={}){
- const r=await client.query("SELECT current_user,session_user,current_database() AS database,current_setting('server_version_num') AS version,current_setting('transaction_read_only') AS read_only");
+async function assertIdentity(client,{readOnly=false,expectedIdentity=null}={}){
+ const r=await client.query("SELECT current_user,session_user,current_database() AS database,current_setting('server_version') AS server_version,current_setting('server_version_num') AS version_num,current_setting('transaction_read_only') AS read_only,pg_is_in_recovery() AS recovery");
  const i=r.rows[0];
- if(!i||i.current_user!=='postgres'||i.session_user!=='postgres'||i.database!=='postgres'||i.version!==VERSION_NUM||(readOnly&&i.read_only!=='on'))fail('IDENTITY_OR_VERSION_MISMATCH');
- return {current_user:i.current_user,session_user:i.session_user,database:i.database,version_num:i.version,read_only:i.read_only};
+ if(
+  !i||
+  i.current_user!=='postgres'||
+  i.session_user!=='postgres'||
+  i.database!=='postgres'||
+  i.version_num!==VERSION_NUM||
+  i.recovery!==false||
+  !text(i.server_version)||
+  (readOnly&&i.read_only!=='on')
+ )fail('IDENTITY_OR_VERSION_MISMATCH');
+ const normalized={
+  current_user:i.current_user,
+  session_user:i.session_user,
+  database:i.database,
+  server_version:i.server_version,
+  version_num:i.version_num,
+  read_only:i.read_only,
+  recovery:i.recovery,
+ };
+ if(expectedIdentity&&canonical(normalized)!==canonical(expectedIdentity))fail('IDENTITY_OR_VERSION_MISMATCH');
+ return normalized;
 }
 
 function validateH02CommitPair(beforeRaw,afterRaw,manifest,packet){
@@ -128,9 +156,102 @@ function validatePhaseArtifact(artifact,{stage,source,actor,operator,queryBytes}
  if(!artifact||artifact.format!=='wms-phase-operation/v1'||artifact.stage!==stage||artifact.source!==source||artifact.project!==PROJECT||artifact.actor!==actor||artifact.operator!==operator||artifact.queryVersion!=='catalog-policy/v1'||artifact.querySha256!==digest(queryBytes))fail('PHASE_ARTIFACT_INVALID');
 }
 
-function validatePredecessor(predBytes,pred,{stage,source,manifestBytes}){
- if(!pred||pred.kind!=='OPERATION_COMPLETION'||pred.stage!==stage||pred.outcome!=='SUCCEEDED'||pred.source!==source||pred.manifestSha256!==digest(manifestBytes)||!Number.isFinite(Date.parse(pred.completedAt)))fail('PREDECESSOR_INVALID');
- return {sha256:digest(predBytes),completedAt:pred.completedAt};
+function validateE4Completion(compBytes,comp,{source,manifestBytes}){
+ try{
+  fixedKeys(comp,['version','kind','stage','operationReference','approvalSha256','manifestSha256','artifactSha256','source','project','actor','operator','startedAt','completedAt','outcome','beforeSha256','afterSha256','rehearsalPassedRef']);
+ }catch{fail('PREDECESSOR_INVALID');}
+ if(
+  comp.version!==1||
+  comp.kind!=='OPERATION_COMPLETION'||
+  comp.stage!=='E4'||
+  comp.outcome!=='SUCCEEDED'||
+  comp.source!==source||
+  comp.project!==PROJECT||
+  comp.actor!=='postgres'||
+  !text(comp.operator)||
+  !text(comp.operationReference)||
+  !text(comp.rehearsalPassedRef)||
+  !SHA64_RE.test(comp.approvalSha256)||
+  !SHA64_RE.test(comp.manifestSha256)||
+  !SHA64_RE.test(comp.artifactSha256)||
+  !SHA64_RE.test(comp.beforeSha256)||
+  !SHA64_RE.test(comp.afterSha256)||
+  comp.manifestSha256!==digest(manifestBytes)||
+  !instant(comp.startedAt)||
+  !instant(comp.completedAt)||
+  Date.parse(comp.startedAt)>Date.parse(comp.completedAt)
+ )fail('PREDECESSOR_INVALID');
+ return {sha256:digest(compBytes),completedAt:comp.completedAt};
+}
+
+function validatePhaseCompletionRecord(compBytes,comp,{stage,source,manifestBytes,queryBytes}){
+ try{
+  fixedKeys(comp,['version','kind','stage','operationReference','approvalSha256','manifestSha256','artifactSha256','querySha256','source','project','actor','operator','startedAt','completedAt','outcome','previousCompletionSha256']);
+ }catch{fail('PREDECESSOR_INVALID');}
+ if(
+  comp.version!==1||
+  comp.kind!=='OPERATION_COMPLETION'||
+  comp.stage!==stage||
+  comp.outcome!=='SUCCEEDED'||
+  comp.source!==source||
+  comp.project!==PROJECT||
+  !text(comp.actor)||
+  !text(comp.operator)||
+  !text(comp.operationReference)||
+  !SHA64_RE.test(comp.approvalSha256)||
+  !SHA64_RE.test(comp.manifestSha256)||
+  !SHA64_RE.test(comp.artifactSha256)||
+  !SHA64_RE.test(comp.querySha256)||
+  !SHA64_RE.test(comp.previousCompletionSha256)||
+  comp.manifestSha256!==digest(manifestBytes)||
+  comp.querySha256!==digest(queryBytes)||
+  !instant(comp.startedAt)||
+  !instant(comp.completedAt)||
+  Date.parse(comp.startedAt)>Date.parse(comp.completedAt)
+ )fail('PREDECESSOR_INVALID');
+ return {sha256:digest(compBytes),completedAt:comp.completedAt};
+}
+
+function validatePriorObservation(obsBytes,obs,{phase,sequence,previousReceiptSha256,source,compBytes,comp,queryBytes,rt,expectedPolicy,policyName,assertPhase,bootstrapPlan=null,now,invalidCode='PRIOR_OBSERVATION_INVALID'}){
+ try{
+  fixedKeys(obs,['captureFormat','phase','kind','sourceRevision','authorizationReference','operationReference','authorizationRecordSha256','operationRecordSha256','target','identity','observedAt','sequence','previousReceiptSha256','querySha256','windowStart','windowEnd','mutations','catalogPolicy']);
+ }catch{fail(invalidCode);}
+ const obsMs=Date.parse(obs.observedAt);
+ const startMs=Date.parse(obs.windowStart);
+ const endMs=Date.parse(obs.windowEnd);
+ const compStartMs=Date.parse(comp.startedAt);
+ const compEndMs=Date.parse(comp.completedAt);
+ const prevOk=previousReceiptSha256==='GENESIS'?obs.previousReceiptSha256==='GENESIS':SHA64_RE.test(obs.previousReceiptSha256);
+ if(
+  obs.captureFormat!=='wms-phase-capture/v1'||
+  obs.phase!==phase||
+  obs.kind!=='OBSERVED'||
+  obs.sourceRevision!==source||
+  obs.mutations!=='NONE'||
+  obs.sequence!==sequence||
+  !prevOk||
+  !text(obs.authorizationReference)||
+  obs.operationReference!==comp.operationReference||
+  obs.authorizationRecordSha256!==comp.approvalSha256||
+  obs.operationRecordSha256!==digest(compBytes)||
+  obs.querySha256!==digest(queryBytes)||
+  canonical(obs.target)!==canonical(rt.target)||
+  canonical(obs.identity)!==canonical(rt.identity)||
+  !instant(obs.windowStart)||
+  !instant(obs.windowEnd)||
+  !Number.isFinite(obsMs)||
+  !Number.isFinite(now)||
+  startMs>compStartMs||
+  compEndMs>obsMs||
+  obsMs>endMs||
+  obsMs>now||
+  now-obsMs>MAX_OBSERVATION_AGE_MS
+ )fail(invalidCode);
+ try{
+  if(!samePolicy(obs.catalogPolicy,expectedPolicy))fail(invalidCode);
+  assertPolicy(obs.catalogPolicy,policyName,{phase:assertPhase,bootstrapPlan});
+ }catch{fail(invalidCode);}
+ return {sha256:digest(obsBytes),observedAt:obs.observedAt};
 }
 
 function checkGateOrFail(fn){
@@ -162,6 +283,7 @@ export async function runHostedPhaseExecutor(args,{
      e4Commit:'node backend/tools/hosted-phase-executor.mjs --e4-commit <E4_APPROVAL> <MANIFEST> <PACKET> <E4_COMMIT_ARTIFACT> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
      e5Observe:'node backend/tools/hosted-phase-executor.mjs --e5-observe <E5_APPROVAL> <MANIFEST> <PACKET> <E5_ARTIFACT> <E4_COMPLETION> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
      e6Install:'node backend/tools/hosted-phase-executor.mjs --e6-install <E6_APPROVAL> <MANIFEST> <PACKET> <E6_ARTIFACT> <E5_COMPLETION> <E5_OBSERVATION> <GENERATED_DIR> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
+     e7Observe:'node backend/tools/hosted-phase-executor.mjs --e7-observe <E7_APPROVAL> <MANIFEST> <PACKET> <E7_ARTIFACT> <E6_COMPLETION> <E6_OBSERVATION> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
     },
    }));
    return 0;
@@ -202,6 +324,7 @@ export async function runHostedPhaseExecutor(args,{
     await client.query('REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC RESTRICT');
     const liveAfter=await client.query(snapshotSql);
     if(liveAfter.rows.length!==1||snapshotHash(liveAfter.rows[0].snapshot)!==afterSha256)fail('H02_AFTER_MISMATCH');
+    if(!assertWindowActive(approval,manifest,nowFn()))fail('WINDOW_EXPIRED_BEFORE_COMMIT');
     committing=true;
     await client.query('COMMIT');
     txOpen=false;
@@ -241,18 +364,38 @@ export async function runHostedPhaseExecutor(args,{
     afterSha256,
     rehearsalPassedRef:artifact.rehearsalPassedRef,
    };
-   const dir=await makeOutDir(outPath);
-   const completionPath=join(dir,'e4-completion.json');
    const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
-   await writeFile(completionPath,completionBytes);
+   const completionSha256=digest(completionBytes);
+   let dir,completionPath;
+   try{
+    dir=await makeOutDir(outPath);
+    completionPath=join(dir,'e4-completion.json');
+    await writeFile(completionPath,completionBytes);
+   }catch{
+    write(JSON.stringify({
+     status:'COMMITTED_RECEIPT_WRITE_FAILED',
+     stage:'E4',
+     committed:true,
+     unknownOutcome:false,
+     receiptWritten:false,
+     code:'RECEIPT_WRITE_FAILED',
+     completionSha256,
+     startedAt,
+     completedAt,
+     beforeSha256,
+     afterSha256,
+    }));
+    return 4;
+   }
    write(JSON.stringify({
     status:'E4_COMMITTED',
     stage:'E4',
     committed:true,
     unknownOutcome:false,
+    receiptWritten:true,
     path:dir,
     completionPath,
-    completionSha256:digest(completionBytes),
+    completionSha256,
     startedAt,
     completedAt,
     beforeSha256,
@@ -275,10 +418,11 @@ export async function runHostedPhaseExecutor(args,{
    const queryBytes=Buffer.from(policyQueryText([]),'utf8');
    validatePhaseArtifact(artifact,{stage:'E5',source,actor:approval.actor,operator:approval.operator,queryBytes});
    const e4Comp=parseStrictJson(e4CompBytes.toString('utf8'));
-   const predecessor=validatePredecessor(e4CompBytes,e4Comp,{stage:'E4',source,manifestBytes});
+   const predecessor=validateE4Completion(e4CompBytes,e4Comp,{source,manifestBytes});
    const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E5_EVIDENCE_INELIGIBLE');
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
+   const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
    const config=parseTargetConfig(envBytes,caBytes);
    client=await connectVerified(config,connect);
    const startedAt=toUtcSecond(Math.max(Date.parse(predecessor.completedAt),nowFn()));
@@ -286,7 +430,7 @@ export async function runHostedPhaseExecutor(args,{
    try{
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await client.query("SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='2s'; SET LOCAL search_path=pg_catalog");
-    identity=await assertIdentity(client,{readOnly:true});
+    identity=await assertIdentity(client,{readOnly:true,expectedIdentity:rt.identity});
     observedPolicy=await capturePolicy(client,[]);
    }finally{await client.query('ROLLBACK').catch(()=>{});}
    if(!samePolicy(observedPolicy,packet.lifecycle.e4After.policy))fail('E5_POLICY_MISMATCH');
@@ -312,7 +456,6 @@ export async function runHostedPhaseExecutor(args,{
     previousCompletionSha256:predecessor.sha256,
    };
    const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
-   const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
    const observation=phaseObservation(phaseNames.e5,observedPolicy,{
     sourceRevision:source,
     authorizationReference:approval.approvalReference,
@@ -320,7 +463,7 @@ export async function runHostedPhaseExecutor(args,{
     authorizationRecordSha256:digest(approvalBytes),
     operationRecordSha256:digest(completionBytes),
     target:rt.target,
-    identity:{current_user:identity.current_user,session_user:identity.session_user,database:identity.database,version_num:identity.version_num},
+    identity,
     observedAt:completedAt,
     sequence:1,
     previousReceiptSha256:'GENESIS',
@@ -376,6 +519,7 @@ export async function runHostedPhaseExecutor(args,{
    const bootstrapPlan=packet.lifecycle.plan.bootstrapPlan;
    if(!bootstrapPlan||bootstrapPlan.maintenanceBoundary!==true||policy!=='B')fail('E6_BOOTSTRAP_PLAN_INVALID');
    const owner=bootstrapPlan.owner,deployer=bootstrapPlan.deployer;
+   const e5QueryBytes=Buffer.from(policyQueryText([]),'utf8');
    const queryBytes=Buffer.from(policyQueryText([owner,deployer]),'utf8');
    validatePhaseArtifact(artifact,{stage:'E6',source,actor:approval.actor,operator:approval.operator,queryBytes});
    if(receipt.policy!==policy||receipt.manifestSha256!==fingerprint(manifest)||receipt.registerSha256!==packet.registerSha256)fail('E6_RECEIPT_MISMATCH');
@@ -386,24 +530,33 @@ export async function runHostedPhaseExecutor(args,{
     const h=digest(buf);
     if(h!==receipt.sqlSha256?.[k]||h!==artifact.sqlSha256?.[k])fail('E6_SQL_HASH_MISMATCH');
    }
+   const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
    const e5Comp=parseStrictJson(e5CompBytes.toString('utf8'));
-   const predecessor=validatePredecessor(e5CompBytes,e5Comp,{stage:'E5',source,manifestBytes});
+   const predecessor=validatePhaseCompletionRecord(e5CompBytes,e5Comp,{stage:'E5',source,manifestBytes,queryBytes:e5QueryBytes});
    const e5Obs=parseStrictJson(e5ObsBytes.toString('utf8'));
-   if(e5Obs.phase!==phaseNames.e5||!samePolicy(e5Obs.catalogPolicy,packet.lifecycle.e4After.policy))fail('E5_OBSERVATION_INVALID');
+   validatePriorObservation(e5ObsBytes,e5Obs,{
+    phase:phaseNames.e5,sequence:1,previousReceiptSha256:'GENESIS',source,
+    compBytes:e5CompBytes,comp:e5Comp,queryBytes:e5QueryBytes,rt,
+    expectedPolicy:packet.lifecycle.e4After.policy,policyName:policy,assertPhase:'E5',now,
+    invalidCode:'E5_OBSERVATION_INVALID',
+   });
    const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E6_EVIDENCE_INELIGIBLE');
    const config=parseTargetConfig(envBytes,caBytes);
    client=await connectVerified(config,connect);
    const startedAt=toUtcSecond(Math.max(Date.parse(predecessor.completedAt),nowFn()));
+   await assertIdentity(client);
+   const allRoles=[...wmsRoles,owner,deployer];
+   const existing=await client.query('SELECT rolname FROM pg_catalog.pg_roles WHERE rolname=ANY($1::text[])',[allRoles]);
+   if(existing.rows.length!==0)fail('E6_ROLES_ALREADY_PRESENT');
+   const trig=await client.query("SELECT pg_catalog.has_table_privilege('postgres','auth.users','TRIGGER') AS ok");
+   if(!trig.rows[0]?.ok)fail('E6_MISSING_AUTH_TRIGGER_PRIVILEGE');
+   if(!assertWindowActive(approval,manifest,nowFn()))fail('WINDOW_EXPIRED_BEFORE_MUTATION');
+   const dir=await makeOutDir(outPath);
    const phaseLedger=[];
-   let e6ObsPolicy,postObsPolicy,identity;
+   let tempOwnerAuthorityGranted=false;
+   let e6ObsPolicy,postObsPolicy,e6Identity;
    try{
-    identity=await assertIdentity(client);
-    const allRoles=[...wmsRoles,owner,deployer];
-    const existing=await client.query('SELECT rolname FROM pg_catalog.pg_roles WHERE rolname=ANY($1::text[])',[allRoles]);
-    if(existing.rows.length!==0)fail('E6_ROLES_ALREADY_PRESENT');
-    const trig=await client.query("SELECT pg_catalog.has_table_privilege('postgres','auth.users','TRIGGER') AS ok");
-    if(!trig.rows[0]?.ok)fail('E6_MISSING_AUTH_TRIGGER_PRIVILEGE');
     await client.query(`CREATE ROLE ${quoteIdent(owner)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`);
     await client.query(`CREATE ROLE ${quoteIdent(deployer)} LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT NOBYPASSRLS`);
     for(const r of wmsRoles){
@@ -414,6 +567,7 @@ export async function runHostedPhaseExecutor(args,{
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try{
      await client.query("SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='2s'; SET LOCAL search_path=pg_catalog");
+     e6Identity=await assertIdentity(client,{readOnly:true,expectedIdentity:rt.identity});
      e6ObsPolicy=await capturePolicy(client,[owner,deployer]);
     }finally{await client.query('ROLLBACK').catch(()=>{});}
     if(!samePolicy(e6ObsPolicy,packet.lifecycle.e6Expected.policy))fail('E6_BOOTSTRAP_MISMATCH');
@@ -422,6 +576,7 @@ export async function runHostedPhaseExecutor(args,{
     await client.query(sql010.toString('utf8'));
     phaseLedger.push('010');
     for(const r of OWNER_ROLES){
+     tempOwnerAuthorityGranted=true;
      await client.query(`GRANT ${quoteIdent(r)} TO postgres WITH ADMIN FALSE, INHERIT TRUE, SET TRUE`);
      await client.query(`GRANT CREATE ON SCHEMA wms TO ${quoteIdent(r)}`);
     }
@@ -434,6 +589,7 @@ export async function runHostedPhaseExecutor(args,{
      await client.query(`REVOKE CREATE ON SCHEMA wms FROM ${quoteIdent(r)}`);
      await client.query(`REVOKE ${quoteIdent(r)} FROM postgres GRANTED BY postgres`);
     }
+    tempOwnerAuthorityGranted=false;
     await client.query(`REVOKE ${quoteIdent(owner)} FROM ${quoteIdent(deployer)}`);
     await client.query(`ALTER ROLE ${quoteIdent(deployer)} NOCREATEROLE`);
     phaseLedger.push('revoke-temp-authority');
@@ -442,13 +598,53 @@ export async function runHostedPhaseExecutor(args,{
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try{
      await client.query("SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='2s'; SET LOCAL search_path=pg_catalog");
+     await assertIdentity(client,{readOnly:true,expectedIdentity:rt.identity});
      postObsPolicy=await capturePolicy(client,[owner,deployer]);
     }finally{await client.query('ROLLBACK').catch(()=>{});}
     if(!samePolicy(postObsPolicy,packet.lifecycle.postExpected.policy))fail('POSTCLEANUP_MISMATCH');
     assertPolicy(postObsPolicy,policy,{phase:'POSTCLEANUP',bootstrapPlan});
     phaseLedger.push('postcleanup-observed');
    }catch(e){
-    write(JSON.stringify({status:'E6_FAILED_PARTIAL_OR_BLOCKED',stage:'E6',phaseLedger,code:safeCode(e)}));
+    await client.query('ROLLBACK').catch(()=>{});
+    const recovery={attempted:false,revoked:[],failed:[]};
+    if(tempOwnerAuthorityGranted){
+     recovery.attempted=true;
+     for(const r of OWNER_ROLES){
+      const revokeCreate=`REVOKE CREATE ON SCHEMA wms FROM ${quoteIdent(r)}`;
+      try{await client.query(revokeCreate);recovery.revoked.push(revokeCreate);}
+      catch(re){recovery.failed.push({action:revokeCreate,code:safeCode(re)});}
+      const revokeMember=`REVOKE ${quoteIdent(r)} FROM postgres GRANTED BY postgres`;
+      try{await client.query(revokeMember);recovery.revoked.push(revokeMember);}
+      catch(re){recovery.failed.push({action:revokeMember,code:safeCode(re)});}
+     }
+    }
+    const code=safeCode(e);
+    const ledgerPath=join(dir,'e6-failure-ledger.json');
+    const failLedger={
+     stage:'E6',
+     source,
+     status:'E6_FAILED_PARTIAL_OR_BLOCKED',
+     code,
+     phaseLedger,
+     tempOwnerAuthorityGranted,
+     recovery,
+     startedAt,
+     failedAt:toUtcSecond(Math.max(Date.parse(startedAt),nowFn())),
+    };
+    let ledgerWritten=false;
+    try{
+     await writeFile(ledgerPath,Buffer.from(JSON.stringify(failLedger,null,2)+'\n','utf8'));
+     ledgerWritten=true;
+    }catch{}
+    write(JSON.stringify({
+     status:'E6_FAILED_PARTIAL_OR_BLOCKED',
+     stage:'E6',
+     committed:phaseLedger.length>0,
+     phaseLedger,
+     recovery,
+     ledgerPath:ledgerWritten?ledgerPath:null,
+     code,
+    }));
     return 2;
    }
    const completedAt=toUtcSecond(Math.max(Date.parse(startedAt),nowFn()));
@@ -472,48 +668,166 @@ export async function runHostedPhaseExecutor(args,{
     previousCompletionSha256:predecessor.sha256,
    };
    const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
-   const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
-   const baseObs={
+   const e6Obs=phaseObservation(phaseNames.e6,e6ObsPolicy,{
     sourceRevision:source,
     authorizationReference:approval.approvalReference,
     operationReference,
     authorizationRecordSha256:digest(approvalBytes),
     operationRecordSha256:digest(completionBytes),
     target:rt.target,
-    identity:{current_user:identity.current_user,session_user:identity.session_user,database:identity.database,version_num:identity.version_num},
+    identity:e6Identity,
     observedAt:completedAt,
+    sequence:2,
+    previousReceiptSha256:digest(e5ObsBytes),
     querySha256:digest(queryBytes),
     windowStart:approval.startsAt,
     windowEnd:approval.expiresAt,
-   };
-   const e6Obs=phaseObservation(phaseNames.e6,e6ObsPolicy,{...baseObs,sequence:2,previousReceiptSha256:digest(e5ObsBytes)});
+   });
    const e6ObsBytes=Buffer.from(JSON.stringify(e6Obs,null,2)+'\n','utf8');
-   const postObs=phaseObservation(phaseNames.post,postObsPolicy,{...baseObs,sequence:3,previousReceiptSha256:digest(e6ObsBytes)});
-   const postObsBytes=Buffer.from(JSON.stringify(postObs,null,2)+'\n','utf8');
    checkGateOrFail(()=>checkPhaseCompletion(e6Obs,{
     approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E6',
     actor:approval.actor,operator:approval.operator,
     previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
     now:Math.max(nowFn(),Date.parse(e6Obs.observedAt)),
    }));
-   const dir=await makeOutDir(outPath);
-   const queryPath=join(dir,'e6-query.sql'),completionPath=join(dir,'e6-completion.json'),e6ObsPath=join(dir,'e6-observation.json'),postObsPath=join(dir,'postcleanup-observation.json'),ledgerPath=join(dir,'e6-phase-ledger.json');
-   const ledgerBytes=Buffer.from(JSON.stringify({stage:'E6',source,phaseLedger,startedAt,completedAt},null,2)+'\n','utf8');
-   await writeFile(queryPath,queryBytes);
-   await writeFile(completionPath,completionBytes);
-   await writeFile(e6ObsPath,e6ObsBytes);
-   await writeFile(postObsPath,postObsBytes);
-   await writeFile(ledgerPath,ledgerBytes);
+   const queryPath=join(dir,'e6-query.sql'),completionPath=join(dir,'e6-completion.json'),e6ObsPath=join(dir,'e6-observation.json'),ledgerPath=join(dir,'e6-phase-ledger.json');
+   const ledgerBytes=Buffer.from(JSON.stringify({stage:'E6',source,phaseLedger,postcleanupVerified:true,startedAt,completedAt},null,2)+'\n','utf8');
+   try{
+    await writeFile(queryPath,queryBytes);
+    await writeFile(completionPath,completionBytes);
+    await writeFile(e6ObsPath,e6ObsBytes);
+    await writeFile(ledgerPath,ledgerBytes);
+   }catch{
+    write(JSON.stringify({
+     status:'COMMITTED_RECEIPT_WRITE_FAILED',
+     stage:'E6',
+     committed:true,
+     receiptWritten:false,
+     code:'RECEIPT_WRITE_FAILED',
+     path:dir,
+     phaseLedger,
+     completionSha256:digest(completionBytes),
+     e6ObservationSha256:digest(e6ObsBytes),
+     startedAt,
+     completedAt,
+    }));
+    return 4;
+   }
    write(JSON.stringify({
     status:'E6_INSTALLED_AND_VERIFIED',
     stage:'E6',
+    committed:true,
+    receiptWritten:true,
     path:dir,
     phaseLedger,
+    postcleanupVerified:true,
     queryPath,querySha256:digest(queryBytes),
     completionPath,completionSha256:digest(completionBytes),
     e6ObsPath,e6ObservationSha256:digest(e6ObsBytes),
-    postObsPath,postObservationSha256:digest(postObsBytes),
     ledgerPath,
+    startedAt,completedAt,
+   }));
+   return 0;
+  }
+  if(mode==='--e7-observe'){
+   if(args.length!==11)fail('INVALID_ARGS');
+   const [,approvalPath,manifestPath,packetPath,artifactPath,e6CompPath,e6ObsPath,envPath,caPath,source,outPath]=args;
+   if(!SHA40_RE.test(source))fail('INVALID_SOURCE_SHA');
+   const ck=checkout();if(ck.revision!==source||ck.dirty)fail('SOURCE_MISMATCH_OR_DIRTY');
+   const [approvalBytes,manifestBytes,packetBytes,artifactBytes,e6CompBytes,e6ObsBytes,envBytes,caBytes]=await Promise.all([
+    approvalPath,manifestPath,packetPath,artifactPath,e6CompPath,e6ObsPath,envPath,caPath,
+   ].map(p=>load(p)));
+   const now=nowFn();
+   const approval=parseStrictJson(approvalBytes.toString('utf8'));
+   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E7',source,manifestBytes,artifactBytes,now}));
+   const manifest=parseStrictJson(manifestBytes.toString('utf8'));
+   const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
+   const artifact=parseStrictJson(artifactBytes.toString('utf8'));
+   const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
+   const bootstrapPlan=packet.lifecycle.plan.bootstrapPlan;
+   if(!bootstrapPlan||bootstrapPlan.maintenanceBoundary!==true||policy!=='B')fail('E7_BOOTSTRAP_PLAN_INVALID');
+   const owner=bootstrapPlan.owner,deployer=bootstrapPlan.deployer;
+   const queryBytes=Buffer.from(policyQueryText([owner,deployer]),'utf8');
+   validatePhaseArtifact(artifact,{stage:'E7',source,actor:approval.actor,operator:approval.operator,queryBytes});
+   const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
+   const e6Comp=parseStrictJson(e6CompBytes.toString('utf8'));
+   const predecessor=validatePhaseCompletionRecord(e6CompBytes,e6Comp,{stage:'E6',source,manifestBytes,queryBytes});
+   const e6Obs=parseStrictJson(e6ObsBytes.toString('utf8'));
+   validatePriorObservation(e6ObsBytes,e6Obs,{
+    phase:phaseNames.e6,sequence:2,previousReceiptSha256:'CHAIN',source,
+    compBytes:e6CompBytes,comp:e6Comp,queryBytes,rt,
+    expectedPolicy:packet.lifecycle.e6Expected.policy,policyName:policy,assertPhase:'E6',bootstrapPlan,now,
+    invalidCode:'E6_OBSERVATION_INVALID',
+   });
+   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now});
+   if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E7_EVIDENCE_INELIGIBLE');
+   const config=parseTargetConfig(envBytes,caBytes);
+   client=await connectVerified(config,connect);
+   const startedAt=toUtcSecond(Math.max(Date.parse(predecessor.completedAt),nowFn()));
+   let postObsPolicy,identity;
+   try{
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    await client.query("SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='2s'; SET LOCAL search_path=pg_catalog");
+    identity=await assertIdentity(client,{readOnly:true,expectedIdentity:rt.identity});
+    postObsPolicy=await capturePolicy(client,[owner,deployer]);
+   }finally{await client.query('ROLLBACK').catch(()=>{});}
+   if(!samePolicy(postObsPolicy,packet.lifecycle.postExpected.policy))fail('POSTCLEANUP_MISMATCH');
+   assertPolicy(postObsPolicy,policy,{phase:'POSTCLEANUP',bootstrapPlan});
+   const completedAt=toUtcSecond(Math.max(Date.parse(startedAt),nowFn()));
+   const operationReference=`E7-OBSERVE-${randomUUID()}`;
+   const completion={
+    version:1,
+    kind:'OPERATION_COMPLETION',
+    stage:'E7',
+    operationReference,
+    approvalSha256:digest(approvalBytes),
+    manifestSha256:digest(manifestBytes),
+    artifactSha256:digest(artifactBytes),
+    querySha256:digest(queryBytes),
+    source,
+    project:PROJECT,
+    actor:approval.actor,
+    operator:approval.operator,
+    startedAt,
+    completedAt,
+    outcome:'SUCCEEDED',
+    previousCompletionSha256:predecessor.sha256,
+   };
+   const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
+   const postObs=phaseObservation(phaseNames.post,postObsPolicy,{
+    sourceRevision:source,
+    authorizationReference:approval.approvalReference,
+    operationReference,
+    authorizationRecordSha256:digest(approvalBytes),
+    operationRecordSha256:digest(completionBytes),
+    target:rt.target,
+    identity,
+    observedAt:completedAt,
+    sequence:3,
+    previousReceiptSha256:digest(e6ObsBytes),
+    querySha256:digest(queryBytes),
+    windowStart:approval.startsAt,
+    windowEnd:approval.expiresAt,
+   });
+   checkGateOrFail(()=>checkPhaseCompletion(postObs,{
+    approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E7',
+    actor:approval.actor,operator:approval.operator,
+    previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
+    now:Math.max(nowFn(),Date.parse(postObs.observedAt)),
+   }));
+   const dir=await makeOutDir(outPath);
+   const queryPath=join(dir,'e7-query.sql'),completionPath=join(dir,'e7-completion.json'),postObsPath=join(dir,'postcleanup-observation.json');
+   const postObsBytes=Buffer.from(JSON.stringify(postObs,null,2)+'\n','utf8');
+   await writeFile(queryPath,queryBytes);
+   await writeFile(completionPath,completionBytes);
+   await writeFile(postObsPath,postObsBytes);
+   write(JSON.stringify({
+    status:'E7_POSTCLEANUP_OBSERVED_OK',
+    stage:'E7',
+    path:dir,
+    queryPath,querySha256:digest(queryBytes),
+    completionPath,completionSha256:digest(completionBytes),
+    postObsPath,postObservationSha256:digest(postObsBytes),
     startedAt,completedAt,
    }));
    return 0;
