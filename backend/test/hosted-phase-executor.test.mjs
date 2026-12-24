@@ -279,7 +279,7 @@ test('E6 install verifies all 5 SQL hashes, enforces E6 bootstrap observation be
   [join('gen','040.sql'),sqlFiles['040']],
   [join('gen','postcleanup.sql'),sqlPost],
  ]);
- const makeClient=(e6LivePolicy=e6Expected)=>{
+ const makeClient=(e6LivePolicy=e6Expected,hasAuthTrigger=true)=>{
   const queries=[];let capturePhase='e6';
   return {
    queries,
@@ -289,6 +289,7 @@ test('E6 install verifies all 5 SQL hashes, enforces E6 bootstrap observation be
     queries.push(sql);
     if(sql.startsWith('SELECT current_user'))return {rows:[{current_user:'postgres',session_user:'postgres',database:'postgres',version:'170012',read_only:'off'}]};
     if(sql.startsWith('SELECT rolname FROM pg_catalog.pg_roles'))return {rows:[]};
+    if(sql.includes("has_table_privilege('postgres','auth.users','TRIGGER')"))return {rows:[{ok:hasAuthTrigger}]};
     if(sql===sqlPost.toString('utf8')){capturePhase='post';return {rows:[]};}
     const pol=capturePhase==='e6'?e6LivePolicy:postExpected;
     const r=makeCatalogResponder(pol,sig=>pol.functions.find(f=>f.identity===sig))(sql);
@@ -310,6 +311,16 @@ test('E6 install verifies all 5 SQL hashes, enforces E6 bootstrap observation be
  }
  assert.ok(okClient.queries.indexOf(sqlFiles['010'].toString('utf8'))<okClient.queries.indexOf(sqlFiles['020'].toString('utf8')));
  assert.ok(okClient.queries.indexOf(sqlFiles['040'].toString('utf8'))<okClient.queries.indexOf(sqlPost.toString('utf8')));
+ assert.ok(okClient.queries.includes('GRANT "wms_read_owner" TO postgres WITH ADMIN FALSE, INHERIT TRUE, SET TRUE'));
+
+ // Missing TRIGGER privilege on auth.users stops before creating any role.
+ const noTrigClient=makeClient(e6Expected,false);
+ const noTrigMem=makeMemoryFs(baseFiles());
+ const rcNoTrig=await runHostedPhaseExecutor(['--e6-install','a','m','p','art','e5c','e5o','gen','env','ca',SOURCE,'out-e6'],{...noTrigMem,nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>noTrigClient,write:s=>out=JSON.parse(s)});
+ assert.equal(rcNoTrig,2);
+ assert.equal(out.code,'E6_MISSING_AUTH_TRIGGER_PRIVILEGE');
+ assert.deepEqual(out.phaseLedger,[]);
+ assert.ok(!noTrigClient.queries.some(q=>q.startsWith('CREATE ROLE')));
 
  // Tampered 010.sql hash stops before connecting.
  const tamperedFiles=baseFiles();tamperedFiles.set(join('gen','010.sql'),Buffer.from('-- tampered\n'));

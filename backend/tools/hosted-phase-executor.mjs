@@ -402,6 +402,8 @@ export async function runHostedPhaseExecutor(args,{
     const allRoles=[...wmsRoles,owner,deployer];
     const existing=await client.query('SELECT rolname FROM pg_catalog.pg_roles WHERE rolname=ANY($1::text[])',[allRoles]);
     if(existing.rows.length!==0)fail('E6_ROLES_ALREADY_PRESENT');
+    const trig=await client.query("SELECT pg_catalog.has_table_privilege('postgres','auth.users','TRIGGER') AS ok");
+    if(!trig.rows[0]?.ok)fail('E6_MISSING_AUTH_TRIGGER_PRIVILEGE');
     await client.query(`CREATE ROLE ${quoteIdent(owner)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`);
     await client.query(`CREATE ROLE ${quoteIdent(deployer)} LOGIN NOSUPERUSER NOCREATEDB CREATEROLE NOINHERIT NOBYPASSRLS`);
     for(const r of wmsRoles){
@@ -420,7 +422,7 @@ export async function runHostedPhaseExecutor(args,{
     await client.query(sql010.toString('utf8'));
     phaseLedger.push('010');
     for(const r of OWNER_ROLES){
-     await client.query(`GRANT ${quoteIdent(r)} TO postgres WITH ADMIN FALSE, INHERIT FALSE, SET TRUE`);
+     await client.query(`GRANT ${quoteIdent(r)} TO postgres WITH ADMIN FALSE, INHERIT TRUE, SET TRUE`);
      await client.query(`GRANT CREATE ON SCHEMA wms TO ${quoteIdent(r)}`);
     }
     phaseLedger.push('grant-temp-owner-authority');

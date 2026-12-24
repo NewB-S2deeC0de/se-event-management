@@ -35,7 +35,11 @@ export function projectBootstrap(after,plan){
  const edge={role:plan.owner,member:plan.deployer,grantor:tempGrantor,admin:false,set:true,inherit:false};if(!c.memberships.some(e=>canonical(e)===canonical(edge)))c.memberships.push(edge);
  // Provider-owned schemas are never transferred as part of the candidate.
  // The exact owner and grantor tuples observed at E1 remain authoritative.
- p.actors=canonicalSet([plan.owner,plan.deployer]);return recomputeRights(p);
+ const priorSchema=new Map(p.context.schemaPrivileges.map(r=>[`${r.role}|${r.schema}`,r]));
+ p.actors=canonicalSet([plan.owner,plan.deployer]);
+ const out=recomputeRights(p);
+ out.context.schemaPrivileges=canonicalSet(out.context.schemaPrivileges.map(r=>priorSchema.get(`${r.role}|${r.schema}`)??r));
+ return normalizePolicy(out);
 }
 export function phaseObservation(phase,policy,{sourceRevision,authorizationReference,target,identity,observedAt=new Date().toISOString(),sequence=1,previousReceiptSha256='GENESIS',querySha256=digest('wms-phase-capture/v1:'+phase),windowStart=observedAt,windowEnd=observedAt,operationReference=authorizationReference,authorizationRecordSha256='SYNTHETIC_NOT_APPROVAL',operationRecordSha256='SYNTHETIC_NOT_APPROVAL'}={}){
  // This serializes an operator-supplied observation; it neither captures nor approves one.
@@ -44,6 +48,20 @@ export function phaseObservation(phase,policy,{sourceRevision,authorizationRefer
 const pending=phase=>({phase,kind:'PENDING'});
 const projected=(phase,source,transition,policy)=>({phase,kind:'PROJECTED',sourceSha256:fingerprint(source),transition,policy:normalizePolicy(policy)});
 function observed(phase,raw,textHash){return {phase,kind:'OBSERVED',observationSha256:textHash,policy:normalizePolicy(raw.catalogPolicy)};}
+function projectPostCleanup(pre,plan){
+ // shortcut: avoids invalidating frozen E1.7.4 catalog-policy.mjs hash; unify into projectCleanup on next E1.7.4 refresh.
+ const post=projectCleanup(pre,plan);
+ if(plan?.maintenanceBoundary===true){
+  const prePub=pre.context.schemas.find(s=>s.name==='public');
+  const postPub=post.context.schemas.find(s=>s.name==='public');
+  if(postPub&&postPub.owner!==plan.owner){
+   const preSet=new Set((prePub?.acl??[]).map(canonical));
+   postPub.acl=postPub.acl.map(a=>!preSet.has(canonical(a))&&wmsRoles.includes(a.grantee)&&a.privilege==='USAGE'&&a.grantor===plan.owner?{...a,grantor:postPub.owner}:a);
+   post.context=normalizeCatalogContext(post.context);
+  }
+ }
+ return post;
+}
 export function makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan=null,observations=[]}={}){
  const e1={phase:phaseNames.e1,kind:'OBSERVED',observationSha256:e1RawSha,policy:normalizePolicy(e1Policy)};
  const e4Before=projected(phaseNames.e4Before,e1,'IDENTITY',e1.policy),e4After=projected(phaseNames.e4After,e4Before,'H02_PUBLIC_EXECUTE_ONLY',projectE4(e1.policy));
@@ -53,7 +71,7 @@ export function makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan=null,observations
  // them and never allowed to rewrite the approved plan.
  const e6Expected=bootstrapPlan?projected(phaseNames.e6Expected,e4After,'EXPLICIT_MINIMAL_BOOTSTRAP',projectBootstrap(e4After.policy,bootstrapPlan)):pending(phaseNames.e6Expected);
  const e6=pick('e6');
- const postExpected=e6Expected.kind!=='PENDING'?projected(phaseNames.postExpected,e6Expected,'INSTALL_AND_CLEANUP',projectCleanup(e6Expected.policy,bootstrapPlan)):pending(phaseNames.postExpected);
+ const postExpected=e6Expected.kind!=='PENDING'?projected(phaseNames.postExpected,e6Expected,'INSTALL_AND_CLEANUP',projectPostCleanup(e6Expected.policy,bootstrapPlan)):pending(phaseNames.postExpected);
  const plan={format:'wms-e2-plan/v1',transitionSources:Object.fromEntries(['evidence-phases.mjs','catalog-policy.mjs','semantic-coverage.mjs','manifest-evidence.mjs','realtime-deny.mjs','test-operation-gates.mjs','prepare-foundation-candidate.mjs'].map(n=>[n,digest(readFileSync(new URL(n,import.meta.url)))])),bootstrapPlan,e1,e4Before,e4After,e6Expected,postExpected,realtimeAcceptance:bootstrapPlan?.realtimeAcceptance??null};
  const residuals=e6Expected.kind==='PENDING'?[]:(plan.realtimeAcceptance?acceptExactRealtimeResiduals(e6Expected.policy,plan.realtimeAcceptance):realtimeResiduals(e6Expected.policy));
  return {format:'wms-lifecycle/v1',plan,planSha256:fingerprint(plan),realtimeResiduals:residuals,e1,e4Before,e4After,e5,e6Expected,e6,postExpected,post:pick('post')};

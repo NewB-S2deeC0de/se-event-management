@@ -91,3 +91,24 @@ test('Hosted lifecycle rehearsal separates provenance and enforces F02/F03/F04 e
  const rtCap=wrongAuth.captures.find(c=>c.stage==='E1.7.4'),rtRaw=JSON.parse(rtCap.text);rtRaw.authorizedSourceRevision='c'.repeat(40);rtCap.text=JSON.stringify(rtRaw);
  assert.equal(evidenceEligibility(x.manifest,wrongAuth,{purpose:'REVIEW'}).eligible,false);
 });
+
+test('Hosted maintenanceBoundary preserves implicit pg_database_owner CREATE and grantor on public schema',()=>{
+ const baseLocal=localEvidence(structuredClone(fixture.pre),structuredClone(fixture.post));
+ const e1=structuredClone(baseLocal.evidencePacket.lifecycle.e1.policy);
+ const pub=e1.context.schemas.find(s=>s.name==='public');
+ pub.owner='pg_database_owner';
+ pub.acl=[
+  {grantee:'PUBLIC',grantor:'pg_database_owner',privilege:'USAGE',grantable:false},
+  {grantee:'pg_database_owner',grantor:'pg_database_owner',privilege:'CREATE',grantable:false},
+  {grantee:'pg_database_owner',grantor:'pg_database_owner',privilege:'USAGE',grantable:false},
+  {grantee:'postgres',grantor:'pg_database_owner',privilege:'USAGE',grantable:false},
+ ];
+ e1.context.schemaPrivileges=e1.context.schemaPrivileges.map(r=>r.role==='postgres'&&r.schema==='public'?{...r,usage:true,create:true}:r);
+ const life=makeLifecycle(e1,'0'.repeat(64),{bootstrapPlan:{...plan,realtimeAcceptance:approvedRealtimeResidualAcceptance}});
+ assert.deepEqual(life.e6Expected.policy.context.schemaPrivileges.find(r=>r.role==='postgres'&&r.schema==='public'),{create:true,role:'postgres',schema:'public',usage:true});
+ assert.deepEqual(life.postExpected.policy.context.schemaPrivileges.find(r=>r.role==='postgres'&&r.schema==='public'),{create:true,role:'postgres',schema:'public',usage:true});
+ const postPub=life.postExpected.policy.context.schemas.find(s=>s.name==='public');
+ for(const role of creatorRoles.slice(0,4)){
+  assert.ok(postPub.acl.some(a=>a.grantee===role&&a.privilege==='USAGE'&&a.grantor==='pg_database_owner'&&a.grantable===false),role);
+ }
+});
