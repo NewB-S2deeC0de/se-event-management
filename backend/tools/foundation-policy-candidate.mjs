@@ -1,15 +1,18 @@
 // LOCAL_CANDIDATE_PENDING_REVIEW. Never selected by deployed/default guards.
 export const roles = Object.freeze(['wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_app_runtime']);
-export function assertMembershipPolicy(edges, policy='A') {
+export const maintenanceRoles = Object.freeze(['wms_test_owner','wms_test_deployer']);
+export const creatorRoles = Object.freeze([...roles,...maintenanceRoles]);
+export function assertMembershipPolicy(edges, policy='A', {maintenanceBoundary=false}={}) {
  if (!['A','B'].includes(policy)) throw Error('Unknown membership policy');
- const touching=edges.filter(e=>roles.includes(e.role)||roles.includes(e.member));
+ const expected=maintenanceBoundary?creatorRoles:roles;
+ const touching=edges.filter(e=>creatorRoles.includes(e.role)||creatorRoles.includes(e.member));
  if(policy==='A' && touching.length) throw Error('Unexpected WMS membership');
  const seen=new Set();
  for(const e of touching){
-  if(!roles.includes(e.role)||e.member!=='postgres'||e.grantor!=='supabase_admin'||e.admin!==true||e.set!==false||e.inherit!==false||seen.has(e.role)) throw Error('Unexpected H04-B edge');
+  if(!expected.includes(e.role)||e.member!=='postgres'||e.grantor!=='supabase_admin'||e.admin!==true||e.set!==false||e.inherit!==false||seen.has(e.role)) throw Error('Unexpected H04-B edge');
   seen.add(e.role);
  }
- if(policy==='B'&&seen.size!==4) throw Error('Missing retained creator edge');
+ if(policy==='B'&&seen.size!==expected.length) throw Error('Missing retained creator edge');
  return true;
 }
 export function newOnlyProvisioning(source) {

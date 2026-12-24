@@ -41,3 +41,9 @@ test('scope flag plus pinned clean source still blocks before credentials withou
  const context={process:{argv:['node','collector','--owner-operator-scope-confirmed'],versions:{node:'24.24.0'},getuid:()=>1000,env:{NODE_EXTRA_CA_CERTS:root+'/supabase-ca.crt'},umask(){},exitCode:0},userInfo:()=>({username:'anhnguyen'}),homedir:()=>'/home/operator',join,resolve,relative,dirname,lstatSync:()=>({isSymbolicLink:()=>false,uid:1000,mode:0o600,isFile:()=>true,isDirectory:()=>true}),execFileSync:(_cmd,args)=>args.includes('status')?'':'73e4877369db0295012d39854cb92f23e8227fce',readFileSync:()=>{read=true;assert.fail('No private bytes read before protected scope record');},console:{error:x=>logs.push(x),log:x=>logs.push(x)}};
  vm.createContext(context);await vm.runInContext('(async()=>{'+code+'})()',context);assert.equal(read,false);assert.deepEqual(logs,['E1.7.4: BLOCKED (PROTECTED_SCOPE_RECORD_REQUIRED)']);
 });
+test('collector separates historical evidenceSourceRevision from current authorizedSourceRevision',()=>{
+ const s=readFileSync(source,'utf8');
+ assert.ok(s.includes('d.baselineSourceRevision!==scopeBinding.evidenceSourceRevision'));
+ assert.ok(s.includes('baselineSourceRevision:scopeBinding.evidenceSourceRevision,authorizedSourceRevision:scopeBinding.authorizedSourceRevision'));
+ assert.ok(!s.includes('d.baselineSourceRevision!==revision'));
+});

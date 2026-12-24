@@ -21,7 +21,7 @@ export function renderSyntheticFoundation({sources,policy='A',reviewedHelpers,gu
 
 import {validateManifest,verifyExpectedManifest,fingerprint} from './strict-manifest.mjs';
 import {evidenceEligibility} from './manifest-evidence.mjs';
-import {realtimeDenySql,realtimeResiduals} from './realtime-deny.mjs';
+import {realtimeDenySql,realtimeResiduals,acceptExactRealtimeResiduals} from './realtime-deny.mjs';
 import {policyBindingSql} from './catalog-policy.mjs';
 import {snapshotFunction} from './h02-rehearsal.mjs';
 import {canonical} from './strict-json.mjs';
@@ -37,9 +37,11 @@ export function materializeVerifiedFoundation({sources,manifestText,expectedMani
  const actorCleanup="DO $actor_cleanup$ BEGIN IF has_schema_privilege('"+deployer.name.replace(/'/g,"''")+"','wms','CREATE') OR has_database_privilege('"+deployer.name.replace(/'/g,"''")+"',current_database(),'CREATE') THEN RAISE EXCEPTION 'Residual deployer CREATE'; END IF; END $actor_cleanup$;";
  const rendered=renderSyntheticFoundation({sources,policy,reviewedHelpers,guard:{provenance:'SYNTHETIC_LOCAL_NOT_RELEASE',preflightSql:policyBindingSql(evidencePacket.prePolicy)+'\n'+realtimeDenySql,postcleanupSql:policyBindingSql(evidencePacket.postPolicy)+'\n'+realtimeDenySql+'\n'+accessPostconditionsSql+'\n'+effectiveDenySql+'\n'+cleanupPostconditionsSql+'\n'+actorCleanup}});
  for(const phase of Object.keys(rendered.sql))rendered.sql[phase]=rendered.sql[phase].replace(/COMMIT;\s*$/,realtimeDenySql+'\nCOMMIT;\n');
+ if(evidencePacket.lifecycle.plan.realtimeAcceptance){acceptExactRealtimeResiduals(evidencePacket.prePolicy,evidencePacket.lifecycle.plan.realtimeAcceptance);acceptExactRealtimeResiduals(evidencePacket.postPolicy,evidencePacket.lifecycle.plan.realtimeAcceptance);}
  rendered.receipt.sqlSha256=Object.fromEntries(Object.entries(rendered.sql).map(([k,v])=>[k,sha256(v)]));
  rendered.receipt.provenance=result.status==='ELIGIBLE_LOCAL_FIXTURE'?'SYNTHETIC_LOCAL_NOT_RELEASE':'VERIFIED_EVIDENCE_PENDING_OWNER_APPROVAL';
- rendered.receipt.lifecycleSha256=fingerprint(evidencePacket.lifecycle);rendered.receipt.runtimeEvidence='PENDING_FRESH_E5_E6_AND_EXTERNAL_GATES';rendered.receipt.realtimeResiduals=realtimeResiduals(evidencePacket.prePolicy);
+ rendered.receipt.lifecycleSha256=fingerprint(evidencePacket.lifecycle);rendered.receipt.runtimeEvidence='PENDING_FRESH_E5_E6_AND_EXTERNAL_GATES';rendered.receipt.realtimeResiduals=evidencePacket.lifecycle.realtimeResiduals;
+ rendered.receipt.conditionalResidualAcceptanceSha256=evidencePacket.lifecycle.plan.realtimeAcceptance?fingerprint(evidencePacket.lifecycle.plan.realtimeAcceptance):null;
  rendered.receipt.manifestSha256=fingerprint(m);rendered.receipt.registerSha256=evidencePacket.registerSha256;
  return rendered;
 }
