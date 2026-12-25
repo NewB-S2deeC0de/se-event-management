@@ -15,7 +15,7 @@ Tại các trường đại học, thông tin workshop thường bị phân mả
 ### Giải pháp của hệ thống
 Hệ thống cung cấp một giải pháp phần mềm tập trung giải quyết triệt để các vấn đề trên:
 - **Nền tảng tra cứu tập trung:** Cung cấp cổng thông tin workshop thống nhất, cho phép tìm kiếm, lọc theo chuyên mục, thời gian và trạng thái tiếp nhận.
-- **Cơ chế Danh sách chờ tự động (Automated FIFO Waiting List):** Khi một workshop đạt giới hạn sức chứa, sinh viên vẫn có thể đăng ký vào danh sách chờ.
+- **Danh sách chờ FIFO:** Khi workshop đã đầy nhưng vẫn mở đăng ký, sinh viên đủ điều kiện có thể xác nhận để vào cuối hàng chờ.
 - **Tự động thăng hạng suất tham dự (Auto-promotion):** Khi sinh viên chính thức hủy hợp lệ hoặc Ban tổ chức tăng sức chứa trước giờ bắt đầu, hệ thống sẽ tự động kích hoạt chuyển suất cho sinh viên đứng đầu danh sách chờ theo thứ tự thời gian (FIFO), bảo đảm tối đa hóa số người tham dự và không bao giờ vượt quá sức chứa quy định.
 
 ---

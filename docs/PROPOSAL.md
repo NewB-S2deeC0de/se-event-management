@@ -76,7 +76,7 @@ Bên cạnh vấn đề tiếp cận thông tin, quá trình đăng ký và qu�
 
 Từ những vấn đề trên, nhóm đề xuất xây dựng **Website đăng ký Workshop và quản lý danh sách chờ**, đóng vai trò là một nền tảng tập trung để sinh viên có thể tìm kiếm, xem thông tin và đăng ký các workshop được tổ chức bởi các Khoa, Câu lạc bộ và đơn vị trong trường. Người tổ chức có thể tạo và quản lý thông tin workshop, số lượng chỗ, thời gian đăng ký và danh sách người tham gia trên cùng một hệ thống.
 
-Điểm cốt lõi của hệ thống là cơ chế quản lý sức chứa kết hợp **danh sách chờ tự động**. Khi workshop đã đủ số lượng đăng ký, sinh viên vẫn có thể đăng ký vào danh sách chờ theo thứ tự thời gian thay vì bị từ chối hoàn toàn. Khi sinh viên chính thức hủy hợp lệ hoặc tăng sức chứa trước start, workshop chưa bị hủy, hệ thống sẽ tự động chuyển suất cho sinh viên hợp lệ đứng đầu danh sách chờ theo nguyên tắc First-In, First-Out (FIFO).
+Điểm cốt lõi của hệ thống là quản lý sức chứa kết hợp **danh sách chờ FIFO**. Khi workshop đã đầy nhưng vẫn mở đăng ký, sinh viên đủ điều kiện có thể xác nhận để vào cuối hàng chờ. Khi một lượt đăng ký chính thức được hủy hợp lệ hoặc Ban tổ chức tăng sức chứa, hệ thống tự động chuyển các lượt chờ đủ điều kiện lên chính thức theo FIFO nếu workshop chưa bị hủy và chưa bắt đầu.
 
 Đối với sinh viên, việc thiếu một nền tảng tập trung để theo dõi workshop và thiếu cơ chế đăng ký chờ, hủy đăng ký thuận tiện làm hạn chế cơ hội tiếp cận và tham gia các hoạt động. Vì vậy, nhóm đề xuất xây dựng website đăng ký workshop và quản lý danh sách chờ, nhằm giúp sinh viên dễ dàng tìm kiếm thông tin, chủ động hủy đăng ký khi không thể tham dự và tạo điều kiện để những sinh viên khác có nhu cầu được tiếp nhận suất còn trống.
 
@@ -180,7 +180,7 @@ Nhóm quyết định sẽ phát triển web theo mô hình Scrum, vì:
 
 - Hệ thống cung cấp nền tảng web tập trung cho sinh viên tra cứu, tìm kiếm, lọc và xem thông tin chi tiết các workshop.  
 - Sinh viên có thể đăng ký tham gia, hủy đăng ký, và theo dõi trạng thái cá nhân (Đã xác nhận, Danh sách chờ, Đã hủy).  
-- Quản lý danh sách chờ tự động: cho phép sinh viên đăng ký khi đã đủ sức chứa và tự động phân bổ suất trống cho người đứng đầu danh sách theo FIFO khi hủy chính thức hợp lệ hoặc tăng sức chứa, không cần xác nhận lại.
+- Quản lý danh sách chờ FIFO. Khi workshop đã đầy và vẫn mở đăng ký, sinh viên đủ điều kiện có thể xác nhận vào cuối hàng. Khi có suất chính thức được hủy hợp lệ hoặc khi tăng sức chứa, hệ thống tự động chuyển người chờ đủ điều kiện lên chính thức theo FIFO.
 - Ban tổ chức có quyền tạo, chỉnh sửa thông tin, mở/đóng đăng ký, và hủy workshop thuộc phạm vi quản lý.  
 - Ban tổ chức có thể xem và quản lý danh sách đăng ký chính thức, danh sách chờ và trạng thái đăng ký của sinh viên thuộc workshop trong phạm vi phụ trách.  
 - Xác thực người dùng thông qua cơ chế đăng nhập được thống nhất với nhà trường; phân quyền theo vai trò và giới hạn quyền quản lý workshop.  
@@ -317,7 +317,7 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 | FR-02 | N-01 | Must | 1.0 | Hệ thống phải cho phép sinh viên tìm kiếm và lọc workshop theo các tiêu chí phù hợp. | Giúp sinh viên nhanh chóng tìm được workshop quan tâm thay vì tìm kiếm trên nhiều kênh. | Với từ khóa hoặc tiêu chí lọc hợp lệ, hệ thống trả về các workshop phù hợp; khi không có kết quả phải thông báo rõ ràng. |
 | FR-03 | N-01 | Must | 1.0 | Hệ thống phải cho phép người dùng xem thông tin chi tiết của workshop, bao gồm nội dung, thời gian, địa điểm, đối tượng tham gia, sức chứa và thời hạn đăng ký. | Cung cấp đầy đủ thông tin cần thiết trước khi sinh viên quyết định đăng ký. | Trang chi tiết hiển thị đầy đủ các trường thông tin đã được khai báo cho workshop. |
 | FR-04 | N-01,N-02 | Must | 1.0 | Hệ thống phải cho phép sinh viên đăng ký workshop khi workshop đang mở đăng ký và còn khả năng tiếp nhận. | Thực hiện quy trình đăng ký tập trung thay cho việc đăng ký qua các biểu mẫu rời rạc. | Đăng ký hợp lệ được ghi nhận và sinh viên nhận trạng thái tham gia; đăng ký không hợp lệ bị từ chối với lý do phù hợp. |
-| FR-05 | N-02 | Must | 1.0 | Khi workshop đã đủ sức chứa, hệ thống phải cho phép sinh viên tham gia danh sách chờ thay vì từ chối hoàn toàn việc đăng ký. | Tạo cơ hội cho sinh viên tham gia khi có vị trí phát sinh. | Khi số lượng người tham gia đạt sức chứa, đăng ký mới được ghi nhận ở trạng thái chờ và có thứ tự trong danh sách. |
+| FR-05 | N-02 | Must | 1.0 | Khi workshop đã đủ sức chứa nhưng vẫn mở đăng ký, hệ thống phải cho phép sinh viên đủ điều kiện xác nhận tham gia danh sách chờ. | Tạo cơ hội cho sinh viên tham gia khi có vị trí phát sinh. | Yêu cầu hợp lệ có xác nhận được ghi nhận ở trạng thái chờ, xếp cuối hàng theo FIFO và trả về vị trí chờ. Yêu cầu chưa có xác nhận không tạo lượt đăng ký chờ. |
 | FR-06 | N-02 | Must | 1.0 | Hệ thống phải tự động xử lý danh sách chờ theo thứ tự đăng ký khi có vị trí phù hợp được giải phóng. | Giảm thao tác thủ công và tận dụng các vị trí trống phát sinh. | Khi một vị trí được giải phóng, người đứng đầu danh sách chờ được xử lý trước những người đăng ký sau; sức chứa không bị vượt quá. |
 | FR-07 | N-02 | Must | 1.0 | Hệ thống cho phép sinh viên hủy đăng ký workshop hoặc rời khỏi danh sách chờ theo quy định. | Giúp sinh viên chủ động thay đổi đăng ký và giải phóng vị trí cho người khác. | Giúp sinh viên chủ động thay đổi đăng ký và giải phóng vị trí cho người khác. |
 | FR-08 | N-01,N-02 | Must | 1.0 | Hệ thống cho phép sinh viên xem trạng thái đăng ký của mình, bao gồm đã đăng ký, danh sách chờ hoặc đã hủy. | Giúp sinh viên biết chính xác tình trạng tham gia workshop. | Trạng thái hiển thị đúng với dữ liệu đăng ký thực tế, cập nhật theo thời gian thực.. |
@@ -348,7 +348,7 @@ Các số lượng và thời lượng trên là đề xuất. Nếu chưa tiế
 | :---: | ----- | :---: |
 | BR-01 | Mỗi sinh viên chỉ được có một đăng ký hợp lệ cho mỗi workshop tại một thời điểm. | FR-04, FR-07 |
 | BR-02 | Sinh viên chỉ được đăng ký tham gia workshop khi workshop đang mở đăng ký và sinh viên đáp ứng các điều kiện đăng ký. | FR-04 |
-| BR-03 | Khi số lượng người tham gia chính thức đạt sức chứa tối đa, các sinh viên đăng ký tiếp theo được đưa vào danh sách chờ thay vì danh sách tham gia chính thức. | FR-05 |
+| BR-03 | Khi workshop đã đầy nhưng vẫn mở đăng ký, hệ thống chỉ xếp sinh viên đủ điều kiện vào cuối danh sách chờ sau khi sinh viên xác nhận đồng ý. | FR-05 |
 | BR-04 | Danh sách chờ được sắp xếp theo thứ tự đăng ký; sinh viên đăng ký trước được ưu tiên xử lý trước. | FR-05, FR-06 |
 | BR-05 | Khi có vị trí phù hợp được giải phóng, hệ thống tự động chuyển các lượt chờ đủ điều kiện theo FIFO lên chính thức đến hết suất hoặc hết người đủ điều kiện, không đợi sinh viên xác nhận lại. | FR-06 |
 | BR-06 | Sinh viên chỉ được hủy đăng ký hoặc rời danh sách chờ khi đáp ứng các điều kiện hủy do hệ thống quy định. | FR-07 |
