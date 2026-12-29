@@ -421,7 +421,6 @@ export async function runHostedPhaseExecutor(args,{
    const loadedRecovery=recoveryMode?await loadProtectedRecoveryContext(recoverySpec,{root,read:load}):null;
    const now=nowFn();
    const approval=parseStrictJson(approvalBytes.toString('utf8'));
-   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E5',source,manifestBytes,artifactBytes,now,allowExpiredHistoricalManifest:recoveryMode}));
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
@@ -435,7 +434,8 @@ export async function runHostedPhaseExecutor(args,{
    if(recoveryMode&&digest(e4CompBytes)!==digest(recoveryFiles.recordBytes))fail('RECOVERY_RECORD_SUBSTITUTED');
    const continuation=recoveryMode?validateContinuationAuthorization(recoveryFiles.continuationAuthorizationBytes,{recovery:predecessor,fromSource:predecessor.record.source,toSource:source,target:parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text).target,operator:approval.operator,now}):null;
    if(recoveryMode)validateSourceTransition(recoveryFiles.sourceTransitionBytes,{recovery:predecessor,authorization:recoveryFiles.continuationAuthorizationBytes,fromSource:predecessor.record.source,toSource:source});
-   const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,allowExpiredHistoricalManifest:recoveryMode});
+   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E5',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
+   const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,continuationAuthorization:continuation});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E5_EVIDENCE_INELIGIBLE');
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
    const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
