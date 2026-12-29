@@ -33,6 +33,20 @@ const safeCode=e=>{
  const raw=e?.code??e?.message;
  return typeof raw==='string'&&/^[A-Z0-9_]{2,64}$/u.test(raw)?raw:'PHASE_EXECUTION_FAILED';
 };
+
+async function loadContinuationForStage({packagePath,load,root,source,packet,approval,stage,now}){
+ if(!packagePath)return null;
+ const spec=parseStrictJson((await load(packagePath)).toString('utf8'));
+ const files=await loadProtectedRecoveryContext(spec,{root,read:load});
+ const record=parseStrictJson(files.recordBytes.toString('utf8'));
+ const recovery=validateRecoveryPredecessor(files.recordBytes,{...files,source,historicalSource:record.source,operator:approval.operator,now});
+ const target=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text).target;
+ const authorization=validateContinuationAuthorization(files.continuationAuthorizationBytes,{recovery,fromSource:record.source,toSource:source,target,operator:approval.operator,now});
+ const operation={E5:'E5_OBSERVE',E6:'E6_INSTALL',E7:'E7_OBSERVE'}[stage];
+ if(!authorization.allowedOperations.includes(operation))fail('CONTINUATION_STAGE_UNAUTHORIZED');
+ validateSourceTransition(files.sourceTransitionBytes,{recovery,authorization:files.continuationAuthorizationBytes,fromSource:record.source,toSource:source});
+ return authorization;
+}
 const fail=code=>{throw Object.assign(Error(code),{code});};
 const quoteIdent=id=>{if(!IDENT_RE.test(id))fail('INVALID_IDENTIFIER');return `"${id}"`;};
 const snapshotHash=s=>digest(canonical(normalizeSnapshot(s)));
@@ -286,8 +300,8 @@ export async function runHostedPhaseExecutor(args,{
     usage:{
      e4Commit:'node backend/tools/hosted-phase-executor.mjs --e4-commit <E4_APPROVAL> <MANIFEST> <PACKET> <E4_COMMIT_ARTIFACT> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
      e5Observe:'node backend/tools/hosted-phase-executor.mjs --e5-observe <E5_APPROVAL> <MANIFEST> <PACKET> <E5_ARTIFACT> <E4_COMPLETION_OR_RECOVERY> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
-     e6Install:'node backend/tools/hosted-phase-executor.mjs --e6-install <E6_APPROVAL> <MANIFEST> <PACKET> <E6_ARTIFACT> <E5_COMPLETION> <E5_OBSERVATION> <GENERATED_DIR> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
-     e7Observe:'node backend/tools/hosted-phase-executor.mjs --e7-observe <E7_APPROVAL> <MANIFEST> <PACKET> <E7_ARTIFACT> <E6_COMPLETION> <E6_OBSERVATION> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
+     e6Install:'node backend/tools/hosted-phase-executor.mjs --e6-install <E6_APPROVAL> <MANIFEST> <PACKET> <E6_ARTIFACT> <E5_COMPLETION> <E5_OBSERVATION> <GENERATED_DIR> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
+     e7Observe:'node backend/tools/hosted-phase-executor.mjs --e7-observe <E7_APPROVAL> <MANIFEST> <PACKET> <E7_ARTIFACT> <E6_COMPLETION> <E6_OBSERVATION> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
     },
    }));
    return 0;
@@ -511,8 +525,8 @@ export async function runHostedPhaseExecutor(args,{
    return 0;
   }
   if(mode==='--e6-install'){
-   if(args.length!==12)fail('INVALID_ARGS');
-   const [,approvalPath,manifestPath,packetPath,artifactPath,e5CompPath,e5ObsPath,generatedDir,envPath,caPath,source,outPath]=args;
+   if(args.length!==12&&args.length!==13)fail('INVALID_ARGS');
+   const [,approvalPath,manifestPath,packetPath,artifactPath,e5CompPath,e5ObsPath,generatedDir,envPath,caPath,source,outPath,recoveryPackagePath]=args;
    if(!SHA40_RE.test(source))fail('INVALID_SOURCE_SHA');
    const ck=checkout();if(ck.revision!==source||ck.dirty)fail('SOURCE_MISMATCH_OR_DIRTY');
    const [approvalBytes,manifestBytes,packetBytes,artifactBytes,e5CompBytes,e5ObsBytes,envBytes,caBytes,receiptBytes,sql010,sql020,sql030,sql040,sqlPost]=await Promise.all([
@@ -526,10 +540,11 @@ export async function runHostedPhaseExecutor(args,{
    ].map(p=>load(p)));
    const now=nowFn();
    const approval=parseStrictJson(approvalBytes.toString('utf8'));
-   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E6',source,manifestBytes,artifactBytes,now}));
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
+   const continuation=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,packet,approval,stage:'E6',now});
+   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E6',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
    const receipt=parseStrictJson(receiptBytes.toString('utf8'));
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
    const bootstrapPlan=packet.lifecycle.plan.bootstrapPlan;
@@ -822,8 +837,8 @@ export async function runHostedPhaseExecutor(args,{
    return 0;
   }
   if(mode==='--e7-observe'){
-   if(args.length!==11)fail('INVALID_ARGS');
-   const [,approvalPath,manifestPath,packetPath,artifactPath,e6CompPath,e6ObsPath,envPath,caPath,source,outPath]=args;
+   if(args.length!==11&&args.length!==12)fail('INVALID_ARGS');
+   const [,approvalPath,manifestPath,packetPath,artifactPath,e6CompPath,e6ObsPath,envPath,caPath,source,outPath,recoveryPackagePath]=args;
    if(!SHA40_RE.test(source))fail('INVALID_SOURCE_SHA');
    const ck=checkout();if(ck.revision!==source||ck.dirty)fail('SOURCE_MISMATCH_OR_DIRTY');
    const [approvalBytes,manifestBytes,packetBytes,artifactBytes,e6CompBytes,e6ObsBytes,envBytes,caBytes]=await Promise.all([
@@ -831,10 +846,11 @@ export async function runHostedPhaseExecutor(args,{
    ].map(p=>load(p)));
    const now=nowFn();
    const approval=parseStrictJson(approvalBytes.toString('utf8'));
-   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E7',source,manifestBytes,artifactBytes,now}));
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
+   const continuation=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,packet,approval,stage:'E7',now});
+   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E7',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
    const bootstrapPlan=packet.lifecycle.plan.bootstrapPlan;
    if(!bootstrapPlan||bootstrapPlan.maintenanceBoundary!==true||policy!=='B')fail('E7_BOOTSTRAP_PLAN_INVALID');
