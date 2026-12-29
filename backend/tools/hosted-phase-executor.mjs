@@ -15,7 +15,7 @@ import {snapshotSql,normalizeSnapshot} from './h02-rehearsal.mjs';
 import {capturePolicy,policyBindingSql,policyQueryText,assertPolicy,wmsRoles} from './catalog-policy.mjs';
 import {phaseNames,phaseObservation,samePolicy} from './evidence-phases.mjs';
 import {digest} from './realtime-scope.mjs';
-import {validateRecoveryPredecessor} from './e4-recovery.mjs';
+import {validateRecoveryPredecessor,loadProtectedRecoveryContext,validateContinuationAuthorization} from './e4-recovery.mjs';
 
 const PROJECT='mvvrejbrsiqihxkgwmtd';
 const HOST='aws-1-ap-northeast-2.pooler.supabase.com';
@@ -285,7 +285,7 @@ export async function runHostedPhaseExecutor(args,{
     execution:'NOT_RUN',
     usage:{
      e4Commit:'node backend/tools/hosted-phase-executor.mjs --e4-commit <E4_APPROVAL> <MANIFEST> <PACKET> <E4_COMMIT_ARTIFACT> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
-     e5Observe:'node backend/tools/hosted-phase-executor.mjs --e5-observe <E5_APPROVAL> <MANIFEST> <PACKET> <E5_ARTIFACT> <E4_COMPLETION> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
+     e5Observe:'node backend/tools/hosted-phase-executor.mjs --e5-observe <E5_APPROVAL> <MANIFEST> <PACKET> <E5_ARTIFACT> <E4_COMPLETION_OR_RECOVERY> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
      e6Install:'node backend/tools/hosted-phase-executor.mjs --e6-install <E6_APPROVAL> <MANIFEST> <PACKET> <E6_ARTIFACT> <E5_COMPLETION> <E5_OBSERVATION> <GENERATED_DIR> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
      e7Observe:'node backend/tools/hosted-phase-executor.mjs --e7-observe <E7_APPROVAL> <MANIFEST> <PACKET> <E7_ARTIFACT> <E6_COMPLETION> <E6_OBSERVATION> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
     },
@@ -410,11 +410,15 @@ export async function runHostedPhaseExecutor(args,{
    return 0;
   }
   if(mode==='--e5-observe'){
-   if(args.length!==10)fail('INVALID_ARGS');
-   const [,approvalPath,manifestPath,packetPath,artifactPath,e4CompPath,envPath,caPath,source,outPath]=args;
+   if(args.length!==10&&args.length!==11)fail('INVALID_ARGS');
+   const [,approvalPath,manifestPath,packetPath,artifactPath,e4CompPath,envPath,caPath,source,outPath,recoveryPackagePath]=args;
    if(!SHA40_RE.test(source))fail('INVALID_SOURCE_SHA');
    const ck=checkout();if(ck.revision!==source||ck.dirty)fail('SOURCE_MISMATCH_OR_DIRTY');
    const [approvalBytes,manifestBytes,packetBytes,artifactBytes,e4CompBytes,envBytes,caBytes]=await Promise.all([approvalPath,manifestPath,packetPath,artifactPath,e4CompPath,envPath,caPath].map(p=>load(p)));
+   const recoveryMode=parseStrictJson(e4CompBytes.toString('utf8')).format==='wms-e4-commit-recovery/v1';
+   if(recoveryMode&&!recoveryPackagePath)fail('RECOVERY_CONTEXT_REQUIRED');
+   const recoverySpec=recoveryMode?parseStrictJson((await load(recoveryPackagePath)).toString('utf8')):null;
+   const loadedRecovery=recoveryMode?await loadProtectedRecoveryContext(recoverySpec,{root,read:load}):null;
    const now=nowFn();
    const approval=parseStrictJson(approvalBytes.toString('utf8'));
    checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E5',source,manifestBytes,artifactBytes,now}));
@@ -425,9 +429,10 @@ export async function runHostedPhaseExecutor(args,{
    validatePhaseArtifact(artifact,{stage:'E5',source,actor:approval.actor,operator:approval.operator,queryBytes});
    const e4Comp=parseStrictJson(e4CompBytes.toString('utf8'));
    const predecessor=e4Comp.format==='wms-e4-commit-recovery/v1'
-    ? (recoveryContext?validateRecoveryPredecessor(e4CompBytes,{...recoveryContext,source,operator:approval.operator,now}):fail('RECOVERY_CONTEXT_REQUIRED'))
+    ? validateRecoveryPredecessor(e4CompBytes,{...(recoveryContext??loadedRecovery),source,historicalSource:parseStrictJson(e4CompBytes.toString('utf8')).source,operator:approval.operator,now})
     : validateE4Completion(e4CompBytes,e4Comp,{source,manifestBytes});
-   const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now});
+   const continuation=recoveryMode?validateContinuationAuthorization((recoveryContext??loadedRecovery).continuationAuthorizationBytes,{recovery:predecessor,fromSource:predecessor.record.source,toSource:source,target:parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text).target,operator:approval.operator,now}):null;
+   const elig=recoveryMode?{eligible:true,status:'RECOVERY_CONTINUATION'}:evidenceEligibility(manifest,packet,{purpose:'E4',now});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E5_EVIDENCE_INELIGIBLE');
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
    const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
