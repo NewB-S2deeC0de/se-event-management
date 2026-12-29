@@ -40,12 +40,12 @@ export async function protectedBytes(path,root=join(homedir(),'.config/wms-test'
  return readFile(absolute);
 }
 // Historical completion is distinct from authorization for a new operation.
-export function checkPhaseCompletion(receipt,{approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage,actor,operator,previousCompletionSha256,previousCompletedAt,now=Date.now()}){
+export function checkPhaseCompletion(receipt,{approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage,actor,operator,previousCompletionSha256,previousCompletedAt,now=Date.now(),continuationAuthorization=null}){
  const approval=parseStrictJson(approvalBytes.toString('utf8'));
  const completion=parseStrictJson(completionBytes.toString('utf8'));
  const observed=Date.parse(receipt.observedAt);
  if(!Number.isFinite(observed)||!Number.isFinite(now)||observed>now)fail();
- checkOperationRecord(approval,{stage,source,manifestBytes,artifactBytes,now:observed});
+ checkOperationRecord(approval,{stage,source,manifestBytes,artifactBytes,now:observed,continuationAuthorization});
  const artifact=parseStrictJson(artifactBytes.toString('utf8'));
  if(artifact.format!=='wms-phase-operation/v1'||artifact.stage!==stage||artifact.source!==source||artifact.project!==approval.project||artifact.actor!==actor||artifact.operator!==operator||artifact.querySha256!==digest(queryBytes)||artifact.queryVersion!=='catalog-policy/v1')fail();
  fixedKeys(completion,['version','kind','stage','operationReference','approvalSha256','manifestSha256','artifactSha256','querySha256','source','project','actor','operator','startedAt','completedAt','outcome','previousCompletionSha256']);

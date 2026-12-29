@@ -45,7 +45,7 @@ async function loadContinuationForStage({packagePath,load,root,source,packet,app
  const operation={E5:'E5_OBSERVE',E6:'E6_INSTALL',E7:'E7_OBSERVE'}[stage];
  if(!authorization.allowedOperations.includes(operation))fail('CONTINUATION_STAGE_UNAUTHORIZED');
  validateSourceTransition(files.sourceTransitionBytes,{recovery,authorization:files.continuationAuthorizationBytes,fromSource:record.source,toSource:source});
- return authorization;
+ return {authorization,recovery,sourceTransition:files.sourceTransitionBytes,files};
 }
 const fail=code=>{throw Object.assign(Error(code),{code});};
 const quoteIdent=id=>{if(!IDENT_RE.test(id))fail('INVALID_IDENTIFIER');return `"${id}"`;};
@@ -56,11 +56,12 @@ function assertCleanEnv(env){
  if(env.PGOPTIONS||env.PGSSLKEY||env.PGSSLCERT||env.PGSSLROOTCERT||env.PGSERVICE||env.NODE_TLS_REJECT_UNAUTHORIZED==='0')fail('UNEXPECTED_PG_OR_TLS_ENV');
 }
 
-function assertWindowActive(approval,manifest,nowMs){
+function assertWindowActive(approval,manifest,nowMs,continuation=null){
  return Number.isFinite(nowMs)&&
   nowMs>=Date.parse(approval.startsAt)&&
   nowMs<Date.parse(approval.expiresAt)&&
-  nowMs<Date.parse(manifest.review.expiresAt);
+  nowMs<(continuation?Date.parse(continuation.startsAt):Date.parse(manifest.review.expiresAt))&&
+  nowMs<(continuation?Date.parse(continuation.expiresAt):Date.parse(manifest.review.expiresAt));
 }
 
 function parseTargetConfig(envBytes,caBytes){
@@ -505,6 +506,7 @@ export async function runHostedPhaseExecutor(args,{
     approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E5',
     actor:approval.actor,operator:approval.operator,
     previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
+    continuationAuthorization:continuation,
     now:Math.max(nowFn(),Date.parse(observation.observedAt)),
    }));
    const dir=await makeOutDir(outPath);
@@ -543,7 +545,8 @@ export async function runHostedPhaseExecutor(args,{
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
-   const continuation=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,packet,approval,stage:'E6',now});
+   const continuationContext=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,packet,approval,stage:'E6',now});
+   const continuation=continuationContext?.authorization??null;
    checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E6',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
    const receipt=parseStrictJson(receiptBytes.toString('utf8'));
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
@@ -571,7 +574,7 @@ export async function runHostedPhaseExecutor(args,{
     expectedPolicy:packet.lifecycle.e4After.policy,policyName:policy,assertPhase:'E5',now,
     invalidCode:'E5_OBSERVATION_INVALID',
    });
-   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now});
+   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E6_EVIDENCE_INELIGIBLE');
    const config=parseTargetConfig(envBytes,caBytes);
    client=await connectVerified(config,connect);
@@ -582,7 +585,7 @@ export async function runHostedPhaseExecutor(args,{
    if(existing.rows.length!==0)fail('E6_ROLES_ALREADY_PRESENT');
    const trig=await client.query("SELECT pg_catalog.has_table_privilege('postgres','auth.users','TRIGGER') AS ok");
    if(!trig.rows[0]?.ok)fail('E6_MISSING_AUTH_TRIGGER_PRIVILEGE');
-   if(!assertWindowActive(approval,manifest,nowFn()))fail('WINDOW_EXPIRED_BEFORE_MUTATION');
+   if(!assertWindowActive(approval,manifest,nowFn(),continuation))fail('WINDOW_EXPIRED_BEFORE_MUTATION');
    const dir=await makeOutDir(outPath);
    const phaseLedger=[];
    const createdRoles=[];
@@ -760,6 +763,7 @@ export async function runHostedPhaseExecutor(args,{
      approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E6',
      actor:approval.actor,operator:approval.operator,
      previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
+     continuationAuthorization:continuation,
      now:Math.max(nowFn(),Date.parse(e6Obs.observedAt)),
     }));
    }catch(e){
@@ -849,7 +853,8 @@ export async function runHostedPhaseExecutor(args,{
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
-   const continuation=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,packet,approval,stage:'E7',now});
+   const continuationContext=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,packet,approval,stage:'E7',now});
+   const continuation=continuationContext?.authorization??null;
    checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E7',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
    const bootstrapPlan=packet.lifecycle.plan.bootstrapPlan;
@@ -867,7 +872,7 @@ export async function runHostedPhaseExecutor(args,{
     expectedPolicy:packet.lifecycle.e6Expected.policy,policyName:policy,assertPhase:'E6',bootstrapPlan,now,
     invalidCode:'E6_OBSERVATION_INVALID',
    });
-   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now});
+   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E7_EVIDENCE_INELIGIBLE');
    const config=parseTargetConfig(envBytes,caBytes);
    client=await connectVerified(config,connect);
@@ -921,6 +926,7 @@ export async function runHostedPhaseExecutor(args,{
     approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E7',
     actor:approval.actor,operator:approval.operator,
     previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
+    continuationAuthorization:continuation,
     now:Math.max(nowFn(),Date.parse(postObs.observedAt)),
    }));
    const dir=await makeOutDir(outPath);
