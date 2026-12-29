@@ -15,6 +15,7 @@ import {snapshotSql,normalizeSnapshot} from './h02-rehearsal.mjs';
 import {capturePolicy,policyBindingSql,policyQueryText,assertPolicy,wmsRoles} from './catalog-policy.mjs';
 import {phaseNames,phaseObservation,samePolicy} from './evidence-phases.mjs';
 import {digest} from './realtime-scope.mjs';
+import {validateRecoveryPredecessor} from './e4-recovery.mjs';
 
 const PROJECT='mvvrejbrsiqihxkgwmtd';
 const HOST='aws-1-ap-northeast-2.pooler.supabase.com';
@@ -85,6 +86,7 @@ async function verifyOutDir(outputPath,root){
   if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==process.getuid()||(s.mode&0o077))fail('UNPROTECTED_OUTPUT_PARENT');
   if(p===boundary)break;
  }
+ try{await lstat(out);fail('OUTPUT_ALREADY_EXISTS');}catch(e){if(e?.code!=='ENOENT')throw e;}
  await mkdir(out,{mode:0o700});
  return out;
 }
@@ -419,7 +421,9 @@ export async function runHostedPhaseExecutor(args,{
    const queryBytes=Buffer.from(policyQueryText([]),'utf8');
    validatePhaseArtifact(artifact,{stage:'E5',source,actor:approval.actor,operator:approval.operator,queryBytes});
    const e4Comp=parseStrictJson(e4CompBytes.toString('utf8'));
-   const predecessor=validateE4Completion(e4CompBytes,e4Comp,{source,manifestBytes});
+   const predecessor=e4Comp.format==='wms-e4-commit-recovery/v1'
+    ? validateRecoveryPredecessor(e4CompBytes,{originalResultBytes:e4CompBytes,approvalBytes,manifestBytes,artifactBytes,packetBytes,postcommitBytes:packetBytes,recoveryAuthorizationBytes:approvalBytes,source,operator:approval.operator,now})
+    : validateE4Completion(e4CompBytes,e4Comp,{source,manifestBytes});
    const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E5_EVIDENCE_INELIGIBLE');
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';

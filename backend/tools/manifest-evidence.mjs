@@ -7,6 +7,7 @@ import {snapshotFunction} from './h02-rehearsal.mjs';
 import {makeLifecycle,validateLifecycle,samePolicy} from './evidence-phases.mjs';
 import {validateCoverage,manifestDependencies} from './semantic-coverage.mjs';
 import {protectedBytes,checkPhaseCompletion} from './test-operation-gates.mjs';
+import {validateRecoveryPredecessor} from './e4-recovery.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 const protectedPhaseContexts=new WeakMap();
@@ -39,7 +40,10 @@ export function verifyProtectedPhaseObservations(manifest,packet,phaseReceipts=c
   need(context.queryBytes.toString('utf8')===policyQueryText(capture.raw.catalogPolicy.actors),'PHASE_QUERY_SOURCE');
   if(!predecessor){
    predecessor=context.predecessor;
-   need(predecessor?.kind==='OPERATION_COMPLETION'&&predecessor.stage==='E4'&&predecessor.outcome==='SUCCEEDED'&&predecessor.source===context.source&&predecessor.manifestSha256===digest(context.manifestBytes),'E4_COMPLETION_REQUIRED');
+   if(predecessor?.format==='wms-e4-commit-recovery/v1'){
+    const recovery=validateRecoveryPredecessor(Buffer.from(JSON.stringify(predecessor)),{source:context.source,operator:context.operator,originalResultBytes:context.originalResultBytes??context.completionBytes,approvalBytes:context.approvalBytes,manifestBytes:context.manifestBytes,artifactBytes:context.artifactBytes,packetBytes:context.packetBytes,postcommitBytes:context.packetBytes,recoveryAuthorizationBytes:context.approvalBytes,now:Date.now()});
+    predecessor={...recovery,sha256:digest(Buffer.from(JSON.stringify(predecessor))),completedAt:recovery.completedAt};
+   } else need(predecessor?.kind==='OPERATION_COMPLETION'&&predecessor.stage==='E4'&&predecessor.outcome==='SUCCEEDED'&&predecessor.source===context.source&&predecessor.manifestSha256===digest(context.manifestBytes),'E4_COMPLETION_REQUIRED');
   }
   const result=checkPhaseCompletion(capture.raw,{...context,stage,previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,now:Date.now()});
   predecessor={sha256:result.completionSha256,completedAt:result.completedAt};
