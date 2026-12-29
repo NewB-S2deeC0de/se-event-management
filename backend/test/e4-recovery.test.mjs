@@ -43,6 +43,13 @@ function makeSnap(fn,events,contextFn){
  };
 }
 
+const ALLOWED_RECOVERY_SCOPE=['E4_POSTCOMMIT_EVIDENCE_RECOVERY'];
+const ALLOWED_CONT_SCOPE=['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'];
+const dualApprovals=({historicalSource,sourceRevision,scope,evidenceHashes,startsAt,expiresAt,tag})=>({
+ privateReviewerApproval:{role:'PRIVATE_REVIEWER',approver:'DatBui1826',approvalReference:`PR34-${tag}-PR-COMMENT-1`,historicalSource,sourceRevision,allowedScope:scope,evidenceHashes,startsAt,expiresAt},
+ foundationOwnerApproval:{role:'FOUNDATION_OWNER',approver:'chaengnchang',approvalReference:`PR34-${tag}-FO-COMMENT-2`,historicalSource,sourceRevision,allowedScope:scope,evidenceHashes,startsAt,expiresAt},
+});
+
 function realisticFixture(){
  const base=localEvidence(structuredClone(fixtureData.pre),structuredClone(fixtureData.post));
  const e1Observed=structuredClone(base.evidencePacket.lifecycle.e1.policy);
@@ -74,10 +81,20 @@ function realisticFixture(){
  });
  const rt=JSON.parse(x.evidencePacket.captures.find(c=>c.stage==='E1.7.4').text);
  const postcommitBytes=buf({status:'OBSERVED_NOT_APPROVED',mutations:'NONE',target:rt.target,afterSha256:afterSha});
+ const recEvidenceHashes={
+  manifestSha256:sha(manifestBytes),
+  packetSha256:sha(packetBytes),
+  originalResultSha256:sha(originalResultBytes),
+  reportedCompletionSha256:'3'.repeat(64),
+  postcommitInspectionSha256:sha(postcommitBytes),
+ };
+ const recWindow={startsAt:'2026-12-29T11:00:00Z',expiresAt:'2026-12-30T13:00:00Z'};
  const recoveryAuthorizationBytes=buf({
   format:recoveryAuthorizationFormat,project:PROJECT,historicalSource:HIST_SOURCE,recoverySourceRevision:NEXT_SOURCE,
   originalResultSha256:sha(originalResultBytes),reportedCompletionSha256:'3'.repeat(64),
-  approvedBy:'DatBui1826; chaengnchang',approvalReference:'PR34-RECOVERY-AUTH',
+  allowedScope:ALLOWED_RECOVERY_SCOPE,
+  startsAt:recWindow.startsAt,expiresAt:recWindow.expiresAt,
+  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_RECOVERY_SCOPE,evidenceHashes:recEvidenceHashes,...recWindow,tag:'REC'}),
  });
  const record={
   format:recoveryFormat,stage:'E4',status:'COMMITTED_RECEIPT_UNRECOVERABLE',
@@ -95,7 +112,7 @@ function realisticFixture(){
   recordBytes,originalResultBytes,approvalBytes,manifestBytes,artifactBytes,packetBytes,
   postcommitBytes,recoveryAuthorizationBytes,
  };
- return {x,rt,before,after,record,files};
+ return {x,rt,before,after,record,files,recEvidenceHashes,recWindow};
 }
 
 test('raw validator proves realistic H02 snapshot chain and never authorizes E4 replay',()=>{
@@ -103,6 +120,7 @@ test('raw validator proves realistic H02 snapshot chain and never authorizes E4 
  const now=Date.parse('2026-12-29T12:00:00Z');
  const res=validateRecoveryPredecessor(f.files.recordBytes,{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now});
  assert.equal(res.canAuthorizeE4Replay,false);
+ assert.equal(res.authority,'EXTERNALLY_ATTESTED_NOT_CRYPTOGRAPHICALLY_SIGNED');
  assert.equal(res.sha256,sha(f.files.recordBytes));
  assert.equal(res.completedAt,'2026-12-29T10:46:20Z');
 
@@ -110,24 +128,129 @@ test('raw validator proves realistic H02 snapshot chain and never authorizes E4 
  assert.throws(()=>validateE4RecoveryRecord({...f.record,rehearsalPassedRef:'forged'},{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now}),/RECOVERY_PARSED_RECORD_MISMATCH/);
 
  // Tampered recovery authorization fails closed.
- const badAuth=buf({...JSON.parse(f.files.recoveryAuthorizationBytes.toString('utf8')),approvedBy:'forged'});
+ const parsedRecAuth=JSON.parse(f.files.recoveryAuthorizationBytes.toString('utf8'));
+ const badAuth=buf({...parsedRecAuth,privateReviewerApproval:{...parsedRecAuth.privateReviewerApproval,approver:'forged'}});
  assert.throws(()=>validateRecoveryPredecessor(f.files.recordBytes,{...f.files,recoveryAuthorizationBytes:badAuth,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now}),/RECOVERY_AUTHORIZATION_DIGEST/);
+});
+
+test('recovery and continuation authorizations machine-enforce two independent approvals (Private Reviewer + Foundation Owner)',()=>{
+ const f=realisticFixture();
+ const now=Date.parse('2026-12-30T04:00:00Z');
+ const makeRecWithAuth=authObj=>{
+  const authBytes=buf(authObj);
+  const rec={...f.record,recoveryAuthorizationSha256:sha(authBytes)};
+  const recBytes=buf(rec);
+  return {recBytes,files:{...f.files,recordBytes:recBytes,recoveryAuthorizationBytes:authBytes}};
+ };
+ const baseRecAuth=JSON.parse(f.files.recoveryAuthorizationBytes.toString('utf8'));
+
+ // 1. Legacy single combined string for recovery authorization is rejected.
+ const legacyRec=makeRecWithAuth({
+  format:recoveryAuthorizationFormat,project:PROJECT,historicalSource:HIST_SOURCE,recoverySourceRevision:NEXT_SOURCE,
+  originalResultSha256:f.record.originalResultSha256,reportedCompletionSha256:f.record.reportedCompletionSha256,
+  approvedBy:'DatBui1826; chaengnchang',approvalReference:'PR34-RECOVERY-AUTH',
+ });
+ assert.throws(()=>validateRecoveryPredecessor(legacyRec.recBytes,{...legacyRec.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now}));
+
+ // 2. Recovery approval tampering: missing approval, duplicate approver (@case), operator self-approval, shared ref, combined string, wrong role, wrong historicalSource, stale sourceRevision, wrong scope, tampered evidenceHashes, expired window, mismatched approval window.
+ const missingFo={...baseRecAuth};delete missingFo.foundationOwnerApproval;
+ for(const bad of [
+  missingFo,
+  {...baseRecAuth,foundationOwnerApproval:{...baseRecAuth.foundationOwnerApproval,approver:'@datbui1826'}},
+  {...baseRecAuth,privateReviewerApproval:{...baseRecAuth.privateReviewerApproval,approver:'anhnguyen'}},
+  {...baseRecAuth,foundationOwnerApproval:{...baseRecAuth.foundationOwnerApproval,approvalReference:baseRecAuth.privateReviewerApproval.approvalReference}},
+  {...baseRecAuth,privateReviewerApproval:{...baseRecAuth.privateReviewerApproval,approver:'DatBui1826; chaengnchang'}},
+  {...baseRecAuth,privateReviewerApproval:{...baseRecAuth.privateReviewerApproval,approvalReference:'ref1; ref2'}},
+  {...baseRecAuth,privateReviewerApproval:{...baseRecAuth.privateReviewerApproval,role:'FOUNDATION_OWNER'}},
+  {...baseRecAuth,privateReviewerApproval:{...baseRecAuth.privateReviewerApproval,historicalSource:NEXT_SOURCE}},
+  {...baseRecAuth,foundationOwnerApproval:{...baseRecAuth.foundationOwnerApproval,sourceRevision:HIST_SOURCE}},
+  {...baseRecAuth,foundationOwnerApproval:{...baseRecAuth.foundationOwnerApproval,allowedScope:['E4_COMMIT']}},
+  {...baseRecAuth,foundationOwnerApproval:{...baseRecAuth.foundationOwnerApproval,evidenceHashes:{...f.recEvidenceHashes,manifestSha256:'0'.repeat(64)}}},
+  {...baseRecAuth,foundationOwnerApproval:{...baseRecAuth.foundationOwnerApproval,expiresAt:'2026-12-30T14:00:00Z'}},
+ ]){
+  const m=makeRecWithAuth(bad);
+  assert.throws(()=>validateRecoveryPredecessor(m.recBytes,{...m.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now}));
+ }
+ // Expired recovery authorization window fails closed.
+ assert.throws(()=>validateRecoveryPredecessor(f.files.recordBytes,{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now:Date.parse('2026-12-30T13:00:00Z')}),/RECOVERY_AUTHORIZATION_WINDOW/);
+
+ // 3. Continuation authorization dual-approval checks (including evidenceHashes, historicalSource, window, legacy combined string, and direct gate/eligibility bypass attempts).
+ const rec=validateRecoveryPredecessor(f.files.recordBytes,{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now});
+ const contEvidenceHashes={recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256};
+ const contWindow={startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z'};
+ const baseContAuth={
+  format:continuationFormat,project:PROJECT,purpose:'POST_E4_CONTINUATION',
+  recoverySha256:rec.sha256,historicalSource:HIST_SOURCE,continuationSource:NEXT_SOURCE,
+  target:f.rt.target,operator:'anhnguyen',...contWindow,
+  allowedOperations:ALLOWED_CONT_SCOPE,
+  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:contEvidenceHashes,...contWindow,tag:'CONT'}),
+ };
+ const legacyCont={...baseContAuth,reviewer:'DatBui1826; chaengnchang',approvalReference:'PR34-CONT-AUTH'};
+ delete legacyCont.privateReviewerApproval;delete legacyCont.foundationOwnerApproval;
+ assert.throws(()=>validateContinuationAuthorization(buf(legacyCont),{recovery:rec,fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,target:f.rt.target,operator:'anhnguyen',now}));
+
+ const missingContPr={...baseContAuth};delete missingContPr.privateReviewerApproval;
+ for(const bad of [
+  missingContPr,
+  {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,approver:'DatBui1826'}},
+  {...baseContAuth,privateReviewerApproval:{...baseContAuth.privateReviewerApproval,approver:'Dat, Trang'}},
+  {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,approvalReference:baseContAuth.privateReviewerApproval.approvalReference}},
+  {...baseContAuth,privateReviewerApproval:{...baseContAuth.privateReviewerApproval,historicalSource:NEXT_SOURCE}},
+  {...baseContAuth,privateReviewerApproval:{...baseContAuth.privateReviewerApproval,sourceRevision:HIST_SOURCE}},
+  {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,allowedScope:['E5_OBSERVE','E6_INSTALL','E7_OBSERVE']}},
+  {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,allowedScope:['E4_COMMIT','E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY']}},
+  {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,evidenceHashes:{...contEvidenceHashes,packetSha256:'0'.repeat(64)}}},
+  {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,startsAt:'2026-12-30T01:00:00Z'}},
+ ]){
+  assert.throws(()=>validateContinuationAuthorization(buf(bad),{recovery:rec,fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,target:f.rt.target,operator:'anhnguyen',now}));
+ }
+
+ // Direct gate and evidenceEligibility must also reject continuationAuthorization lacking independent dual approvals or binding wrong manifest hash.
+ const expiredManifest=structuredClone(f.x.manifest);
+ expiredManifest.review.expiresAt='2026-12-29T14:28:54Z';
+ const expiredManifestBytes=buf(expiredManifest);
+ const expiredPacket=structuredClone(f.x.evidencePacket);
+ expiredPacket.register.expiresAt='2026-12-29T14:28:54Z';
+ expiredPacket.register.manifestSha256=fingerprint(expiredManifest);
+ expiredPacket.register.privateReview.manifestSha256=fingerprint(expiredManifest);
+ expiredPacket.registerSha256=fingerprint(expiredPacket.register);
+ const e5Art=buf(makeContinuationArtifacts({source:NEXT_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,e6ReceiptSha256:'a'.repeat(64),e6SqlSha256:{'010':'a'.repeat(64),'020':'a'.repeat(64),'030':'a'.repeat(64),'040':'a'.repeat(64)},e6PostcleanupSha256:'a'.repeat(64)}).E5);
+ const e5Approval=JSON.parse(buf({
+  version:1,stage:'E5',environment:'isolated-test',project:PROJECT,source:NEXT_SOURCE,
+  manifestSha256:sha(expiredManifestBytes),artifactSha256:sha(e5Art),
+  actor:'postgres',operator:'anhnguyen',approvedBy:'DatBui1826; chaengnchang',
+  approvalReference:'PR34-E5-AUTH',startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z',
+  requirements:Object.fromEntries(stages.E5.map(k=>[k,`VERIFIED_${k}`])),
+ }).toString('utf8'));
+ const sameApproverCont={...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,approver:'DatBui1826'}};
+ const wrongManifestCont={
+  ...baseContAuth,
+  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:{...contEvidenceHashes,manifestSha256:'0'.repeat(64)},...contWindow,tag:'CONT'}),
+ };
+ assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:legacyCont}),/Operation gate not satisfied/);
+ assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:sameApproverCont}),/Operation gate not satisfied/);
+ assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:wrongManifestCont}),/Operation gate not satisfied/);
+ assert.equal(evidenceEligibility(expiredManifest,expiredPacket,{purpose:'E4',now,continuationAuthorization:legacyCont}).eligible,false);
+ assert.equal(evidenceEligibility(expiredManifest,expiredPacket,{purpose:'E4',now,continuationAuthorization:sameApproverCont}).eligible,false);
 });
 
 test('continuation authorization enforces active window across gates and evidenceEligibility',()=>{
  const f=realisticFixture();
  const now=Date.parse('2026-12-30T04:00:00Z');
  const rec=validateRecoveryPredecessor(f.files.recordBytes,{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now});
+ const contWindow={startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z'};
+ const contEvidenceHashes={recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256};
  const contAuthObj={
   format:continuationFormat,project:PROJECT,purpose:'POST_E4_CONTINUATION',
   recoverySha256:rec.sha256,historicalSource:HIST_SOURCE,continuationSource:NEXT_SOURCE,
-  target:f.rt.target,operator:'anhnguyen',startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z',
-  allowedOperations:['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'],
-  reviewer:'DatBui1826; chaengnchang',approvalReference:'PR34-CONT-AUTH',
+  target:f.rt.target,operator:'anhnguyen',...contWindow,
+  allowedOperations:ALLOWED_CONT_SCOPE,
+  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:contEvidenceHashes,...contWindow,tag:'CONT'}),
  };
  const contAuthBytes=buf(contAuthObj);
  const activeAuth=validateContinuationAuthorization(contAuthBytes,{recovery:rec,fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,target:f.rt.target,operator:'anhnguyen',now});
  assert.equal(activeAuth.purpose,'POST_E4_CONTINUATION');
+ assert.equal(activeAuth.authority,'EXTERNALLY_ATTESTED_NOT_CRYPTOGRAPHICALLY_SIGNED');
 
  // Expired continuation authorization is rejected both directly and inside checkOperationRecord/evidenceEligibility.
  assert.throws(()=>validateContinuationAuthorization(contAuthBytes,{recovery:rec,fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,target:f.rt.target,operator:'anhnguyen',now:Date.parse('2026-12-30T13:00:00Z')}),/CONTINUATION_WINDOW/);
@@ -140,6 +263,11 @@ test('continuation authorization enforces active window across gates and evidenc
  expiredPacket.register.manifestSha256=fingerprint(expiredManifest);
  expiredPacket.register.privateReview.manifestSha256=fingerprint(expiredManifest);
  expiredPacket.registerSha256=fingerprint(expiredPacket.register);
+ const expContHashes={recoverySha256:rec.sha256,manifestSha256:sha(expiredManifestBytes),packetSha256:f.record.packetSha256};
+ const expContAuth={
+  ...contAuthObj,
+  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:expContHashes,...contWindow,tag:'CONT'}),
+ };
 
  const e5Art=buf(makeContinuationArtifacts({source:NEXT_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,e6ReceiptSha256:'a'.repeat(64),e6SqlSha256:{'010':'a'.repeat(64),'020':'a'.repeat(64),'030':'a'.repeat(64),'040':'a'.repeat(64)},e6PostcleanupSha256:'a'.repeat(64)}).E5);
  const e5Approval=JSON.parse(buf({
@@ -151,22 +279,24 @@ test('continuation authorization enforces active window across gates and evidenc
  }).toString('utf8'));
 
  // Active continuation allows E5 over expired historical manifest; expired continuation rejects it.
- assert.equal(checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:activeAuth}).status,'EXTERNAL_RECORDS_MATCH_ONLY');
- assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now:Date.parse('2026-12-30T13:00:00Z'),continuationAuthorization:activeAuth}),/Operation gate not satisfied/);
- assert.equal(evidenceEligibility(expiredManifest,expiredPacket,{purpose:'E4',now,continuationAuthorization:activeAuth}).eligible,true);
- assert.equal(evidenceEligibility(expiredManifest,expiredPacket,{purpose:'E4',now:Date.parse('2026-12-30T13:00:00Z'),continuationAuthorization:activeAuth}).eligible,false);
+ assert.equal(checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:expContAuth}).status,'EXTERNAL_RECORDS_MATCH_ONLY');
+ assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now:Date.parse('2026-12-30T13:00:00Z'),continuationAuthorization:expContAuth}),/Operation gate not satisfied/);
+ assert.equal(evidenceEligibility(expiredManifest,expiredPacket,{purpose:'E4',now,continuationAuthorization:expContAuth}).eligible,true);
+ assert.equal(evidenceEligibility(expiredManifest,expiredPacket,{purpose:'E4',now:Date.parse('2026-12-30T13:00:00Z'),continuationAuthorization:expContAuth}).eligible,false);
 });
 
 test('source transition and catalog-backed fresh E4-after verification reject tampered artifacts/snapshots/policies',()=>{
  const f=realisticFixture();
  const now=Date.parse('2026-12-30T04:00:00Z');
  const rec=validateRecoveryPredecessor(f.files.recordBytes,{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now});
+ const contWindow={startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z'};
+ const contEvidenceHashes={recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256};
  const contAuthBytes=buf({
   format:continuationFormat,project:PROJECT,purpose:'POST_E4_CONTINUATION',
   recoverySha256:rec.sha256,historicalSource:HIST_SOURCE,continuationSource:NEXT_SOURCE,
-  target:f.rt.target,operator:'anhnguyen',startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z',
-  allowedOperations:['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'],
-  reviewer:'DatBui1826; chaengnchang',approvalReference:'PR34-CONT-AUTH',
+  target:f.rt.target,operator:'anhnguyen',...contWindow,
+  allowedOperations:ALLOWED_CONT_SCOPE,
+  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:contEvidenceHashes,...contWindow,tag:'CONT'}),
  });
  const contArts=makeContinuationArtifacts({
   source:NEXT_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,

@@ -6,7 +6,7 @@ import {policyQueryText} from './catalog-policy.mjs';
 import {snapshotFunction} from './h02-rehearsal.mjs';
 import {makeLifecycle,validateLifecycle,samePolicy} from './evidence-phases.mjs';
 import {validateCoverage,manifestDependencies} from './semantic-coverage.mjs';
-import {protectedBytes,checkPhaseCompletion} from './test-operation-gates.mjs';
+import {ALLOWED_CONTINUATION_OPS,checkPhaseCompletion,hasValidDualApprovals,protectedBytes} from './test-operation-gates.mjs';
 import {loadProtectedRecoveryContext,recoveryFormat,validateContinuationAuthorization,validateFreshAfterVerification,validateRecoveryPredecessor,validateSourceTransition} from './e4-recovery.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -53,6 +53,21 @@ export function verifyProtectedPhaseObservations(manifest,packet,phaseReceipts=c
     need(digest(context.predecessorBytes)===digest(context.recoveryFiles.recordBytes),'PROTECTED_RECOVERY_RECORD_MISMATCH');
     need(digest(context.manifestBytes)===digest(context.recoveryFiles.manifestBytes),'PROTECTED_RECOVERY_MANIFEST_MISMATCH');
     const histSource=parseStrictJson(context.predecessorBytes.toString('utf8')).source;
+    const histPacket=decodeEvidencePacket(parseStrictJson(context.recoveryFiles.packetBytes.toString('utf8')));
+    need(
+     canonical(packet.captures)===canonical(histPacket.captures)
+     &&packet.scopeRecordSha256===histPacket.scopeRecordSha256
+     &&packet.lifecycle?.planSha256===histPacket.lifecycle?.planSha256
+     &&canonical(packet.context)===canonical(histPacket.context)
+     &&canonical(packet.prePolicy)===canonical(histPacket.prePolicy)
+     &&canonical(packet.postPolicy)===canonical(histPacket.postPolicy)
+     &&packet.register?.manifestSha256===histPacket.register?.manifestSha256
+     &&packet.register?.contextSha256===histPacket.register?.contextSha256
+     &&packet.register?.postContextSha256===histPacket.register?.postContextSha256
+     &&packet.register?.scopeRecordSha256===histPacket.register?.scopeRecordSha256
+     &&packet.register?.lifecycleSha256===histPacket.register?.lifecycleSha256,
+     'PROTECTED_RECOVERY_PACKET_MISMATCH',
+    );
     const recovery=validateRecoveryPredecessor(context.predecessorBytes,{...context.recoveryFiles,source:context.source,historicalSource:histSource,operator:context.operator,now});
     const continuation=validateContinuationAuthorization(context.recoveryFiles.continuationAuthorizationBytes,{recovery,fromSource:histSource,toSource:context.source,target:rtTarget,operator:context.operator,now});
     validateSourceTransition(context.recoveryFiles.sourceTransitionBytes,{recovery,authorization:context.recoveryFiles.continuationAuthorizationBytes,fromSource:histSource,toSource:context.source,stage,stageArtifactBytes:context.artifactBytes});
@@ -107,7 +122,7 @@ export function evidenceEligibility(manifest,p={}, {purpose='REVIEW',now=Date.no
  const {register,registerSha256,captures,context,prePolicy,postPolicy,scopeRecordBytes,scopeRecordSha256,collectorBytes,supportSources,extractorBytes,lifecycle,phaseCaptures}=p;
  need(Object.hasOwn(p,'prePolicy')&&Object.hasOwn(p,'postPolicy'),'PACKET_POLICY_FIELDS');
  need(register&&fingerprint(register)===registerSha256,'EXTERNAL_REGISTER_DIGEST');
- fixedKeys(register,['provenance','baselineSource','manifestSha256','extractorVersion','extractorSha256','contextSha256','postContextSha256','scopeRecordSha256','catalogQuerySha256','captures','coverage','privateReview','expiresAt','lifecycleSha256','phaseCaptures']);const clockNow=register.provenance==='SYNTHETIC_LOCAL'?now:Date.now();const continuationEligible=continuationAuthorization?.purpose==='POST_E4_CONTINUATION'&&Array.isArray(continuationAuthorization.allowedOperations)&&continuationAuthorization.allowedOperations.some(op=>['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'].includes(op))&&Number.isFinite(Date.parse(continuationAuthorization.startsAt))&&Number.isFinite(Date.parse(continuationAuthorization.expiresAt))&&Date.parse(continuationAuthorization.startsAt)<=clockNow&&clockNow<Date.parse(continuationAuthorization.expiresAt);need(['SYNTHETIC_LOCAL','AUTHORIZED_CAPTURE'].includes(register.provenance)&&Number.isFinite(Date.parse(register.expiresAt))&&(Date.parse(register.expiresAt)>clockNow||continuationEligible),'REGISTER_PROVENANCE_EXPIRY');
+ fixedKeys(register,['provenance','baselineSource','manifestSha256','extractorVersion','extractorSha256','contextSha256','postContextSha256','scopeRecordSha256','catalogQuerySha256','captures','coverage','privateReview','expiresAt','lifecycleSha256','phaseCaptures']);const clockNow=register.provenance==='SYNTHETIC_LOCAL'?now:Date.now();const contEv=continuationAuthorization?.privateReviewerApproval?.evidenceHashes;const continuationEligible=continuationAuthorization?.purpose==='POST_E4_CONTINUATION'&&Array.isArray(continuationAuthorization.allowedOperations)&&canonical(continuationAuthorization.allowedOperations)===canonical(ALLOWED_CONTINUATION_OPS)&&hasValidDualApprovals(continuationAuthorization,{expectedHistoricalSource:continuationAuthorization.historicalSource,expectedSource:continuationAuthorization.continuationSource,expectedScope:continuationAuthorization.allowedOperations,expectedEvidenceHashes:{recoverySha256:continuationAuthorization.recoverySha256,manifestSha256:contEv?.manifestSha256,packetSha256:contEv?.packetSha256},window:{startsAt:continuationAuthorization.startsAt,expiresAt:continuationAuthorization.expiresAt},operator:continuationAuthorization.operator,now:clockNow});need(['SYNTHETIC_LOCAL','AUTHORIZED_CAPTURE'].includes(register.provenance)&&Number.isFinite(Date.parse(register.expiresAt))&&(Date.parse(register.expiresAt)>clockNow||continuationEligible),'REGISTER_PROVENANCE_EXPIRY');
  need(register.manifestSha256===fingerprint(m)&&m.baselineSource===baselineSource&&register.baselineSource===baselineSource,'SOURCE_MANIFEST_BINDING');
  need(register.extractorVersion===m.extractor.version&&digest(extractorBytes)===m.extractor.sha256&&register.extractorSha256===m.extractor.sha256,'EXTRACTOR_SOURCE');
  const historicalRealtime=parseStrictJson(captures.find(c=>c.stage==='E1.7.4')?.text??'{}');

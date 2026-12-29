@@ -1,8 +1,12 @@
+// Mocked-DB executor integration tests for E4 postcommit recovery & E5-E7 continuation.
+// Uses an in-memory mocked DB client and local fixtures; NOT live Hosted Supabase TEST verification.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
+import {mkdtemp,readdir,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {runHostedPhaseExecutor} from '../tools/hosted-phase-executor.mjs';
+import {atomicWriteFile,runHostedPhaseExecutor} from '../tools/hosted-phase-executor.mjs';
 import {
  continuationFormat,
  makeContinuationArtifacts,
@@ -219,10 +223,23 @@ test('full positive E4 recovery -> E4 verify-after -> E5 -> E6 -> E7 -> protecte
 
  // 2. Prepare recovery record, recovery auth, continuation auth, and source transition for RECOVERY_SOURCE (after historical manifest expired!).
  const postcommitBytes=jsonBuf({status:'OBSERVED_NOT_APPROVED',mutations:'NONE',target:rt.target,afterSha256:e4Result.afterSha256});
+ const recScope=['E4_POSTCOMMIT_EVIDENCE_RECOVERY'];
+ const contScope=['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'];
+ const recWindow={startsAt:'2026-12-29T11:00:00Z',expiresAt:'2026-12-30T13:00:00Z'};
+ const contWindow={startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z'};
+ const recEvidenceHashes={
+  manifestSha256:digest(manifestBytes),
+  packetSha256:digest(packetBytes),
+  originalResultSha256:digest(e4ResultBytes),
+  reportedCompletionSha256:e4Result.completionSha256,
+  postcommitInspectionSha256:digest(postcommitBytes),
+ };
  const recAuthBytes=jsonBuf({
   format:recoveryAuthorizationFormat,project:PROJECT,historicalSource:HIST_SOURCE,recoverySourceRevision:RECOVERY_SOURCE,
   originalResultSha256:digest(e4ResultBytes),reportedCompletionSha256:e4Result.completionSha256,
-  approvedBy:'DatBui1826; chaengnchang',approvalReference:'PR34-RECOVERY-AUTH',
+  allowedScope:recScope,...recWindow,
+  privateReviewerApproval:{role:'PRIVATE_REVIEWER',approver:'DatBui1826',approvalReference:'PR34-REC-PR-1',historicalSource:HIST_SOURCE,sourceRevision:RECOVERY_SOURCE,allowedScope:recScope,evidenceHashes:recEvidenceHashes,...recWindow},
+  foundationOwnerApproval:{role:'FOUNDATION_OWNER',approver:'chaengnchang',approvalReference:'PR34-REC-FO-2',historicalSource:HIST_SOURCE,sourceRevision:RECOVERY_SOURCE,allowedScope:recScope,evidenceHashes:recEvidenceHashes,...recWindow},
  });
  const recRecordBytes=jsonBuf({
   format:recoveryFormat,stage:'E4',status:'COMMITTED_RECEIPT_UNRECOVERABLE',
@@ -235,18 +252,41 @@ test('full positive E4 recovery -> E4 verify-after -> E5 -> E6 -> E7 -> protecte
   postcommitInspectionSha256:digest(postcommitBytes),recoveryAuthorizationSha256:digest(recAuthBytes),
   recoveryObservedAt:'2026-12-29T10:55:00Z',recoverySourceRevision:RECOVERY_SOURCE,
  });
+ const contEvidenceHashes={recoverySha256:digest(recRecordBytes),manifestSha256:digest(manifestBytes),packetSha256:digest(packetBytes)};
  const contAuthObj={
   format:continuationFormat,project:PROJECT,purpose:'POST_E4_CONTINUATION',
   recoverySha256:digest(recRecordBytes),historicalSource:HIST_SOURCE,continuationSource:RECOVERY_SOURCE,
-  target:rt.target,operator:'anhnguyen',startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z',
-  allowedOperations:['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'],
-  reviewer:'DatBui1826; chaengnchang',approvalReference:'PR34-CONT-AUTH',
+  target:rt.target,operator:'anhnguyen',...contWindow,
+  allowedOperations:contScope,
+  privateReviewerApproval:{role:'PRIVATE_REVIEWER',approver:'DatBui1826',approvalReference:'PR34-CONT-PR-1',historicalSource:HIST_SOURCE,sourceRevision:RECOVERY_SOURCE,allowedScope:contScope,evidenceHashes:contEvidenceHashes,...contWindow},
+  foundationOwnerApproval:{role:'FOUNDATION_OWNER',approver:'chaengnchang',approvalReference:'PR34-CONT-FO-2',historicalSource:HIST_SOURCE,sourceRevision:RECOVERY_SOURCE,allowedScope:contScope,evidenceHashes:contEvidenceHashes,...contWindow},
  };
  const contAuthBytes=jsonBuf(contAuthObj);
  files.set('rec/postcommit.json',postcommitBytes);
  files.set('rec/recovery-auth.json',recAuthBytes);
  files.set('rec/e4-recovery.json',recRecordBytes);
  files.set('rec/continuation-auth.json',contAuthBytes);
+
+ // Negative check: --e4-verify-after rejects single-approver continuation auth and substituted packet BEFORE connecting.
+ const badContAuth=jsonBuf({...contAuthObj,foundationOwnerApproval:{...contAuthObj.foundationOwnerApproval,approver:'DatBui1826'}});
+ files.set('rec/continuation-auth-bad.json',badContAuth);
+ const altPacketBytes=Buffer.from(packetBytes.toString('utf8')+'\n','utf8');
+ files.set('p-alt',altPacketBytes);
+ let verifyBadConnected=false;
+ const rcVerifyBad=await runHostedPhaseExecutor(['--e4-verify-after','m','p','rec/e4-recovery.json','rec/continuation-auth-bad.json','env','ca',RECOVERY_SOURCE,'out-verify-bad'],{
+  ...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>CONT_NOW,localFixture:true,
+  checkout:()=>({revision:RECOVERY_SOURCE,dirty:''}),connect:()=>{verifyBadConnected=true;},write:()=>{},
+ });
+ assert.equal(rcVerifyBad,2);
+ assert.equal(verifyBadConnected,false);
+ let verifyPktOut;
+ const rcVerifyBadPkt=await runHostedPhaseExecutor(['--e4-verify-after','m','p-alt','rec/e4-recovery.json','rec/continuation-auth.json','env','ca',RECOVERY_SOURCE,'out-verify-bad-pkt'],{
+  ...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>CONT_NOW,localFixture:true,
+  checkout:()=>({revision:RECOVERY_SOURCE,dirty:''}),connect:()=>{verifyBadConnected=true;},write:s=>verifyPktOut=JSON.parse(s),
+ });
+ assert.equal(rcVerifyBadPkt,2);
+ assert.equal(verifyPktOut.code,'RECOVERY_PACKET_MISMATCH');
+ assert.equal(verifyBadConnected,false);
 
  // 3. Run read-only --e4-verify-after to capture catalog-backed fresh verification!
  let verifyOut;
@@ -370,7 +410,8 @@ test('full positive E4 recovery -> E4 verify-after -> E5 -> E6 -> E7 -> protecte
  assert.equal(verified.recoveryMode,true);
  assert.equal(verified.releaseAuthorized,false);
 
- // Negative check: E6 rejects a tampered E6 artifact not matching sourceTransition before connecting.
+ // Negative checks:
+ // (a) E6 rejects a tampered E6 artifact not matching sourceTransition before connecting.
  const badArt6=jsonBuf({...contArts.E6,operator:'other'});
  files.set('art6-bad',badArt6);
  const badA6=makeApproval('E6',RECOVERY_SOURCE,manifestBytes,badArt6,'2026-12-30T02:00:00Z','2026-12-30T13:00:00Z');
@@ -382,4 +423,49 @@ test('full positive E4 recovery -> E4 verify-after -> E5 -> E6 -> E7 -> protecte
  });
  assert.equal(badE6,2);
  assert.equal(badConnected,false);
+
+ // (b) E6 rejects an E5 completion whose previousCompletionSha256 does NOT match the recovered E4 predecessor BEFORE connecting.
+ const forgedE5Comp=jsonBuf({...JSON.parse(files.get(r5.res.completionPath).toString('utf8')),previousCompletionSha256:'9'.repeat(64)});
+ const forgedE5Obs=jsonBuf({...JSON.parse(files.get(r5.res.observationPath).toString('utf8')),operationRecordSha256:digest(forgedE5Comp)});
+ files.set('e5-comp-forged',forgedE5Comp);
+ files.set('e5-obs-forged',forgedE5Obs);
+ let badPredecessorOut;
+ const badE6Pred=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6','e5-comp-forged','e5-obs-forged','gen','env','ca',RECOVERY_SOURCE,'out-e6-bad-pred','rec/package.json'],{
+  ...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>CONT_NOW+15000,localFixture:true,
+  checkout:()=>({revision:RECOVERY_SOURCE,dirty:''}),connect:()=>{badConnected=true;},write:s=>badPredecessorOut=JSON.parse(s),
+ });
+ assert.equal(badE6Pred,2);
+ assert.equal(badPredecessorOut.code,'E6_RECOVERY_PREDECESSOR_MISMATCH');
+ assert.equal(badConnected,false);
+
+ // (c) E5 rejects a substituted CLI packet file that differs from the historical packet bound in the recovery package BEFORE connecting.
+ let badPktOut;
+ const badE5Pkt=await runHostedPhaseExecutor(['--e5-observe','a5','m','p-alt','art5','rec/e4-recovery.json','env','ca',RECOVERY_SOURCE,'out-e5-bad-pkt','rec/package.json'],{
+  ...mem,nodeVersion:'24.24.0',env:{},nowFn:()=>CONT_NOW+15000,localFixture:true,
+  checkout:()=>({revision:RECOVERY_SOURCE,dirty:''}),connect:()=>{badConnected=true;},write:s=>badPktOut=JSON.parse(s),
+ });
+ assert.equal(badE5Pkt,2);
+ assert.equal(badPktOut.code,'RECOVERY_PACKET_MISMATCH');
+ assert.equal(badConnected,false);
+
+ // (d) Final protected recovery verification rejects a final packet whose historical register/captures diverge from the recovery package.
+ const tamperedFinalPacket=structuredClone(finalPacket);
+ tamperedFinalPacket.scopeRecordSha256='0'.repeat(64);
+ await loadProtectedPhaseContext(tamperedFinalPacket,'rec/phase-index.json',{root:'/fake',read:mem.load});
+ assert.throws(()=>verifyProtectedPhaseObservations(x.manifest,tamperedFinalPacket,phaseReceipts,{now:CONT_NOW+30000}),/PROTECTED_RECOVERY_PACKET_MISMATCH/);
+});
+
+test('atomicWriteFile writes durably without leftover tmp files and refuses to overwrite an existing receipt',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'wms-atomic-test-'));
+ try{
+  const target=join(dir,'e4-completion.json');
+  await atomicWriteFile(target,Buffer.from('{"ok":true}\n','utf8'));
+  assert.equal((await readFile(target,'utf8')),'{"ok":true}\n');
+  assert.deepEqual(await readdir(dir),['e4-completion.json']);
+  await assert.rejects(()=>atomicWriteFile(target,Buffer.from('{"overwritten":true}\n','utf8')),e=>e?.code==='EEXIST');
+  assert.equal((await readFile(target,'utf8')),'{"ok":true}\n');
+  assert.deepEqual(await readdir(dir),['e4-completion.json']);
+ }finally{
+  await rm(dir,{recursive:true,force:true});
+ }
 });

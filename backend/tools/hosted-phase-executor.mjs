@@ -34,7 +34,25 @@ const safeCode=e=>{
  return typeof raw==='string'&&/^[A-Z0-9_]{2,64}$/u.test(raw)?raw:'PHASE_EXECUTION_FAILED';
 };
 
-async function atomicWriteFile(path,data){
+async function fsyncDir(dirPath){
+ let dh;
+ try{
+  dh=await open(dirPath,'r');
+  await dh.sync();
+ }catch(e){
+  if(!['EISDIR','EPERM','EACCES','EINVAL','EBADF','ENOSYS'].includes(e?.code))throw e;
+ }finally{
+  if(dh)await dh.close().catch(()=>{});
+ }
+}
+
+export async function atomicWriteFile(path,data){
+ try{
+  await lstat(path);
+  throw Object.assign(Error('EEXIST'),{code:'EEXIST'});
+ }catch(e){
+  if(e?.code!=='ENOENT')throw e;
+ }
  const tmp=`${path}.tmp-${process.pid}-${randomUUID()}`;
  const fh=await open(tmp,'wx',0o600);
  try{
@@ -52,21 +70,23 @@ async function atomicWriteFile(path,data){
   await unlink(tmp).catch(()=>{});
   throw e;
  }
+ await fsyncDir(dirname(path));
 }
 
-async function loadContinuationForStage({packagePath,load,root,source,manifestBytes,manifest,packet,approval,artifactBytes,stage,now,recoveryContext=null}){
+async function loadContinuationForStage({packagePath,load,root,source,manifestBytes,manifest,packetBytes,packet,approval,artifactBytes,stage,now,recoveryContext=null}){
  if(!packagePath&&!recoveryContext)return null;
  const files=recoveryContext??await loadProtectedRecoveryContext(parseStrictJson((await load(packagePath)).toString('utf8')),{root,read:load});
  if(digest(manifestBytes)!==digest(files.manifestBytes))fail('RECOVERY_MANIFEST_MISMATCH');
+ if(digest(packetBytes)!==digest(files.packetBytes))fail('RECOVERY_PACKET_MISMATCH');
  const record=parseStrictJson(files.recordBytes.toString('utf8'));
  const recovery=validateRecoveryPredecessor(files.recordBytes,{...files,source,historicalSource:record.source,operator:approval.operator,now});
  const target=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text).target;
  const authorization=validateContinuationAuthorization(files.continuationAuthorizationBytes,{recovery,fromSource:record.source,toSource:source,target,operator:approval.operator,now});
  const operation={E5:'E5_OBSERVE',E6:'E6_INSTALL',E7:'E7_OBSERVE'}[stage];
  if(!authorization.allowedOperations.includes(operation))fail('CONTINUATION_STAGE_UNAUTHORIZED');
- validateSourceTransition(files.sourceTransitionBytes,{recovery,authorization:files.continuationAuthorizationBytes,fromSource:record.source,toSource:source,stage,stageArtifactBytes:artifactBytes});
+ const sourceTransition=validateSourceTransition(files.sourceTransitionBytes,{recovery,authorization:files.continuationAuthorizationBytes,fromSource:record.source,toSource:source,stage,stageArtifactBytes:artifactBytes});
  validateFreshAfterVerification(files.freshAfterVerificationBytes,{record:recovery,authorizationBytes:files.continuationAuthorizationBytes,manifest,packet,source,target,now});
- return {authorization,recovery,sourceTransition:files.sourceTransitionBytes,files};
+ return {authorization,recovery,sourceTransition,files};
 }
 const fail=code=>{throw Object.assign(Error(code),{code});};
 const quoteIdent=id=>{if(!IDENT_RE.test(id))fail('INVALID_IDENTIFIER');return `"${id}"`;};
@@ -125,6 +145,7 @@ async function verifyOutDir(outputPath,root){
  }
  try{await lstat(out);fail('OUTPUT_ALREADY_EXISTS');}catch(e){if(e?.code!=='ENOENT')throw e;}
  await mkdir(out,{mode:0o700});
+ await fsyncDir(dirname(out));
  return out;
 }
 
@@ -389,6 +410,8 @@ export async function runHostedPhaseExecutor(args,{
       stage:'E4',
       committed:'UNKNOWN',
       unknownOutcome:true,
+      operationReference,
+      intentPath,
       code:'COMMIT_OUTCOME_UNCERTAIN',
       next:'Inspect live DB read-only before any recovery; never rerun mutation blindly.',
      }));
@@ -474,6 +497,9 @@ export async function runHostedPhaseExecutor(args,{
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const record=parseStrictJson(recordBytes.toString('utf8'));
    if(record.format!==recoveryFormat||record.stage!=='E4'||record.status!=='COMMITTED_RECEIPT_UNRECOVERABLE'||!SHA64_RE.test(record.afterSha256)||!instant(record.completedAt))fail('RECOVERY_RECORD_INVALID');
+   if(record.manifestSha256!==digest(manifestBytes))fail('RECOVERY_MANIFEST_MISMATCH');
+   if(record.packetSha256!==digest(packetBytes))fail('RECOVERY_PACKET_MISMATCH');
+   if(record.recoverySourceRevision!==source)fail('RECOVERY_SOURCE_TRANSITION');
    const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
    const recoveryStub={sha256:digest(recordBytes),completedAt:record.completedAt,record};
    validateContinuationAuthorization(authBytes,{recovery:recoveryStub,fromSource:record.source,toSource:source,target:rt.target,operator:record.operator,now});
@@ -541,7 +567,7 @@ export async function runHostedPhaseExecutor(args,{
    validatePhaseArtifact(artifact,{stage:'E5',source,actor:approval.actor,operator:approval.operator,queryBytes});
    const e4Comp=parseStrictJson(e4CompBytes.toString('utf8'));
    const continuationContext=recoveryMode
-    ? await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packet,approval,artifactBytes,stage:'E5',now,recoveryContext})
+    ? await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packetBytes,packet,approval,artifactBytes,stage:'E5',now,recoveryContext})
     : null;
    if(recoveryMode&&digest(e4CompBytes)!==digest(continuationContext.files.recordBytes))fail('RECOVERY_RECORD_SUBSTITUTED');
    const predecessor=recoveryMode
@@ -645,7 +671,7 @@ export async function runHostedPhaseExecutor(args,{
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
-   const continuationContext=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packet,approval,artifactBytes,stage:'E6',now,recoveryContext:recoveryPackagePath?null:recoveryContext});
+   const continuationContext=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packetBytes,packet,approval,artifactBytes,stage:'E6',now,recoveryContext:recoveryPackagePath?null:recoveryContext});
    const continuation=continuationContext?.authorization??null;
    checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E6',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
    const receipt=parseStrictJson(receiptBytes.toString('utf8'));
@@ -667,6 +693,15 @@ export async function runHostedPhaseExecutor(args,{
    const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
    const e5Comp=parseStrictJson(e5CompBytes.toString('utf8'));
    const predecessor=validatePhaseCompletionRecord(e5CompBytes,e5Comp,{stage:'E5',source,manifestBytes,queryBytes:e5QueryBytes});
+   if(continuationContext){
+    const e5Transition=continuationContext.sourceTransition.artifacts.find(a=>a.stage==='E5');
+    if(
+     e5Comp.previousCompletionSha256!==continuationContext.recovery.sha256
+     ||Date.parse(e5Comp.startedAt)<Date.parse(continuationContext.recovery.completedAt)
+     ||!e5Transition
+     ||e5Comp.artifactSha256!==e5Transition.sha256
+    )fail('E6_RECOVERY_PREDECESSOR_MISMATCH');
+   }
    const e5Obs=parseStrictJson(e5ObsBytes.toString('utf8'));
    validatePriorObservation(e5ObsBytes,e5Obs,{
     phase:phaseNames.e5,sequence:1,previousReceiptSha256:'GENESIS',source,
@@ -963,7 +998,7 @@ export async function runHostedPhaseExecutor(args,{
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
-   const continuationContext=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packet,approval,artifactBytes,stage:'E7',now,recoveryContext:recoveryPackagePath?null:recoveryContext});
+   const continuationContext=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packetBytes,packet,approval,artifactBytes,stage:'E7',now,recoveryContext:recoveryPackagePath?null:recoveryContext});
    const continuation=continuationContext?.authorization??null;
    checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E7',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
@@ -975,6 +1010,14 @@ export async function runHostedPhaseExecutor(args,{
    const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
    const e6Comp=parseStrictJson(e6CompBytes.toString('utf8'));
    const predecessor=validatePhaseCompletionRecord(e6CompBytes,e6Comp,{stage:'E6',source,manifestBytes,queryBytes});
+   if(continuationContext){
+    const e6Transition=continuationContext.sourceTransition.artifacts.find(a=>a.stage==='E6');
+    if(
+     Date.parse(e6Comp.startedAt)<Date.parse(continuationContext.recovery.completedAt)
+     ||!e6Transition
+     ||e6Comp.artifactSha256!==e6Transition.sha256
+    )fail('E7_RECOVERY_PREDECESSOR_MISMATCH');
+   }
    const e6Obs=parseStrictJson(e6ObsBytes.toString('utf8'));
    validatePriorObservation(e6ObsBytes,e6Obs,{
     phase:phaseNames.e6,sequence:2,previousReceiptSha256:'CHAIN',source,

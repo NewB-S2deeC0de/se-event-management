@@ -22,12 +22,17 @@ Every entry has `{ "path": "<protected-abs-path>", "sha256": "<64-hex>" }`:
 | `artifact` | Historical `CdYRNA` `e4-artifact.pending.json` (`53fab90d...`). |
 | `packet` | Historical `CdYRNA` `packet.json` (`2260cd2c...`). |
 | `postcommit` | Read-only post-commit inspection output (`mutations: "NONE"`). |
-| `recoveryAuthorization` | `wms-e4-recovery-authorization/v1` — explicit Private Reviewer + Foundation Owner authorization for E4 evidence recovery. |
-| `continuationAuthorization` | `wms-e4-continuation-authorization/v1` — active continuation window (`startsAt <= now < expiresAt`) authorizing `["E5_OBSERVE","E6_INSTALL","E7_OBSERVE","FINAL_VERIFY"]` from `historicalSource` (`73535dbd...`) to `continuationSource` (`<RECOVERY_SHA>`). |
+| `recoveryAuthorization` | `wms-e4-recovery-authorization/v1` — authorization package with active execution window (`startsAt <= now < expiresAt`) and **two independent approval records** (`privateReviewerApproval` with `role: "PRIVATE_REVIEWER"` and `foundationOwnerApproval` with `role: "FOUNDATION_OWNER"`). Each approval record independently binds `approver` (distinct, neither equal to `operator`, single-actor only), `approvalReference` (distinct, single-ref only), `historicalSource` (`73535dbd...`), `sourceRevision` (`<RECOVERY_SHA>`), `allowedScope: ["E4_POSTCOMMIT_EVIDENCE_RECOVERY"]`, `evidenceHashes` (`manifestSha256`, `packetSha256`, `originalResultSha256`, `reportedCompletionSha256`, `postcommitInspectionSha256`), and exact `startsAt`/`expiresAt`. Legacy combined `approvedBy` strings are rejected fail-closed. |
+| `continuationAuthorization` | `wms-e4-continuation-authorization/v1` — authorization package with active execution window (`startsAt <= now < expiresAt`) authorizing `["E5_OBSERVE","E6_INSTALL","E7_OBSERVE","FINAL_VERIFY"]` from `historicalSource` (`73535dbd...`) to `continuationSource` (`<RECOVERY_SHA>`), containing **two independent approval records** (`privateReviewerApproval` + `foundationOwnerApproval`, each binding distinct `approver` & `approvalReference`, `historicalSource`, `sourceRevision`, `allowedScope`, `evidenceHashes: { recoverySha256, manifestSha256, packetSha256 }`, and exact `startsAt`/`expiresAt`). |
 | `sourceTransition` | `wms-source-transition/v1` — binds `fromSource`, `toSource`, `recoverySha256`, `authorizationSha256`, and exact SHA-256 of the regenerated `E5`, `E6`, `E7` `wms-phase-operation/v1` artifacts for `<RECOVERY_SHA>`. |
 | `freshAfterVerification` | `wms-e4-after-verification/v1` — catalog-backed read-only verification captured by `--e4-verify-after` (`snapshot` + `catalogPolicy`). |
 
 *(Optional keys `register` and `lifecycle` may also be included; when omitted, verified `packet.register` and `packet.lifecycle` are used.)*
+
+### Approval Provenance & Trust Model
+
+- **What machine validation proves:** Offline JSON validators (`e4-recovery.mjs`, `test-operation-gates.mjs`, `manifest-evidence.mjs`) enforce strict schema, separation of the two approval records (`PRIVATE_REVIEWER` vs `FOUNDATION_OWNER`), non-overlapping identities/references, exact historical/recovery source revisions, evidence digests, allowed scopes, and active execution windows.
+- **What machine validation does NOT prove (`EXTERNALLY_ATTESTED_NOT_CRYPTOGRAPHICALLY_SIGNED`):** Local JSON validation is structural and cross-binding verification — it does **not** cryptographically verify GitHub identities or signatures of the human reviewers. The TEST Operator and reviewers must independently verify each `approvalReference` against the actual PR #32 / PR #34 approval comments before generating protected authorization packages or executing any Hosted step.
 
 ## 3. Operator Continuation Commands (After Code Review & Fresh Continuation Authorization)
 
@@ -75,3 +80,4 @@ node backend/test/runtime-issue3.mjs
 
 - Populate the protected phase index with `E5_OBSERVED_AFTER` referencing `predecessorPath = <E4_RECOVERY_RECORD_JSON>` and `recoveryPackagePath = <RECOVERY_PACKAGE_JSON>`, plus `E6_OBSERVED_BOOTSTRAP` and `POSTCLEANUP_OBSERVED`, then verify via `loadProtectedPhaseContext` + `verifyProtectedPhaseObservations`.
 - **Stop immediately** on any non-zero exit (`exit 2`, `exit 3` unknown commit, `exit 4` receipt/gate failure), validator mismatch, or unexpected catalog drift. Never rerun a mutation blindly; preserve all evidence and send sanitized logs / `e6-failure-ledger.json` to Private Reviewer and Foundation Owner.
+- **Test-scope boundary:** `backend/test/e4-recovery-executor.test.mjs` exercises the full recovery-to-E7 CLI flow against an in-memory mocked DB client and in-memory filesystem (plus a separate temp-dir test for `atomicWriteFile`); it validates executor logic and fail-closed gates offline and is **not** Hosted Supabase TEST acceptance.

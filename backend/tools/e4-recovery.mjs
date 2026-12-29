@@ -5,7 +5,7 @@ import {fingerprint,normalizeFunction} from './strict-manifest.mjs';
 import {normalizeSnapshot} from './h02-rehearsal.mjs';
 import {assertPolicy,policyQueryText} from './catalog-policy.mjs';
 import {samePolicy} from './evidence-phases.mjs';
-import {protectedBytes} from './test-operation-gates.mjs';
+import {ALLOWED_CONTINUATION_OPS,APPROVAL_PROVENANCE_TRUST_MODEL,protectedBytes,validateDualApprovals} from './test-operation-gates.mjs';
 
 const SHA64=/^[a-f0-9]{64}$/u, SHA40=/^[a-f0-9]{40}$/u, PROJECT='mvvrejbrsiqihxkgwmtd';
 export const recoveryFormat='wms-e4-commit-recovery/v1';
@@ -13,7 +13,7 @@ export const recoveryAuthorizationFormat='wms-e4-recovery-authorization/v1';
 export const continuationFormat='wms-e4-continuation-authorization/v1';
 export const sourceTransitionFormat='wms-source-transition/v1';
 export const freshAfterFormat='wms-e4-after-verification/v1';
-const ALLOWED_CONTINUATION_OPS=['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'];
+export const ALLOWED_RECOVERY_SCOPE=Object.freeze(['E4_POSTCOMMIT_EVIDENCE_RECOVERY']);
 const MAX_VERIFICATION_AGE_MS=24*60*60*1000;
 
 const text=s=>typeof s==='string'&&s.trim().length>0&&!/[\x00-\x1f]/u.test(s);
@@ -101,8 +101,25 @@ function validateRecord(record,files,{source,historicalSource=source,operator,no
  need((inspection.status==='OBSERVED_NOT_APPROVED'||inspection.status==='PASS')&&inspection.mutations==='NONE'&&inspection.target?.project===PROJECT,'RECOVERY_INSPECTION_SEMANTICS');
  if(inspection.afterSha256!==undefined)need(inspection.afterSha256===record.afterSha256,'RECOVERY_INSPECTION_AFTER_BINDING');
 
- fixedKeys(recoveryAuth,['format','project','historicalSource','recoverySourceRevision','originalResultSha256','reportedCompletionSha256','approvedBy','approvalReference']);
- need(recoveryAuth.format===recoveryAuthorizationFormat&&recoveryAuth.project===PROJECT&&recoveryAuth.historicalSource===historicalSource&&recoveryAuth.recoverySourceRevision===record.recoverySourceRevision&&recoveryAuth.originalResultSha256===record.originalResultSha256&&recoveryAuth.reportedCompletionSha256===record.reportedCompletionSha256&&text(recoveryAuth.approvedBy)&&text(recoveryAuth.approvalReference),'RECOVERY_AUTHORIZATION_SEMANTICS');
+ fixedKeys(recoveryAuth,['format','project','historicalSource','recoverySourceRevision','originalResultSha256','reportedCompletionSha256','allowedScope','startsAt','expiresAt','privateReviewerApproval','foundationOwnerApproval']);
+ need(recoveryAuth.format===recoveryAuthorizationFormat&&recoveryAuth.project===PROJECT&&recoveryAuth.historicalSource===historicalSource&&recoveryAuth.recoverySourceRevision===record.recoverySourceRevision&&recoveryAuth.originalResultSha256===record.originalResultSha256&&recoveryAuth.reportedCompletionSha256===record.reportedCompletionSha256&&Array.isArray(recoveryAuth.allowedScope)&&canonical(recoveryAuth.allowedScope)===canonical(ALLOWED_RECOVERY_SCOPE),'RECOVERY_AUTHORIZATION_SEMANTICS');
+ need(instant(recoveryAuth.startsAt)&&instant(recoveryAuth.expiresAt)&&Date.parse(recoveryAuth.expiresAt)>Date.parse(recoveryAuth.startsAt)&&Date.parse(recoveryAuth.startsAt)<=now&&now<Date.parse(recoveryAuth.expiresAt),'RECOVERY_AUTHORIZATION_WINDOW');
+ validateDualApprovals(recoveryAuth,{
+  expectedHistoricalSource:historicalSource,
+  expectedSource:record.recoverySourceRevision,
+  expectedScope:ALLOWED_RECOVERY_SCOPE,
+  expectedEvidenceHashes:{
+   manifestSha256:record.manifestSha256,
+   packetSha256:record.packetSha256,
+   originalResultSha256:record.originalResultSha256,
+   reportedCompletionSha256:record.reportedCompletionSha256,
+   postcommitInspectionSha256:record.postcommitInspectionSha256,
+  },
+  window:{startsAt:recoveryAuth.startsAt,expiresAt:recoveryAuth.expiresAt},
+  operator:record.operator,
+  now,
+  codePrefix:'RECOVERY_APPROVAL',
+ });
  return record;
 }
 
@@ -110,7 +127,7 @@ function validateRecord(record,files,{source,historicalSource=source,operator,no
 export function validateRecoveryPredecessor(bytes,options={}){
  const recordBytes=Buffer.from(bytes), record=json(recordBytes,'RECOVERY_RECORD_JSON');
  validateRecord(record,options,{source:options.source,historicalSource:options.historicalSource??record.source,operator:options.operator,now:options.now});
- return {kind:'E4_COMMIT_RECOVERY',stage:'E4',sha256:digest(recordBytes),completedAt:record.completedAt,canAuthorizeE4Replay:false,record};
+ return {kind:'E4_COMMIT_RECOVERY',stage:'E4',sha256:digest(recordBytes),completedAt:record.completedAt,canAuthorizeE4Replay:false,authority:APPROVAL_PROVENANCE_TRUST_MODEL,record};
 }
 
 export function validateE4RecoveryRecord(record,options={}){
@@ -141,14 +158,27 @@ export async function loadProtectedRecoveryContext(spec,{root,read=protectedByte
 
 export function validateContinuationAuthorization(bytes,{recovery,fromSource,toSource,target,operator,now=Date.now()}={}){
  const auth=json(Buffer.from(bytes),'CONTINUATION_AUTH_JSON');
- fixedKeys(auth,['format','project','purpose','recoverySha256','historicalSource','continuationSource','target','operator','startsAt','expiresAt','allowedOperations','reviewer','approvalReference']);
+ fixedKeys(auth,['format','project','purpose','recoverySha256','historicalSource','continuationSource','target','operator','startsAt','expiresAt','allowedOperations','privateReviewerApproval','foundationOwnerApproval']);
  need(auth.format===continuationFormat&&auth.project===PROJECT&&auth.purpose==='POST_E4_CONTINUATION','CONTINUATION_SHAPE');
  need(auth.recoverySha256===recovery.sha256&&auth.historicalSource===fromSource&&auth.continuationSource===toSource&&auth.operator===operator,'CONTINUATION_BINDING');
  need(auth.target&&canonical(auth.target)===canonical(target)&&(auth.target.tlsAuthorized===true||auth.target.tlsPolicy==='verify-full'),'CONTINUATION_TARGET');
  need(Array.isArray(auth.allowedOperations)&&canonical(auth.allowedOperations)===canonical(ALLOWED_CONTINUATION_OPS),'CONTINUATION_OPERATIONS');
  need(instant(auth.startsAt)&&instant(auth.expiresAt)&&Date.parse(auth.startsAt)<=now&&now<Date.parse(auth.expiresAt),'CONTINUATION_WINDOW');
- need(text(auth.reviewer)&&text(auth.approvalReference),'CONTINUATION_REVIEW');
- return auth;
+ validateDualApprovals(auth,{
+  expectedHistoricalSource:fromSource,
+  expectedSource:toSource,
+  expectedScope:ALLOWED_CONTINUATION_OPS,
+  expectedEvidenceHashes:{
+   recoverySha256:recovery.sha256,
+   manifestSha256:recovery.record?.manifestSha256,
+   packetSha256:recovery.record?.packetSha256,
+  },
+  window:{startsAt:auth.startsAt,expiresAt:auth.expiresAt},
+  operator,
+  now,
+  codePrefix:'CONTINUATION_APPROVAL',
+ });
+ return {...auth,authority:APPROVAL_PROVENANCE_TRUST_MODEL};
 }
 
 export function validateSourceTransition(bytes,{recovery,authorization,fromSource,toSource,stage=null,stageArtifactBytes=null}={}){
