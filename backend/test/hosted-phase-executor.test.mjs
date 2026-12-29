@@ -209,14 +209,15 @@ test('E4 commit checks window before COMMIT, handles drift/unknown commit, and r
  assert.ok(expClient.queries.includes('ROLLBACK'));
  assert.ok(!expClient.queries.includes('COMMIT'));
 
- // Receipt write failure after COMMIT reports exit 4 and committed=true.
+ // Receipt write failure after COMMIT reports exit 4 and committed=true, preserving operationReference from pre-commit intent.
  const rwClient=makeChainClient({before:c.before,after:c.after});
- const rw=await run(rwClient,{writeFile:async()=>{throw Object.assign(Error('disk full'),{code:'ENOSPC'});}});
+ const rw=await run(rwClient,{writeFile:async(p)=>{if(!p.endsWith('e4-intent.json'))throw Object.assign(Error('disk full'),{code:'ENOSPC'});}});
  assert.equal(rw.rc,4);
  assert.equal(rw.res.status,'COMMITTED_RECEIPT_WRITE_FAILED');
  assert.equal(rw.res.committed,true);
  assert.equal(rw.res.receiptWritten,false);
  assert.equal(rw.res.code,'RECEIPT_WRITE_FAILED');
+ assert.match(rw.res.operationReference,/^E4-COMMIT-/);
  assert.ok(rwClient.queries.includes('COMMIT'));
 
  // Transport error during COMMIT returns exit 3 and UNKNOWN outcome.
@@ -305,7 +306,7 @@ test('E6 rejects invalid E5 completion/observation, handles temp-authority recov
 
  // Post-commit receipt write failure in E6 reports exit 4 and committed=true.
  const rwMem=makeMemoryFs(files);
- const rcRw=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-rw'],{...rwMem,writeFile:async()=>{throw Object.assign(Error('disk full'),{code:'ENOSPC'});},nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>makeChainClient({e6Expected,postExpected}),write:s=>out=JSON.parse(s)});
+ const rcRw=await runHostedPhaseExecutor(['--e6-install','a6','m','p','art6',join('out-e5','e5-completion.json'),join('out-e5','e5-observation.json'),'gen','env','ca',SOURCE,'out-e6-rw'],{...rwMem,writeFile:async(p)=>{if(!p.endsWith('e6-intent.json'))throw Object.assign(Error('disk full'),{code:'ENOSPC'});},nodeVersion:'24.24.0',env:{},nowFn:()=>NOW,localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>makeChainClient({e6Expected,postExpected}),write:s=>out=JSON.parse(s)});
  assert.equal(rcRw,4);
  assert.equal(out.status,'COMMITTED_RECEIPT_WRITE_FAILED');
  assert.equal(out.committed,true);
