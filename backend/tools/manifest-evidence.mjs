@@ -83,12 +83,12 @@ export function buildFromCaptures(template,{captures,context,scopeRecordBytes,pr
  m.evidenceBinding={lifecycleSha256:lifecycle?.planSha256??fingerprint(lifecycle?.plan),contextSha256:fingerprint({coverage:normalizeContext(coverage),policy:e1Policy??null}),postContextSha256:fingerprint(postPolicy??null),captureSetSha256:fingerprint(receipts.map(({raw,...r})=>r)),scopeRecordSha256:digest(scopeRecordBytes??Buffer.alloc(0))};
  return {manifest:validateManifest(m),context:coverage,prePolicy,postPolicy,lifecycle,phaseCaptures,status:'PENDING_EVIDENCE_REVIEW'};
 }
-export function evidenceEligibility(manifest,p={}, {purpose='REVIEW',now=Date.now(),maxAgeMs=24*60*60*1000}={}){try{
+export function evidenceEligibility(manifest,p={}, {purpose='REVIEW',now=Date.now(),maxAgeMs=24*60*60*1000,allowExpiredHistoricalManifest=false}={}){try{
  const m=validateManifest(manifest),b=m.evidenceBinding;need(m.status!=='INCOMPLETE'&&b,'SEMANTIC_BINDING_REQUIRED');
  const {register,registerSha256,captures,context,prePolicy,postPolicy,scopeRecordBytes,scopeRecordSha256,collectorBytes,supportSources,extractorBytes,lifecycle,phaseCaptures}=p;
  need(Object.hasOwn(p,'prePolicy')&&Object.hasOwn(p,'postPolicy'),'PACKET_POLICY_FIELDS');
  need(register&&fingerprint(register)===registerSha256,'EXTERNAL_REGISTER_DIGEST');
- fixedKeys(register,['provenance','baselineSource','manifestSha256','extractorVersion','extractorSha256','contextSha256','postContextSha256','scopeRecordSha256','catalogQuerySha256','captures','coverage','privateReview','expiresAt','lifecycleSha256','phaseCaptures']);need(['SYNTHETIC_LOCAL','AUTHORIZED_CAPTURE'].includes(register.provenance)&&Number.isFinite(Date.parse(register.expiresAt))&&Date.parse(register.expiresAt)>Date.now(),'REGISTER_PROVENANCE_EXPIRY');
+ fixedKeys(register,['provenance','baselineSource','manifestSha256','extractorVersion','extractorSha256','contextSha256','postContextSha256','scopeRecordSha256','catalogQuerySha256','captures','coverage','privateReview','expiresAt','lifecycleSha256','phaseCaptures']);need(['SYNTHETIC_LOCAL','AUTHORIZED_CAPTURE'].includes(register.provenance)&&Number.isFinite(Date.parse(register.expiresAt))&&(allowExpiredHistoricalManifest||Date.parse(register.expiresAt)>Date.now()),'REGISTER_PROVENANCE_EXPIRY');
  need(register.manifestSha256===fingerprint(m)&&m.baselineSource===baselineSource&&register.baselineSource===baselineSource,'SOURCE_MANIFEST_BINDING');
  need(register.extractorVersion===m.extractor.version&&digest(extractorBytes)===m.extractor.sha256&&register.extractorSha256===m.extractor.sha256,'EXTRACTOR_SOURCE');
  const historicalRealtime=parseStrictJson(captures.find(c=>c.stage==='E1.7.4')?.text??'{}');

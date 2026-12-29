@@ -41,7 +41,7 @@ function validateRecord(record,files,{source,historicalSource=source,operator,no
 // Sole raw-byte entry point: parse, validate and hash exactly these bytes.
 export function validateRecoveryPredecessor(bytes,options={}){
  const recordBytes=Buffer.from(bytes), record=json(recordBytes,'RECOVERY_RECORD_JSON');
- validateRecord(record,options,{source:options.source,operator:options.operator,now:options.now});
+ validateRecord(record,options,{source:options.source,historicalSource:options.historicalSource??record.source,operator:options.operator,now:options.now});
  return {kind:'E4_COMMIT_RECOVERY',stage:'E4',sha256:digest(recordBytes),completedAt:record.completedAt,canAuthorizeE4Replay:false,record};
 }
 export function validateE4RecoveryRecord(record,options={}){
