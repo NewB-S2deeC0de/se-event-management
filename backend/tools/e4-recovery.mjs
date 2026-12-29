@@ -164,6 +164,7 @@ export function validateContinuationAuthorization(bytes,{recovery,fromSource,toS
  need(auth.target&&canonical(auth.target)===canonical(target)&&(auth.target.tlsAuthorized===true||auth.target.tlsPolicy==='verify-full'),'CONTINUATION_TARGET');
  need(Array.isArray(auth.allowedOperations)&&canonical(auth.allowedOperations)===canonical(ALLOWED_CONTINUATION_OPS),'CONTINUATION_OPERATIONS');
  need(instant(auth.startsAt)&&instant(auth.expiresAt)&&Date.parse(auth.startsAt)<=now&&now<Date.parse(auth.expiresAt),'CONTINUATION_WINDOW');
+ const prEv=auth.privateReviewerApproval?.evidenceHashes;
  validateDualApprovals(auth,{
   expectedHistoricalSource:fromSource,
   expectedSource:toSource,
@@ -172,6 +173,9 @@ export function validateContinuationAuthorization(bytes,{recovery,fromSource,toS
    recoverySha256:recovery.sha256,
    manifestSha256:recovery.record?.manifestSha256,
    packetSha256:recovery.record?.packetSha256,
+   e5ArtifactSha256:prEv?.e5ArtifactSha256,
+   e6ArtifactSha256:prEv?.e6ArtifactSha256,
+   e7ArtifactSha256:prEv?.e7ArtifactSha256,
   },
   window:{startsAt:auth.startsAt,expiresAt:auth.expiresAt},
   operator,
@@ -185,12 +189,18 @@ export function validateSourceTransition(bytes,{recovery,authorization,fromSourc
  const t=json(Buffer.from(bytes),'SOURCE_TRANSITION_JSON');
  fixedKeys(t,['format','recoverySha256','authorizationSha256','fromSource','toSource','artifacts']);
  need(Buffer.isBuffer(authorization),'SOURCE_TRANSITION_AUTH_BYTES');
+ const auth=json(authorization,'SOURCE_TRANSITION_AUTH_JSON');
  need(t.format===sourceTransitionFormat&&t.recoverySha256===recovery.sha256&&t.authorizationSha256===digest(authorization)&&t.fromSource===fromSource&&t.toSource===toSource,'SOURCE_TRANSITION_BINDING');
  need(Array.isArray(t.artifacts)&&t.artifacts.length===3,'SOURCE_TRANSITION_ARTIFACTS');
+ const stageKey={E5:'e5ArtifactSha256',E6:'e6ArtifactSha256',E7:'e7ArtifactSha256'};
+ const prEv=auth.privateReviewerApproval?.evidenceHashes;
+ const foEv=auth.foundationOwnerApproval?.evidenceHashes;
  const seen=new Set();
  for(const a of t.artifacts){
   fixedKeys(a,['stage','source','sha256']);
   need(['E5','E6','E7'].includes(a.stage)&&!seen.has(a.stage)&&a.source===toSource&&SHA64.test(a.sha256),'SOURCE_TRANSITION_ARTIFACTS');
+  const key=stageKey[a.stage];
+  need(prEv?.[key]===a.sha256&&foEv?.[key]===a.sha256,'SOURCE_TRANSITION_APPROVAL_ARTIFACT_MISMATCH');
   seen.add(a.stage);
  }
  if(stage){

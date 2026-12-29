@@ -174,9 +174,14 @@ test('recovery and continuation authorizations machine-enforce two independent a
  // Expired recovery authorization window fails closed.
  assert.throws(()=>validateRecoveryPredecessor(f.files.recordBytes,{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now:Date.parse('2026-12-30T13:00:00Z')}),/RECOVERY_AUTHORIZATION_WINDOW/);
 
- // 3. Continuation authorization dual-approval checks (including evidenceHashes, historicalSource, window, legacy combined string, and direct gate/eligibility bypass attempts).
+ // 3. Continuation authorization dual-approval checks (including exact E5-E7 artifact hashes, historicalSource, window, legacy combined string, and direct gate/eligibility bypass attempts).
  const rec=validateRecoveryPredecessor(f.files.recordBytes,{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now});
- const contEvidenceHashes={recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256};
+ const contArts0=makeContinuationArtifacts({source:NEXT_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,e6ReceiptSha256:'a'.repeat(64),e6SqlSha256:{'010':'a'.repeat(64),'020':'a'.repeat(64),'030':'a'.repeat(64),'040':'a'.repeat(64)},e6PostcleanupSha256:'a'.repeat(64)});
+ const e5Art=buf(contArts0.E5),e6Art=buf(contArts0.E6),e7Art=buf(contArts0.E7);
+ const contEvidenceHashes={
+  recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256,
+  e5ArtifactSha256:sha(e5Art),e6ArtifactSha256:sha(e6Art),e7ArtifactSha256:sha(e7Art),
+ };
  const contWindow={startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z'};
  const baseContAuth={
   format:continuationFormat,project:PROJECT,purpose:'POST_E4_CONTINUATION',
@@ -190,8 +195,13 @@ test('recovery and continuation authorizations machine-enforce two independent a
  assert.throws(()=>validateContinuationAuthorization(buf(legacyCont),{recovery:rec,fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,target:f.rt.target,operator:'anhnguyen',now}));
 
  const missingContPr={...baseContAuth};delete missingContPr.privateReviewerApproval;
+ const oldThreeHashCont={
+  ...baseContAuth,
+  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:{recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256},...contWindow,tag:'CONT'}),
+ };
  for(const bad of [
   missingContPr,
+  oldThreeHashCont,
   {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,approver:'DatBui1826'}},
   {...baseContAuth,privateReviewerApproval:{...baseContAuth.privateReviewerApproval,approver:'Dat, Trang'}},
   {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,approvalReference:baseContAuth.privateReviewerApproval.approvalReference}},
@@ -200,12 +210,13 @@ test('recovery and continuation authorizations machine-enforce two independent a
   {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,allowedScope:['E5_OBSERVE','E6_INSTALL','E7_OBSERVE']}},
   {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,allowedScope:['E4_COMMIT','E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY']}},
   {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,evidenceHashes:{...contEvidenceHashes,packetSha256:'0'.repeat(64)}}},
+  {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,evidenceHashes:{...contEvidenceHashes,e6ArtifactSha256:'0'.repeat(64)}}},
   {...baseContAuth,foundationOwnerApproval:{...baseContAuth.foundationOwnerApproval,startsAt:'2026-12-30T01:00:00Z'}},
  ]){
   assert.throws(()=>validateContinuationAuthorization(buf(bad),{recovery:rec,fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,target:f.rt.target,operator:'anhnguyen',now}));
  }
 
- // Direct gate and evidenceEligibility must also reject continuationAuthorization lacking independent dual approvals or binding wrong manifest hash.
+ // Direct gate and evidenceEligibility must also reject continuationAuthorization lacking independent dual approvals or binding wrong manifest/artifact hashes.
  const expiredManifest=structuredClone(f.x.manifest);
  expiredManifest.review.expiresAt='2026-12-29T14:28:54Z';
  const expiredManifestBytes=buf(expiredManifest);
@@ -214,7 +225,6 @@ test('recovery and continuation authorizations machine-enforce two independent a
  expiredPacket.register.manifestSha256=fingerprint(expiredManifest);
  expiredPacket.register.privateReview.manifestSha256=fingerprint(expiredManifest);
  expiredPacket.registerSha256=fingerprint(expiredPacket.register);
- const e5Art=buf(makeContinuationArtifacts({source:NEXT_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,e6ReceiptSha256:'a'.repeat(64),e6SqlSha256:{'010':'a'.repeat(64),'020':'a'.repeat(64),'030':'a'.repeat(64),'040':'a'.repeat(64)},e6PostcleanupSha256:'a'.repeat(64)}).E5);
  const e5Approval=JSON.parse(buf({
   version:1,stage:'E5',environment:'isolated-test',project:PROJECT,source:NEXT_SOURCE,
   manifestSha256:sha(expiredManifestBytes),artifactSha256:sha(e5Art),
@@ -227,10 +237,17 @@ test('recovery and continuation authorizations machine-enforce two independent a
   ...baseContAuth,
   ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:{...contEvidenceHashes,manifestSha256:'0'.repeat(64)},...contWindow,tag:'CONT'}),
  };
+ const wrongE5ArtCont={
+  ...baseContAuth,
+  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:{...contEvidenceHashes,manifestSha256:sha(expiredManifestBytes),e5ArtifactSha256:'0'.repeat(64)},...contWindow,tag:'CONT'}),
+ };
  assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:legacyCont}),/Operation gate not satisfied/);
+ assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:oldThreeHashCont}),/Operation gate not satisfied/);
  assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:sameApproverCont}),/Operation gate not satisfied/);
  assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:wrongManifestCont}),/Operation gate not satisfied/);
+ assert.throws(()=>checkOperationRecord(e5Approval,{stage:'E5',source:NEXT_SOURCE,manifestBytes:expiredManifestBytes,artifactBytes:e5Art,now,continuationAuthorization:wrongE5ArtCont}),/Operation gate not satisfied/);
  assert.equal(evidenceEligibility(expiredManifest,expiredPacket,{purpose:'E4',now,continuationAuthorization:legacyCont}).eligible,false);
+ assert.equal(evidenceEligibility(expiredManifest,expiredPacket,{purpose:'E4',now,continuationAuthorization:oldThreeHashCont}).eligible,false);
  assert.equal(evidenceEligibility(expiredManifest,expiredPacket,{purpose:'E4',now,continuationAuthorization:sameApproverCont}).eligible,false);
 });
 
@@ -239,7 +256,12 @@ test('continuation authorization enforces active window across gates and evidenc
  const now=Date.parse('2026-12-30T04:00:00Z');
  const rec=validateRecoveryPredecessor(f.files.recordBytes,{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now});
  const contWindow={startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z'};
- const contEvidenceHashes={recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256};
+ const contArts=makeContinuationArtifacts({source:NEXT_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,e6ReceiptSha256:'a'.repeat(64),e6SqlSha256:{'010':'a'.repeat(64),'020':'a'.repeat(64),'030':'a'.repeat(64),'040':'a'.repeat(64)},e6PostcleanupSha256:'a'.repeat(64)});
+ const e5Art=buf(contArts.E5),e6Art=buf(contArts.E6),e7Art=buf(contArts.E7);
+ const contEvidenceHashes={
+  recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256,
+  e5ArtifactSha256:sha(e5Art),e6ArtifactSha256:sha(e6Art),e7ArtifactSha256:sha(e7Art),
+ };
  const contAuthObj={
   format:continuationFormat,project:PROJECT,purpose:'POST_E4_CONTINUATION',
   recoverySha256:rec.sha256,historicalSource:HIST_SOURCE,continuationSource:NEXT_SOURCE,
@@ -263,13 +285,12 @@ test('continuation authorization enforces active window across gates and evidenc
  expiredPacket.register.manifestSha256=fingerprint(expiredManifest);
  expiredPacket.register.privateReview.manifestSha256=fingerprint(expiredManifest);
  expiredPacket.registerSha256=fingerprint(expiredPacket.register);
- const expContHashes={recoverySha256:rec.sha256,manifestSha256:sha(expiredManifestBytes),packetSha256:f.record.packetSha256};
+ const expContHashes={...contEvidenceHashes,manifestSha256:sha(expiredManifestBytes)};
  const expContAuth={
   ...contAuthObj,
   ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:expContHashes,...contWindow,tag:'CONT'}),
  };
 
- const e5Art=buf(makeContinuationArtifacts({source:NEXT_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,e6ReceiptSha256:'a'.repeat(64),e6SqlSha256:{'010':'a'.repeat(64),'020':'a'.repeat(64),'030':'a'.repeat(64),'040':'a'.repeat(64)},e6PostcleanupSha256:'a'.repeat(64)}).E5);
  const e5Approval=JSON.parse(buf({
   version:1,stage:'E5',environment:'isolated-test',project:PROJECT,source:NEXT_SOURCE,
   manifestSha256:sha(expiredManifestBytes),artifactSha256:sha(e5Art),
@@ -290,14 +311,6 @@ test('source transition and catalog-backed fresh E4-after verification reject ta
  const now=Date.parse('2026-12-30T04:00:00Z');
  const rec=validateRecoveryPredecessor(f.files.recordBytes,{...f.files,source:NEXT_SOURCE,historicalSource:HIST_SOURCE,operator:'anhnguyen',now});
  const contWindow={startsAt:'2026-12-30T02:00:00Z',expiresAt:'2026-12-30T13:00:00Z'};
- const contEvidenceHashes={recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256};
- const contAuthBytes=buf({
-  format:continuationFormat,project:PROJECT,purpose:'POST_E4_CONTINUATION',
-  recoverySha256:rec.sha256,historicalSource:HIST_SOURCE,continuationSource:NEXT_SOURCE,
-  target:f.rt.target,operator:'anhnguyen',...contWindow,
-  allowedOperations:ALLOWED_CONT_SCOPE,
-  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:contEvidenceHashes,...contWindow,tag:'CONT'}),
- });
  const contArts=makeContinuationArtifacts({
   source:NEXT_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,
   e6ReceiptSha256:'4'.repeat(64),
@@ -309,6 +322,17 @@ test('source transition and catalog-backed fresh E4-after verification reject ta
  assert.equal(contArts.E7.querySha256,contArts.E6.querySha256);
 
  const e5Bytes=buf(contArts.E5),e6Bytes=buf(contArts.E6),e7Bytes=buf(contArts.E7);
+ const contEvidenceHashes={
+  recoverySha256:rec.sha256,manifestSha256:f.record.manifestSha256,packetSha256:f.record.packetSha256,
+  e5ArtifactSha256:sha(e5Bytes),e6ArtifactSha256:sha(e6Bytes),e7ArtifactSha256:sha(e7Bytes),
+ };
+ const contAuthBytes=buf({
+  format:continuationFormat,project:PROJECT,purpose:'POST_E4_CONTINUATION',
+  recoverySha256:rec.sha256,historicalSource:HIST_SOURCE,continuationSource:NEXT_SOURCE,
+  target:f.rt.target,operator:'anhnguyen',...contWindow,
+  allowedOperations:ALLOWED_CONT_SCOPE,
+  ...dualApprovals({historicalSource:HIST_SOURCE,sourceRevision:NEXT_SOURCE,scope:ALLOWED_CONT_SCOPE,evidenceHashes:contEvidenceHashes,...contWindow,tag:'CONT'}),
+ });
  const transitionBytes=buf({
   format:sourceTransitionFormat,recoverySha256:rec.sha256,authorizationSha256:sha(contAuthBytes),
   fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,
@@ -320,6 +344,17 @@ test('source transition and catalog-backed fresh E4-after verification reject ta
  });
  validateSourceTransition(transitionBytes,{recovery:rec,authorization:contAuthBytes,fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,stage:'E5',stageArtifactBytes:e5Bytes});
  assert.throws(()=>validateSourceTransition(transitionBytes,{recovery:rec,authorization:contAuthBytes,fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,stage:'E5',stageArtifactBytes:e6Bytes}),/SOURCE_TRANSITION_STAGE_DIGEST/);
+ // Source transition diverging from the exact E6 artifact SHA approved in continuationAuthorization fails closed.
+ const mismatchedTransitionBytes=buf({
+  format:sourceTransitionFormat,recoverySha256:rec.sha256,authorizationSha256:sha(contAuthBytes),
+  fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,
+  artifacts:[
+   {stage:'E5',source:NEXT_SOURCE,sha256:sha(e5Bytes)},
+   {stage:'E6',source:NEXT_SOURCE,sha256:'9'.repeat(64)},
+   {stage:'E7',source:NEXT_SOURCE,sha256:sha(e7Bytes)},
+  ],
+ });
+ assert.throws(()=>validateSourceTransition(mismatchedTransitionBytes,{recovery:rec,authorization:contAuthBytes,fromSource:HIST_SOURCE,toSource:NEXT_SOURCE,stage:'E5',stageArtifactBytes:e5Bytes}),/SOURCE_TRANSITION_APPROVAL_ARTIFACT_MISMATCH/);
 
  const goodFresh=buf({
   format:freshAfterFormat,status:'PASS',mutations:'NONE',source:NEXT_SOURCE,

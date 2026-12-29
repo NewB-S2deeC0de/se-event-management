@@ -60,7 +60,7 @@ export function checkOperationRecord(record,{stage,source,manifestBytes,artifact
  const manifest=parseStrictJson(manifestBytes.toString('utf8'));
  const continuationOperation={E5:'E5_OBSERVE',E6:'E6_INSTALL',E7:'E7_OBSERVE'}[stage];
  const expiredHistorical=Date.parse(manifest.review?.expiresAt)<=now;
- const contPktSha=continuationAuthorization?.privateReviewerApproval?.evidenceHashes?.packetSha256;
+ const contEv=continuationAuthorization?.privateReviewerApproval?.evidenceHashes;
  const continuationActive=continuationAuthorization?.purpose==='POST_E4_CONTINUATION'
   &&continuationAuthorization.continuationSource===source
   &&Array.isArray(continuationAuthorization.allowedOperations)
@@ -70,7 +70,14 @@ export function checkOperationRecord(record,{stage,source,manifestBytes,artifact
    expectedHistoricalSource:continuationAuthorization.historicalSource,
    expectedSource:source,
    expectedScope:continuationAuthorization.allowedOperations,
-   expectedEvidenceHashes:{recoverySha256:continuationAuthorization.recoverySha256,manifestSha256:digest(manifestBytes),packetSha256:contPktSha},
+   expectedEvidenceHashes:{
+    recoverySha256:continuationAuthorization.recoverySha256,
+    manifestSha256:digest(manifestBytes),
+    packetSha256:contEv?.packetSha256,
+    e5ArtifactSha256:stage==='E5'?digest(artifactBytes):contEv?.e5ArtifactSha256,
+    e6ArtifactSha256:stage==='E6'?digest(artifactBytes):contEv?.e6ArtifactSha256,
+    e7ArtifactSha256:stage==='E7'?digest(artifactBytes):contEv?.e7ArtifactSha256,
+   },
    window:{startsAt:continuationAuthorization.startsAt,expiresAt:continuationAuthorization.expiresAt},
    operator:continuationAuthorization.operator,
    now,

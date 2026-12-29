@@ -221,7 +221,14 @@ test('full positive E4 recovery -> E4 verify-after -> E5 -> E6 -> E7 -> protecte
  assert.equal(e4Result.status,'COMMITTED_RECEIPT_WRITE_FAILED');
  files.set('rec/e4-result.json',e4ResultBytes);
 
- // 2. Prepare recovery record, recovery auth, continuation auth, and source transition for RECOVERY_SOURCE (after historical manifest expired!).
+ // 2. Prepare regenerated E5-E7 continuation artifacts offline, then bind exact E5/E6/E7 artifact SHA-256s in dual-approval Continuation Authorization!
+ const contArts=makeContinuationArtifacts({
+  source:RECOVERY_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,
+  e6ReceiptSha256:digest(receiptBytes),
+  e6SqlSha256:Object.fromEntries(Object.entries(sqlFiles).map(([k,v])=>[k,digest(v)])),
+  e6PostcleanupSha256:digest(sqlPost),
+ });
+ const art5=jsonBuf(contArts.E5),art6=jsonBuf(contArts.E6),art7=jsonBuf(contArts.E7);
  const postcommitBytes=jsonBuf({status:'OBSERVED_NOT_APPROVED',mutations:'NONE',target:rt.target,afterSha256:e4Result.afterSha256});
  const recScope=['E4_POSTCOMMIT_EVIDENCE_RECOVERY'];
  const contScope=['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'];
@@ -252,7 +259,10 @@ test('full positive E4 recovery -> E4 verify-after -> E5 -> E6 -> E7 -> protecte
   postcommitInspectionSha256:digest(postcommitBytes),recoveryAuthorizationSha256:digest(recAuthBytes),
   recoveryObservedAt:'2026-12-29T10:55:00Z',recoverySourceRevision:RECOVERY_SOURCE,
  });
- const contEvidenceHashes={recoverySha256:digest(recRecordBytes),manifestSha256:digest(manifestBytes),packetSha256:digest(packetBytes)};
+ const contEvidenceHashes={
+  recoverySha256:digest(recRecordBytes),manifestSha256:digest(manifestBytes),packetSha256:digest(packetBytes),
+  e5ArtifactSha256:digest(art5),e6ArtifactSha256:digest(art6),e7ArtifactSha256:digest(art7),
+ };
  const contAuthObj={
   format:continuationFormat,project:PROJECT,purpose:'POST_E4_CONTINUATION',
   recoverySha256:digest(recRecordBytes),historicalSource:HIST_SOURCE,continuationSource:RECOVERY_SOURCE,
@@ -302,14 +312,7 @@ test('full positive E4 recovery -> E4 verify-after -> E5 -> E6 -> E7 -> protecte
  const freshAfterPath=verifyOut.verificationPath;
  const freshAfterBytes=files.get(freshAfterPath);
 
- // 4. Build continuation artifacts (E5/E6/E7), approvals, sourceTransition, and protected recovery package!
- const contArts=makeContinuationArtifacts({
-  source:RECOVERY_SOURCE,operator:'anhnguyen',bootstrapPlan:HOSTED_PLAN,
-  e6ReceiptSha256:digest(receiptBytes),
-  e6SqlSha256:Object.fromEntries(Object.entries(sqlFiles).map(([k,v])=>[k,digest(v)])),
-  e6PostcleanupSha256:digest(sqlPost),
- });
- const art5=jsonBuf(contArts.E5),art6=jsonBuf(contArts.E6),art7=jsonBuf(contArts.E7);
+ // 4. Build continuation approvals, sourceTransition, and protected recovery package!
  const a5=makeApproval('E5',RECOVERY_SOURCE,manifestBytes,art5,'2026-12-30T02:00:00Z','2026-12-30T13:00:00Z');
  const a6=makeApproval('E6',RECOVERY_SOURCE,manifestBytes,art6,'2026-12-30T02:00:00Z','2026-12-30T13:00:00Z');
  const a7=makeApproval('E7',RECOVERY_SOURCE,manifestBytes,art7,'2026-12-30T02:00:00Z','2026-12-30T13:00:00Z');
@@ -455,7 +458,7 @@ test('full positive E4 recovery -> E4 verify-after -> E5 -> E6 -> E7 -> protecte
  assert.throws(()=>verifyProtectedPhaseObservations(x.manifest,tamperedFinalPacket,phaseReceipts,{now:CONT_NOW+30000}),/PROTECTED_RECOVERY_PACKET_MISMATCH/);
 });
 
-test('atomicWriteFile writes durably without leftover tmp files and refuses to overwrite an existing receipt',async()=>{
+test('atomicWriteFile writes durably without leftover tmp files, refuses overwrite, and stays atomic under concurrent race',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'wms-atomic-test-'));
  try{
   const target=join(dir,'e4-completion.json');
@@ -465,6 +468,21 @@ test('atomicWriteFile writes durably without leftover tmp files and refuses to o
   await assert.rejects(()=>atomicWriteFile(target,Buffer.from('{"overwritten":true}\n','utf8')),e=>e?.code==='EEXIST');
   assert.equal((await readFile(target,'utf8')),'{"ok":true}\n');
   assert.deepEqual(await readdir(dir),['e4-completion.json']);
+
+  // Concurrent race: multiple simultaneous writers target the same new file; exactly one wins and all others fail EEXIST without clobbering.
+  for(let round=0;round<12;round++){
+   const raceDir=await mkdtemp(join(dir,`race-${round}-`));
+   const raceTarget=join(raceDir,'receipt.json');
+   const payloads=Array.from({length:4},(_,i)=>JSON.stringify({round,winner:i,pad:'x'.repeat(256)})+'\n');
+   const results=await Promise.allSettled(payloads.map(p=>atomicWriteFile(raceTarget,Buffer.from(p,'utf8'))));
+   const winners=results.map((r,i)=>({r,i})).filter(({r})=>r.status==='fulfilled');
+   const losers=results.filter(r=>r.status==='rejected');
+   assert.equal(winners.length,1,`round ${round}: expected exactly 1 winner, got ${winners.length}`);
+   assert.equal(losers.length,payloads.length-1);
+   for(const l of losers)assert.equal(l.reason?.code,'EEXIST');
+   assert.equal(await readFile(raceTarget,'utf8'),payloads[winners[0].i]);
+   assert.deepEqual(await readdir(raceDir),['receipt.json']);
+  }
  }finally{
   await rm(dir,{recursive:true,force:true});
  }

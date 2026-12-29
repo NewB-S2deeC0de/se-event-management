@@ -1,6 +1,6 @@
 // Reviewed fail-closed operator executor for E4 commit, E5 observation, E6 install/postcleanup, and E7 postcleanup observation.
 // Never bypasses external approval gates; never retries uncertain commits.
-import {mkdir,lstat,open,rename,unlink} from 'node:fs/promises';
+import {mkdir,lstat,open,link,unlink} from 'node:fs/promises';
 import {dirname,join,relative,resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -46,13 +46,8 @@ async function fsyncDir(dirPath){
  }
 }
 
+// Kernel-atomic no-overwrite write: write+fsync temp file, publish via atomic hard link (EEXIST on race), unlink temp, fsync parent dir.
 export async function atomicWriteFile(path,data){
- try{
-  await lstat(path);
-  throw Object.assign(Error('EEXIST'),{code:'EEXIST'});
- }catch(e){
-  if(e?.code!=='ENOENT')throw e;
- }
  const tmp=`${path}.tmp-${process.pid}-${randomUUID()}`;
  const fh=await open(tmp,'wx',0o600);
  try{
@@ -65,10 +60,9 @@ export async function atomicWriteFile(path,data){
  }
  await fh.close();
  try{
-  await rename(tmp,path);
- }catch(e){
+  await link(tmp,path);
+ }finally{
   await unlink(tmp).catch(()=>{});
-  throw e;
  }
  await fsyncDir(dirname(path));
 }
