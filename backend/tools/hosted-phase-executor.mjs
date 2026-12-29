@@ -60,8 +60,9 @@ function assertWindowActive(approval,manifest,nowMs,continuation=null){
  return Number.isFinite(nowMs)&&
   nowMs>=Date.parse(approval.startsAt)&&
   nowMs<Date.parse(approval.expiresAt)&&
-  nowMs<(continuation?Date.parse(continuation.startsAt):Date.parse(manifest.review.expiresAt))&&
-  nowMs<(continuation?Date.parse(continuation.expiresAt):Date.parse(manifest.review.expiresAt));
+  (continuation
+   ? nowMs>=Date.parse(continuation.startsAt)&&nowMs<Date.parse(continuation.expiresAt)
+   : nowMs<Date.parse(manifest.review.expiresAt));
 }
 
 function parseTargetConfig(envBytes,caBytes){
