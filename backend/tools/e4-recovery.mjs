@@ -19,7 +19,7 @@ export function validateE4RecoveryRecord(record,{recordBytes,originalResultBytes
  need(instant(record.startedAt)&&instant(record.completedAt)&&Date.parse(record.startedAt)<=Date.parse(record.completedAt)&&Date.parse(record.completedAt)<=now,'RECOVERY_TIME');
  need(SHA64.test(record.beforeSha256)&&SHA64.test(record.afterSha256)&&text(record.rehearsalPassedRef)&&instant(record.recoveryObservedAt)&&Date.parse(record.recoveryObservedAt)<=now,'RECOVERY_STATE_BINDING');
  need(SHA40.test(record.recoverySourceRevision),'RECOVERY_SOURCE_TRANSITION');
- need(recordBytes&&digest(recordBytes)===digest(recordBytes),'RECOVERY_RECORD_BYTES_REQUIRED');
+ need(Buffer.isBuffer(recordBytes),'RECOVERY_RECORD_BYTES_REQUIRED');
  return {kind:'E4_COMMIT_RECOVERY',stage:'E4',sha256:digest(recordBytes),completedAt:record.completedAt,canAuthorizeE4Replay:false};
 }
 export function validateRecoveryPredecessor(bytes,options={}){const recordBytes=Buffer.from(bytes);return validateE4RecoveryRecord(parseStrictJson(recordBytes.toString('utf8')),{...options,recordBytes});}
