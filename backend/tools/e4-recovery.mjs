@@ -1,16 +1,59 @@
-// Offline E4 postcommit recovery validation and continuation package.
+// Offline E4 postcommit recovery validation, catalog-backed verification, and continuation package.
 import {createHash} from 'node:crypto';
 import {parseStrictJson,fixedKeys,canonical} from './strict-json.mjs';
+import {fingerprint,normalizeFunction} from './strict-manifest.mjs';
+import {normalizeSnapshot} from './h02-rehearsal.mjs';
+import {assertPolicy,policyQueryText} from './catalog-policy.mjs';
+import {samePolicy} from './evidence-phases.mjs';
 import {protectedBytes} from './test-operation-gates.mjs';
+
 const SHA64=/^[a-f0-9]{64}$/u, SHA40=/^[a-f0-9]{40}$/u, PROJECT='mvvrejbrsiqihxkgwmtd';
 export const recoveryFormat='wms-e4-commit-recovery/v1';
+export const recoveryAuthorizationFormat='wms-e4-recovery-authorization/v1';
 export const continuationFormat='wms-e4-continuation-authorization/v1';
-const text=s=>typeof s==='string'&&s.length>0&&!/[\x00-\x1f]/u.test(s);
-const instant=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u.test(s)&&Number.isFinite(Date.parse(s));
+export const sourceTransitionFormat='wms-source-transition/v1';
+export const freshAfterFormat='wms-e4-after-verification/v1';
+const ALLOWED_CONTINUATION_OPS=['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'];
+const MAX_VERIFICATION_AGE_MS=24*60*60*1000;
+
+const text=s=>typeof s==='string'&&s.trim().length>0&&!/[\x00-\x1f]/u.test(s);
+const instant=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/u.test(s)&&Number.isFinite(Date.parse(s))&&new Date(Date.parse(s)).toISOString().replace(/\.\d{3}Z$/u,'Z')===s;
 const digest=b=>createHash('sha256').update(b).digest('hex');
 const need=(v,c)=>{if(!v)throw Error(c);};
 const json=(b,c)=>{need(Buffer.isBuffer(b),c);try{return parseStrictJson(b.toString('utf8'));}catch{throw Error(c);}};
 const verified=(b,key,expected)=>{const v=json(b,`RECOVERY_${key}_JSON`);need(digest(b)===expected,`RECOVERY_${key}_DIGEST`);return v;};
+const sortEvents=x=>x.map(e=>({...e,tags:[...e.tags].sort()})).sort((a,b)=>a.name.localeCompare(b.name));
+
+function snapshotAsManifestFn(snap){
+ return normalizeFunction({
+  signature:snap.identity,
+  owner:snap.owner,
+  definition:snap.definition,
+  configuration:snap.config,
+  securityDefiner:snap.securityDefiner,
+  ...Object.fromEntries(['returnType','language','kind','volatility','parallel','leakproof','strict','returnsSet','cost','rows','support','rawAcl','acl'].map(k=>[k,snap[k]])),
+ });
+}
+
+function validateH02SnapshotBinding(artifact,manifest,packet,record){
+ const before=normalizeSnapshot(artifact.before);
+ const after=normalizeSnapshot(artifact.after);
+ need(digest(canonical(before))===record.beforeSha256&&digest(canonical(after))===record.afterSha256,'RECOVERY_SNAPSHOT_DIGEST');
+ need((before.identity==='rls_auto_enable()'||before.identity==='public.rls_auto_enable()')&&before.owner==='postgres','RECOVERY_SNAPSHOT_IDENTITY');
+ const removed=before.acl.filter(a=>a.grantee==='PUBLIC');
+ need(before.acl.length===5&&after.acl.length===4&&removed.length===1&&removed[0].grantor==='postgres'&&removed[0].privilege==='EXECUTE'&&removed[0].grantable===false,'RECOVERY_H02_ACL_DELTA');
+ need(digest(canonical(before.acl.filter(a=>a.grantee!=='PUBLIC')))===digest(canonical(after.acl)),'RECOVERY_H02_ACL_DELTA');
+ for(const k of Object.keys(before).filter(k=>!['acl','rawAcl','sharedDependencies'].includes(k))){
+  need(digest(canonical(before[k]))===digest(canonical(after[k])),'RECOVERY_H02_METADATA_DELTA');
+ }
+ const context=packet.lifecycle?.e1?.policy?.functions?.find(f=>f.identity==='public.rls_auto_enable()');
+ need(context,'RECOVERY_H02_CONTEXT_REQUIRED');
+ for(const [snap,fn] of [[before,manifest.h02?.before],[after,manifest.h02?.after]]){
+  need(fn&&canonical(snapshotAsManifestFn(snap))===canonical(fn),'RECOVERY_MANIFEST_SEMANTICS');
+  need(Array.isArray(manifest.events)&&canonical(sortEvents(snap.events))===canonical(sortEvents(manifest.events)),'RECOVERY_EVENT_SEMANTICS');
+  need(canonical(snap.dependencies)===canonical(context.dependencies)&&canonical(snap.sharedDependencies)===canonical(context.sharedDependencies),'RECOVERY_DEPENDENCY_SEMANTICS');
+ }
+}
 
 function validateRecord(record,files,{source,historicalSource=source,operator,now=Date.now()}={}){
  fixedKeys(record,['format','stage','status','source','project','actor','operator','approvalSha256','manifestSha256','artifactSha256','packetSha256','registerSha256','lifecycleSha256','originalResultSha256','reportedCompletionSha256','originalReceiptBytesAvailable','startedAt','completedAt','beforeSha256','afterSha256','rehearsalPassedRef','postcommitInspectionSha256','recoveryAuthorizationSha256','recoveryObservedAt','recoverySourceRevision']);
@@ -18,23 +61,48 @@ function validateRecord(record,files,{source,historicalSource=source,operator,no
  need(SHA40.test(record.source)&&record.source===historicalSource&&record.project===PROJECT&&record.actor==='postgres'&&record.operator===operator&&text(record.operator),'RECOVERY_IDENTITY');
  need(record.originalReceiptBytesAvailable===false&&SHA64.test(record.originalResultSha256)&&SHA64.test(record.reportedCompletionSha256),'RECOVERY_ORIGINAL_RECEIPT');
  need(instant(record.startedAt)&&instant(record.completedAt)&&Date.parse(record.startedAt)<=Date.parse(record.completedAt)&&Date.parse(record.completedAt)<=now,'RECOVERY_TIME');
- need(SHA64.test(record.beforeSha256)&&SHA64.test(record.afterSha256)&&text(record.rehearsalPassedRef)&&instant(record.recoveryObservedAt)&&Date.parse(record.recoveryObservedAt)<=now,'RECOVERY_STATE_BINDING');
- need(SHA40.test(record.recoverySourceRevision),'RECOVERY_SOURCE_TRANSITION');
+ need(SHA64.test(record.beforeSha256)&&SHA64.test(record.afterSha256)&&text(record.rehearsalPassedRef)&&instant(record.recoveryObservedAt)&&Date.parse(record.recoveryObservedAt)>=Date.parse(record.completedAt)&&Date.parse(record.recoveryObservedAt)<=now,'RECOVERY_STATE_BINDING');
+ need(SHA40.test(record.recoverySourceRevision)&&(!source||record.recoverySourceRevision===source),'RECOVERY_SOURCE_TRANSITION');
+
  const result=json(files.originalResultBytes,'RECOVERY_RESULT_JSON');
- need(digest(files.originalResultBytes)===record.originalResultSha256&&result.status==='COMMITTED_RECEIPT_WRITE_FAILED'&&result.committed===true&&result.unknownOutcome===false&&result.receiptWritten===false,'RECOVERY_RESULT_SEMANTICS');
+ need(digest(files.originalResultBytes)===record.originalResultSha256&&result.status==='COMMITTED_RECEIPT_WRITE_FAILED'&&result.stage==='E4'&&result.committed===true&&result.unknownOutcome===false&&result.receiptWritten===false,'RECOVERY_RESULT_SEMANTICS');
  need(result.completionSha256===record.reportedCompletionSha256&&result.startedAt===record.startedAt&&result.completedAt===record.completedAt&&result.beforeSha256===record.beforeSha256&&result.afterSha256===record.afterSha256,'RECOVERY_RESULT_BINDING');
+
  const approval=json(files.approvalBytes,'RECOVERY_APPROVAL_JSON');
  fixedKeys(approval,['version','stage','environment','project','source','manifestSha256','artifactSha256','actor','operator','approvedBy','approvalReference','startsAt','expiresAt','requirements']);
- need(approval.version===1&&approval.stage==='E4'&&approval.environment==='isolated-test'&&approval.project===PROJECT&&approval.source===historicalSource&&approval.actor===record.actor&&approval.operator===record.operator,'RECOVERY_APPROVAL_SEMANTICS');
+ need(approval.version===1&&approval.stage==='E4'&&approval.environment==='isolated-test'&&approval.project===PROJECT&&approval.source===historicalSource&&approval.manifestSha256===record.manifestSha256&&approval.artifactSha256===record.artifactSha256&&approval.actor===record.actor&&approval.operator===record.operator,'RECOVERY_APPROVAL_SEMANTICS');
  need(instant(approval.startsAt)&&instant(approval.expiresAt)&&Date.parse(approval.startsAt)<=Date.parse(record.startedAt)&&Date.parse(record.completedAt)<Date.parse(approval.expiresAt),'RECOVERY_HISTORICAL_AUTHORITY');
  need(digest(files.approvalBytes)===record.approvalSha256,'RECOVERY_APPROVAL_DIGEST');
- const manifest=verified(files.manifestBytes,'MANIFEST',record.manifestSha256),artifact=verified(files.artifactBytes,'ARTIFACT',record.artifactSha256),packet=verified(files.packetBytes,'PACKET',record.packetSha256),register=verified(files.registerBytes,'REGISTER',record.registerSha256),lifecycle=json(files.lifecycleBytes,'RECOVERY_LIFECYCLE_JSON'),inspection=verified(files.postcommitBytes,'POSTCOMMIT',record.postcommitInspectionSha256);
- need((manifest.target?.project===PROJECT||manifest.project===PROJECT)&&manifest.h02?.beforeSha256===record.beforeSha256&&manifest.h02?.afterSha256===record.afterSha256,'RECOVERY_MANIFEST_SEMANTICS');
- need(artifact.operation==='H02_REVOKE_PUBLIC_EXECUTE_COMMIT'&&artifact.project===PROJECT&&artifact.rehearsalPassedRef===record.rehearsalPassedRef&&artifact.before&&artifact.after,'RECOVERY_ARTIFACT_SEMANTICS');
- const capture=packet.captures?.find(c=>c.stage==='E1.7.4'),captureRaw=capture?.text?json(Buffer.from(capture.text),'RECOVERY_CAPTURE_JSON'):capture?.raw;
+
+ const manifest=verified(files.manifestBytes,'MANIFEST',record.manifestSha256);
+ const artifact=verified(files.artifactBytes,'ARTIFACT',record.artifactSha256);
+ const packet=verified(files.packetBytes,'PACKET',record.packetSha256);
+ const inspection=verified(files.postcommitBytes,'POSTCOMMIT',record.postcommitInspectionSha256);
+ const recoveryAuth=verified(files.recoveryAuthorizationBytes,'AUTHORIZATION',record.recoveryAuthorizationSha256);
+
+ need((manifest.target?.project===PROJECT||manifest.project===PROJECT),'RECOVERY_MANIFEST_SEMANTICS');
+ need(artifact.version===1&&artifact.operation==='H02_REVOKE_PUBLIC_EXECUTE_COMMIT'&&artifact.project===PROJECT&&artifact.manifestCanonicalSha256===fingerprint(manifest)&&artifact.rehearsalPassedRef===record.rehearsalPassedRef&&artifact.before&&artifact.after,'RECOVERY_ARTIFACT_SEMANTICS');
+ validateH02SnapshotBinding(artifact,manifest,packet,record);
+
+ const capture=packet.captures?.find(c=>c.stage==='E1.7.4');
+ const captureRaw=capture?.text?json(Buffer.from(capture.text),'RECOVERY_CAPTURE_JSON'):capture?.raw;
  need((packet.project===PROJECT||captureRaw?.target?.project===PROJECT)&&packet.lifecycle?.e4After?.policy,'RECOVERY_PACKET_SEMANTICS');
- need(register.manifestSha256===record.manifestSha256&&register.lifecycleSha256===record.lifecycleSha256&&(!lifecycle.planSha256||lifecycle.planSha256===record.lifecycleSha256)&&lifecycle.e4After?.policy,'RECOVERY_REGISTER_SEMANTICS');
- need(inspection.status==='OBSERVED_NOT_APPROVED'&&inspection.mutations==='NONE'&&inspection.target?.project===PROJECT,'RECOVERY_INSPECTION_SEMANTICS');
+
+ const register=files.registerBytes?json(files.registerBytes,'RECOVERY_REGISTER_JSON'):packet.register;
+ const lifecycle=files.lifecycleBytes?json(files.lifecycleBytes,'RECOVERY_LIFECYCLE_JSON'):packet.lifecycle;
+ need(register&&lifecycle,'RECOVERY_REGISTER_SEMANTICS');
+ if(files.registerBytes){
+  need(digest(files.registerBytes)===record.registerSha256||fingerprint(register)===record.registerSha256,'RECOVERY_REGISTER_DIGEST');
+ } else {
+  need(fingerprint(register)===record.registerSha256&&packet.registerSha256===record.registerSha256,'RECOVERY_REGISTER_DIGEST');
+ }
+ need(register.manifestSha256===fingerprint(manifest)&&register.lifecycleSha256===record.lifecycleSha256&&lifecycle.planSha256===record.lifecycleSha256&&lifecycle.e4After?.policy,'RECOVERY_REGISTER_SEMANTICS');
+
+ need((inspection.status==='OBSERVED_NOT_APPROVED'||inspection.status==='PASS')&&inspection.mutations==='NONE'&&inspection.target?.project===PROJECT,'RECOVERY_INSPECTION_SEMANTICS');
+ if(inspection.afterSha256!==undefined)need(inspection.afterSha256===record.afterSha256,'RECOVERY_INSPECTION_AFTER_BINDING');
+
+ fixedKeys(recoveryAuth,['format','project','historicalSource','recoverySourceRevision','originalResultSha256','reportedCompletionSha256','approvedBy','approvalReference']);
+ need(recoveryAuth.format===recoveryAuthorizationFormat&&recoveryAuth.project===PROJECT&&recoveryAuth.historicalSource===historicalSource&&recoveryAuth.recoverySourceRevision===record.recoverySourceRevision&&recoveryAuth.originalResultSha256===record.originalResultSha256&&recoveryAuth.reportedCompletionSha256===record.reportedCompletionSha256&&text(recoveryAuth.approvedBy)&&text(recoveryAuth.approvalReference),'RECOVERY_AUTHORIZATION_SEMANTICS');
  return record;
 }
 
@@ -44,33 +112,88 @@ export function validateRecoveryPredecessor(bytes,options={}){
  validateRecord(record,options,{source:options.source,historicalSource:options.historicalSource??record.source,operator:options.operator,now:options.now});
  return {kind:'E4_COMMIT_RECOVERY',stage:'E4',sha256:digest(recordBytes),completedAt:record.completedAt,canAuthorizeE4Replay:false,record};
 }
+
 export function validateE4RecoveryRecord(record,options={}){
  need(Buffer.isBuffer(options.recordBytes),'RECOVERY_RECORD_BYTES_REQUIRED');
  need(canonical(json(options.recordBytes,'RECOVERY_RECORD_JSON'))===canonical(record),'RECOVERY_PARSED_RECORD_MISMATCH');
  return validateRecoveryPredecessor(options.recordBytes,options);
 }
 
+const REQUIRED_PACKAGE_KEYS=['record','originalResult','approval','manifest','artifact','packet','postcommit','recoveryAuthorization','sourceTransition','continuationAuthorization','freshAfterVerification'];
+const OPTIONAL_PACKAGE_KEYS=['register','lifecycle'];
+
 export async function loadProtectedRecoveryContext(spec,{root,read=protectedBytes}={}){
+ need(spec&&typeof spec==='object'&&!Array.isArray(spec),'RECOVERY_PACKAGE_SPEC');
+ fixedKeys(spec,[...REQUIRED_PACKAGE_KEYS,...OPTIONAL_PACKAGE_KEYS.filter(k=>Object.hasOwn(spec,k))]);
  const out={};
- for(const key of ['record','originalResult','approval','manifest','artifact','packet','register','lifecycle','postcommit','recoveryAuthorization','sourceTransition','continuationAuthorization']){
-  const item=spec[key];if(!item)continue;const bytes=await read(item.path,root);need(digest(bytes)===item.sha256,`RECOVERY_${key.toUpperCase()}_PATH_DIGEST`);out[`${key}Bytes`]=bytes;
+ for(const key of [...REQUIRED_PACKAGE_KEYS,...OPTIONAL_PACKAGE_KEYS]){
+  const item=spec[key];
+  if(!item)continue;
+  fixedKeys(item,['path','sha256']);
+  need(text(item.path)&&SHA64.test(item.sha256),`RECOVERY_${key.toUpperCase()}_SPEC`);
+  const bytes=await read(item.path,root);
+  need(digest(bytes)===item.sha256,`RECOVERY_${key.toUpperCase()}_PATH_DIGEST`);
+  out[`${key}Bytes`]=bytes;
  }
- for(const key of ['record','originalResult','approval','manifest','artifact','packet','register','lifecycle','postcommit','recoveryAuthorization','sourceTransition','continuationAuthorization'])need(out[`${key}Bytes`],`RECOVERY_CONTEXT_${key.toUpperCase()}`);
+ for(const key of REQUIRED_PACKAGE_KEYS)need(out[`${key}Bytes`],`RECOVERY_CONTEXT_${key.toUpperCase()}`);
  return out;
 }
+
 export function validateContinuationAuthorization(bytes,{recovery,fromSource,toSource,target,operator,now=Date.now()}={}){
- const auth=json(Buffer.from(bytes),'CONTINUATION_AUTH_JSON');fixedKeys(auth,['format','project','purpose','recoverySha256','historicalSource','continuationSource','target','operator','startsAt','expiresAt','allowedOperations','reviewer','approvalReference']);
+ const auth=json(Buffer.from(bytes),'CONTINUATION_AUTH_JSON');
+ fixedKeys(auth,['format','project','purpose','recoverySha256','historicalSource','continuationSource','target','operator','startsAt','expiresAt','allowedOperations','reviewer','approvalReference']);
  need(auth.format===continuationFormat&&auth.project===PROJECT&&auth.purpose==='POST_E4_CONTINUATION','CONTINUATION_SHAPE');
  need(auth.recoverySha256===recovery.sha256&&auth.historicalSource===fromSource&&auth.continuationSource===toSource&&auth.operator===operator,'CONTINUATION_BINDING');
- need(auth.target?.project===target.project&&auth.target?.host===target.host&&auth.target?.tlsAuthorized===true,'CONTINUATION_TARGET');
- need(Array.isArray(auth.allowedOperations)&&canonical(auth.allowedOperations)===canonical(['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY']),'CONTINUATION_OPERATIONS');
- need(instant(auth.startsAt)&&instant(auth.expiresAt)&&Date.parse(auth.startsAt)<=now&&now<Date.parse(auth.expiresAt),'CONTINUATION_WINDOW');need(text(auth.reviewer)&&text(auth.approvalReference),'CONTINUATION_REVIEW');return auth;
+ need(auth.target&&canonical(auth.target)===canonical(target)&&(auth.target.tlsAuthorized===true||auth.target.tlsPolicy==='verify-full'),'CONTINUATION_TARGET');
+ need(Array.isArray(auth.allowedOperations)&&canonical(auth.allowedOperations)===canonical(ALLOWED_CONTINUATION_OPS),'CONTINUATION_OPERATIONS');
+ need(instant(auth.startsAt)&&instant(auth.expiresAt)&&Date.parse(auth.startsAt)<=now&&now<Date.parse(auth.expiresAt),'CONTINUATION_WINDOW');
+ need(text(auth.reviewer)&&text(auth.approvalReference),'CONTINUATION_REVIEW');
+ return auth;
 }
-export function validateSourceTransition(bytes,{recovery,authorization,fromSource,toSource}={}){
- const t=json(Buffer.from(bytes),'SOURCE_TRANSITION_JSON');fixedKeys(t,['format','recoverySha256','authorizationSha256','fromSource','toSource','artifacts']);
- need(t.format==='wms-source-transition/v1'&&t.recoverySha256===recovery.sha256&&t.authorizationSha256===digest(authorization)&&t.fromSource===fromSource&&t.toSource===toSource,'SOURCE_TRANSITION_BINDING');need(Array.isArray(t.artifacts)&&t.artifacts.length===3&&t.artifacts.every(a=>a.source===toSource&&SHA64.test(a.sha256)),'SOURCE_TRANSITION_ARTIFACTS');return t;
+
+export function validateSourceTransition(bytes,{recovery,authorization,fromSource,toSource,stage=null,stageArtifactBytes=null}={}){
+ const t=json(Buffer.from(bytes),'SOURCE_TRANSITION_JSON');
+ fixedKeys(t,['format','recoverySha256','authorizationSha256','fromSource','toSource','artifacts']);
+ need(Buffer.isBuffer(authorization),'SOURCE_TRANSITION_AUTH_BYTES');
+ need(t.format===sourceTransitionFormat&&t.recoverySha256===recovery.sha256&&t.authorizationSha256===digest(authorization)&&t.fromSource===fromSource&&t.toSource===toSource,'SOURCE_TRANSITION_BINDING');
+ need(Array.isArray(t.artifacts)&&t.artifacts.length===3,'SOURCE_TRANSITION_ARTIFACTS');
+ const seen=new Set();
+ for(const a of t.artifacts){
+  fixedKeys(a,['stage','source','sha256']);
+  need(['E5','E6','E7'].includes(a.stage)&&!seen.has(a.stage)&&a.source===toSource&&SHA64.test(a.sha256),'SOURCE_TRANSITION_ARTIFACTS');
+  seen.add(a.stage);
+ }
+ if(stage){
+  need(Buffer.isBuffer(stageArtifactBytes),'SOURCE_TRANSITION_STAGE_ARTIFACT');
+  const entry=t.artifacts.find(a=>a.stage===stage);
+  need(entry&&entry.sha256===digest(stageArtifactBytes),'SOURCE_TRANSITION_STAGE_DIGEST');
+ }
+ return t;
 }
-export function validateFreshAfterVerification(bytes,{record,continuation,source,target,now=Date.now()}={}){
- const v=json(Buffer.from(bytes),'FRESH_AFTER_JSON');need(v.format==='wms-e4-after-verification/v1'&&v.status==='PASS'&&v.mutations==='NONE','FRESH_AFTER_STATUS');need(v.recoverySha256===record.sha256&&v.authorizationSha256===digest(Buffer.from(JSON.stringify(continuation)))&&v.source===source,'FRESH_AFTER_BINDING');need(v.target?.project===target.project&&v.target?.tlsAuthorized===true&&v.target?.host===target.host,'FRESH_AFTER_TARGET');need(v.publicExecute===false&&v.explicitGrantsPreserved===true&&v.functionUnchanged===true&&v.eventBindingsUnchanged===true&&v.dependenciesUnchanged===true&&v.samePolicy===true&&v.assertPolicyE5===true,'FRESH_AFTER_POLICY');need(instant(v.observedAt)&&Date.parse(v.observedAt)<=now,'FRESH_AFTER_TIME');return v;
+
+export function validateFreshAfterVerification(bytes,{record,authorizationBytes,manifest,packet,source,target,now=Date.now(),maxAgeMs=MAX_VERIFICATION_AGE_MS}={}){
+ const v=json(Buffer.from(bytes),'FRESH_AFTER_JSON');
+ fixedKeys(v,['format','status','mutations','source','recoverySha256','authorizationSha256','target','identity','observedAt','snapshot','catalogPolicy']);
+ need(v.format===freshAfterFormat&&v.status==='PASS'&&v.mutations==='NONE','FRESH_AFTER_STATUS');
+ need(Buffer.isBuffer(authorizationBytes),'FRESH_AFTER_AUTH_BYTES');
+ need(v.recoverySha256===record.sha256&&v.authorizationSha256===digest(authorizationBytes)&&v.source===source,'FRESH_AFTER_BINDING');
+ need(v.target&&canonical(v.target)===canonical(target)&&(v.target.tlsAuthorized===true||v.target.tlsPolicy==='verify-full'),'FRESH_AFTER_TARGET');
+ need(v.identity&&v.identity.current_user==='postgres'&&v.identity.session_user==='postgres'&&v.identity.database==='postgres'&&v.identity.version_num==='170012'&&v.identity.read_only==='on'&&v.identity.recovery===false,'FRESH_AFTER_IDENTITY');
+ need(instant(v.observedAt)&&Date.parse(v.observedAt)>=Date.parse(record.completedAt)&&Date.parse(v.observedAt)<=now&&now-Date.parse(v.observedAt)<=maxAgeMs,'FRESH_AFTER_TIME');
+ const snap=normalizeSnapshot(v.snapshot);
+ need(digest(canonical(snap))===record.record.afterSha256,'FRESH_AFTER_SNAPSHOT_MISMATCH');
+ need(packet?.lifecycle?.e4After?.policy&&samePolicy(v.catalogPolicy,packet.lifecycle.e4After.policy),'FRESH_AFTER_POLICY_MISMATCH');
+ const policyName=manifest?.policies?.h04==='B_LOCAL_CANDIDATE'?'B':'A';
+ assertPolicy(v.catalogPolicy,policyName,{phase:'E5'});
+ return v;
 }
-export function makeContinuationArtifacts({source,operator,authorizationSha256,recoverySha256,querySha256}){return ['E5','E6','E7'].map(stage=>({format:'wms-phase-operation/v1',stage,project:PROJECT,source,actor:'postgres',operator,queryVersion:'catalog-policy/v1',querySha256,authorizationSha256,recoverySha256}));}
+
+export function makeContinuationArtifacts({source,operator,bootstrapPlan,e6ReceiptSha256,e6SqlSha256,e6PostcleanupSha256}){
+ const e5QuerySha=digest(Buffer.from(policyQueryText([]),'utf8'));
+ const e67QuerySha=digest(Buffer.from(policyQueryText([bootstrapPlan.owner,bootstrapPlan.deployer]),'utf8'));
+ return {
+  E5:{format:'wms-phase-operation/v1',stage:'E5',project:PROJECT,source,actor:'postgres',operator,queryVersion:'catalog-policy/v1',querySha256:e5QuerySha},
+  E6:{format:'wms-phase-operation/v1',stage:'E6',project:PROJECT,source,actor:'postgres',operator,queryVersion:'catalog-policy/v1',querySha256:e67QuerySha,receiptSha256:e6ReceiptSha256,sqlSha256:e6SqlSha256,postcleanupSha256:e6PostcleanupSha256},
+  E7:{format:'wms-phase-operation/v1',stage:'E7',project:PROJECT,source,actor:'postgres',operator,queryVersion:'catalog-policy/v1',querySha256:e67QuerySha},
+ };
+}

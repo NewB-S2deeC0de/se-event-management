@@ -25,7 +25,12 @@ export function checkOperationRecord(record,{stage,source,manifestBytes,artifact
  const manifest=parseStrictJson(manifestBytes.toString('utf8'));
  const continuationOperation={E5:'E5_OBSERVE',E6:'E6_INSTALL',E7:'E7_OBSERVE'}[stage];
  const expiredHistorical=Date.parse(manifest.review?.expiresAt)<=now;
- if(manifest.status!=='LOCAL_CANDIDATE_PENDING_REVIEW'||manifest.review?.externalApprovalRequired!==true||(expiredHistorical&&!(continuationAuthorization?.purpose==='POST_E4_CONTINUATION'&&continuationAuthorization.allowedOperations?.includes(continuationOperation))))fail();
+ const continuationActive=continuationAuthorization?.purpose==='POST_E4_CONTINUATION'
+  &&continuationAuthorization.continuationSource===source
+  &&continuationAuthorization.allowedOperations?.includes(continuationOperation)
+  &&instant(continuationAuthorization.startsAt)&&instant(continuationAuthorization.expiresAt)
+  &&Date.parse(continuationAuthorization.startsAt)<=now&&now<Date.parse(continuationAuthorization.expiresAt);
+ if(manifest.status!=='LOCAL_CANDIDATE_PENDING_REVIEW'||manifest.review?.externalApprovalRequired!==true||(expiredHistorical&&!continuationActive))fail();
  // This is a readiness report only. Full manifest validation is independently required.
  return {status:'EXTERNAL_RECORDS_MATCH_ONLY',stage,source,manifestSha256:record.manifestSha256,artifactSha256:record.artifactSha256,execution:'NOT_RUN',authority:'EXTERNALLY_ATTESTED_NOT_VERIFIED',next:'Validate strict manifest; verify actual actor authority, before-state and rollback; execute only reviewed operation.'};
 }

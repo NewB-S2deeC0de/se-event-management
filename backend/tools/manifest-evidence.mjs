@@ -7,32 +7,40 @@ import {snapshotFunction} from './h02-rehearsal.mjs';
 import {makeLifecycle,validateLifecycle,samePolicy} from './evidence-phases.mjs';
 import {validateCoverage,manifestDependencies} from './semantic-coverage.mjs';
 import {protectedBytes,checkPhaseCompletion} from './test-operation-gates.mjs';
-import {validateRecoveryPredecessor} from './e4-recovery.mjs';
+import {loadProtectedRecoveryContext,recoveryFormat,validateContinuationAuthorization,validateFreshAfterVerification,validateRecoveryPredecessor,validateSourceTransition} from './e4-recovery.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 const protectedPhaseContexts=new WeakMap();
-export async function loadProtectedPhaseContext(packet,path,{root}={}){
- const index=parseStrictJson((await protectedBytes(path,root)).toString('utf8'));
+export async function loadProtectedPhaseContext(packet,path,{root,read=protectedBytes}={}){
+ const index=parseStrictJson((await read(path,root)).toString('utf8'));
  const contexts={};
  for(const [phase,entry] of Object.entries(index)){
   const context={...entry};
   if(root===undefined){const revision=execFileSync('git',['-C',fileURLToPath(new URL('../../',import.meta.url)),'rev-parse','HEAD'],{encoding:'utf8'}).trim();need(context.source===revision,'PHASE_CANDIDATE_SOURCE');}
   for(const key of ['approval','completion','manifest','artifact','query']){
-   const bytes=await protectedBytes(entry[key+'Path'],root);
+   const bytes=await read(entry[key+'Path'],root);
    need(digest(bytes)===entry[key+'Sha256'],'PROTECTED_PHASE_DIGEST');
    context[key==='approval'?'approvalBytes':key==='completion'?'completionBytes':key+'Bytes']=bytes;
   }
   if(entry.predecessorPath){
-   const bytes=await protectedBytes(entry.predecessorPath,root);
+   const bytes=await read(entry.predecessorPath,root);
    need(digest(bytes)===entry.predecessorSha256,'PROTECTED_PREDECESSOR_DIGEST');
+   context.predecessorBytes=bytes;
    context.predecessor={...parseStrictJson(bytes.toString('utf8')),sha256:digest(bytes)};
+  }
+  if(entry.recoveryPackagePath){
+   const pkgBytes=await read(entry.recoveryPackagePath,root);
+   need(digest(pkgBytes)===entry.recoveryPackageSha256,'PROTECTED_RECOVERY_PACKAGE_DIGEST');
+   const spec=parseStrictJson(pkgBytes.toString('utf8'));
+   context.recoveryFiles=await loadProtectedRecoveryContext(spec,{root,read});
   }
   contexts[phase]=context;
  }
  protectedPhaseContexts.set(packet,contexts);
 }
-export function verifyProtectedPhaseObservations(manifest,packet,phaseReceipts=captureReceipts(packet.phaseCaptures)){
- const contexts=protectedPhaseContexts.get(packet);let predecessor=null;
+export function verifyProtectedPhaseObservations(manifest,packet,phaseReceipts=captureReceipts(packet.phaseCaptures),{now=Date.now()}={}){
+ const contexts=protectedPhaseContexts.get(packet);let predecessor=null;let activeContinuation=null;
+ const rtTarget=Array.isArray(packet?.captures)?parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4')?.text??'{}')?.target:undefined;
  for(const capture of phaseReceipts){
   const context=contexts?.[capture.stage];need(context,'PROTECTED_PHASE_CONTEXT_REQUIRED');
   need(fingerprint(parseStrictJson(context.manifestBytes.toString('utf8')))===fingerprint(manifest),'PHASE_MANIFEST_BINDING');
@@ -40,15 +48,26 @@ export function verifyProtectedPhaseObservations(manifest,packet,phaseReceipts=c
   need(context.queryBytes.toString('utf8')===policyQueryText(capture.raw.catalogPolicy.actors),'PHASE_QUERY_SOURCE');
   if(!predecessor){
    predecessor=context.predecessor;
-   if(predecessor?.format==='wms-e4-commit-recovery/v1'){
-    const recovery=validateRecoveryPredecessor(Buffer.from(JSON.stringify(predecessor)),{source:context.source,operator:context.operator,originalResultBytes:context.originalResultBytes??context.completionBytes,approvalBytes:context.approvalBytes,manifestBytes:context.manifestBytes,artifactBytes:context.artifactBytes,packetBytes:context.packetBytes,postcommitBytes:context.packetBytes,recoveryAuthorizationBytes:context.approvalBytes,now:Date.now()});
-    predecessor={...recovery,sha256:digest(Buffer.from(JSON.stringify(predecessor))),completedAt:recovery.completedAt};
+   if(predecessor?.format===recoveryFormat){
+    need(Buffer.isBuffer(context.predecessorBytes)&&context.recoveryFiles,'PROTECTED_RECOVERY_PACKAGE_REQUIRED');
+    need(digest(context.predecessorBytes)===digest(context.recoveryFiles.recordBytes),'PROTECTED_RECOVERY_RECORD_MISMATCH');
+    need(digest(context.manifestBytes)===digest(context.recoveryFiles.manifestBytes),'PROTECTED_RECOVERY_MANIFEST_MISMATCH');
+    const histSource=parseStrictJson(context.predecessorBytes.toString('utf8')).source;
+    const recovery=validateRecoveryPredecessor(context.predecessorBytes,{...context.recoveryFiles,source:context.source,historicalSource:histSource,operator:context.operator,now});
+    const continuation=validateContinuationAuthorization(context.recoveryFiles.continuationAuthorizationBytes,{recovery,fromSource:histSource,toSource:context.source,target:rtTarget,operator:context.operator,now});
+    validateSourceTransition(context.recoveryFiles.sourceTransitionBytes,{recovery,authorization:context.recoveryFiles.continuationAuthorizationBytes,fromSource:histSource,toSource:context.source,stage,stageArtifactBytes:context.artifactBytes});
+    validateFreshAfterVerification(context.recoveryFiles.freshAfterVerificationBytes,{record:recovery,authorizationBytes:context.recoveryFiles.continuationAuthorizationBytes,manifest,packet,source:context.source,target:rtTarget,now});
+    activeContinuation={authorization:continuation,recovery,files:context.recoveryFiles,fromSource:histSource,toSource:context.source};
+    predecessor={sha256:recovery.sha256,completedAt:recovery.completedAt};
    } else need(predecessor?.kind==='OPERATION_COMPLETION'&&predecessor.stage==='E4'&&predecessor.outcome==='SUCCEEDED'&&predecessor.source===context.source&&predecessor.manifestSha256===digest(context.manifestBytes),'E4_COMPLETION_REQUIRED');
+  } else if(activeContinuation){
+   need(context.source===activeContinuation.toSource&&digest(context.manifestBytes)===digest(activeContinuation.files.manifestBytes),'PROTECTED_RECOVERY_CHAIN_BINDING');
+   validateSourceTransition(activeContinuation.files.sourceTransitionBytes,{recovery:activeContinuation.recovery,authorization:activeContinuation.files.continuationAuthorizationBytes,fromSource:activeContinuation.fromSource,toSource:activeContinuation.toSource,stage,stageArtifactBytes:context.artifactBytes});
   }
-  const result=checkPhaseCompletion(capture.raw,{...context,stage,previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,now:Date.now()});
+  const result=checkPhaseCompletion(capture.raw,{...context,stage,previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,continuationAuthorization:activeContinuation?.authorization??null,now});
   predecessor={sha256:result.completionSha256,completedAt:result.completedAt};
  }
- return {status:'PROTECTED_RECORDS_VERIFIED',releaseAuthorized:false};
+ return {status:'PROTECTED_RECORDS_VERIFIED',releaseAuthorized:false,recoveryMode:Boolean(activeContinuation)};
 }
 export const baselineSource=evidenceRevision;
 export const contextSections=['schemas','callers','roles','memberships','defaultPrivileges','effectivePrivileges','dependencies','sharedDependencies','storedOidPaths','dynamicPaths'];
@@ -88,7 +107,7 @@ export function evidenceEligibility(manifest,p={}, {purpose='REVIEW',now=Date.no
  const {register,registerSha256,captures,context,prePolicy,postPolicy,scopeRecordBytes,scopeRecordSha256,collectorBytes,supportSources,extractorBytes,lifecycle,phaseCaptures}=p;
  need(Object.hasOwn(p,'prePolicy')&&Object.hasOwn(p,'postPolicy'),'PACKET_POLICY_FIELDS');
  need(register&&fingerprint(register)===registerSha256,'EXTERNAL_REGISTER_DIGEST');
- fixedKeys(register,['provenance','baselineSource','manifestSha256','extractorVersion','extractorSha256','contextSha256','postContextSha256','scopeRecordSha256','catalogQuerySha256','captures','coverage','privateReview','expiresAt','lifecycleSha256','phaseCaptures']);const continuationEligible=continuationAuthorization?.purpose==='POST_E4_CONTINUATION'&&continuationAuthorization.allowedOperations?.includes('E5_OBSERVE');need(['SYNTHETIC_LOCAL','AUTHORIZED_CAPTURE'].includes(register.provenance)&&Number.isFinite(Date.parse(register.expiresAt))&&(Date.parse(register.expiresAt)>Date.now()||continuationEligible),'REGISTER_PROVENANCE_EXPIRY');
+ fixedKeys(register,['provenance','baselineSource','manifestSha256','extractorVersion','extractorSha256','contextSha256','postContextSha256','scopeRecordSha256','catalogQuerySha256','captures','coverage','privateReview','expiresAt','lifecycleSha256','phaseCaptures']);const clockNow=register.provenance==='SYNTHETIC_LOCAL'?now:Date.now();const continuationEligible=continuationAuthorization?.purpose==='POST_E4_CONTINUATION'&&Array.isArray(continuationAuthorization.allowedOperations)&&continuationAuthorization.allowedOperations.some(op=>['E5_OBSERVE','E6_INSTALL','E7_OBSERVE','FINAL_VERIFY'].includes(op))&&Number.isFinite(Date.parse(continuationAuthorization.startsAt))&&Number.isFinite(Date.parse(continuationAuthorization.expiresAt))&&Date.parse(continuationAuthorization.startsAt)<=clockNow&&clockNow<Date.parse(continuationAuthorization.expiresAt);need(['SYNTHETIC_LOCAL','AUTHORIZED_CAPTURE'].includes(register.provenance)&&Number.isFinite(Date.parse(register.expiresAt))&&(Date.parse(register.expiresAt)>clockNow||continuationEligible),'REGISTER_PROVENANCE_EXPIRY');
  need(register.manifestSha256===fingerprint(m)&&m.baselineSource===baselineSource&&register.baselineSource===baselineSource,'SOURCE_MANIFEST_BINDING');
  need(register.extractorVersion===m.extractor.version&&digest(extractorBytes)===m.extractor.sha256&&register.extractorSha256===m.extractor.sha256,'EXTRACTOR_SOURCE');
  const historicalRealtime=parseStrictJson(captures.find(c=>c.stage==='E1.7.4')?.text??'{}');
