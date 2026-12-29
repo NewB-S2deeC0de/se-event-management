@@ -273,6 +273,7 @@ export async function runHostedPhaseExecutor(args,{
  nodeVersion=process.versions.node,
  env=process.env,
  localFixture=false,
+ recoveryContext=null,
 }={}){
  let client;
  const mode=args[0];
@@ -424,7 +425,7 @@ export async function runHostedPhaseExecutor(args,{
    validatePhaseArtifact(artifact,{stage:'E5',source,actor:approval.actor,operator:approval.operator,queryBytes});
    const e4Comp=parseStrictJson(e4CompBytes.toString('utf8'));
    const predecessor=e4Comp.format==='wms-e4-commit-recovery/v1'
-    ? validateRecoveryPredecessor(e4CompBytes,{originalResultBytes:e4CompBytes,approvalBytes,manifestBytes,artifactBytes,packetBytes,postcommitBytes:packetBytes,recoveryAuthorizationBytes:approvalBytes,source,operator:approval.operator,now})
+    ? (recoveryContext?validateRecoveryPredecessor(e4CompBytes,{...recoveryContext,source,operator:approval.operator,now}):fail('RECOVERY_CONTEXT_REQUIRED'))
     : validateE4Completion(e4CompBytes,e4Comp,{source,manifestBytes});
    const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E5_EVIDENCE_INELIGIBLE');

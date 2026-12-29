@@ -12,10 +12,10 @@ const need=(v,c)=>{if(!v)throw Error(c);};
 const json=(b,c)=>{need(Buffer.isBuffer(b),c);try{return parseStrictJson(b.toString('utf8'));}catch{throw Error(c);}};
 const verified=(b,key,expected)=>{const v=json(b,`RECOVERY_${key}_JSON`);need(digest(b)===expected,`RECOVERY_${key}_DIGEST`);return v;};
 
-function validateRecord(record,files,{source,operator,now=Date.now()}={}){
+function validateRecord(record,files,{source,historicalSource=source,operator,now=Date.now()}={}){
  fixedKeys(record,['format','stage','status','source','project','actor','operator','approvalSha256','manifestSha256','artifactSha256','packetSha256','registerSha256','lifecycleSha256','originalResultSha256','reportedCompletionSha256','originalReceiptBytesAvailable','startedAt','completedAt','beforeSha256','afterSha256','rehearsalPassedRef','postcommitInspectionSha256','recoveryAuthorizationSha256','recoveryObservedAt','recoverySourceRevision']);
  need(record.format===recoveryFormat&&record.stage==='E4'&&record.status==='COMMITTED_RECEIPT_UNRECOVERABLE','RECOVERY_SHAPE');
- need(SHA40.test(record.source)&&record.source===source&&record.project===PROJECT&&record.actor==='postgres'&&record.operator===operator&&text(record.operator),'RECOVERY_IDENTITY');
+ need(SHA40.test(record.source)&&record.source===historicalSource&&record.project===PROJECT&&record.actor==='postgres'&&record.operator===operator&&text(record.operator),'RECOVERY_IDENTITY');
  need(record.originalReceiptBytesAvailable===false&&SHA64.test(record.originalResultSha256)&&SHA64.test(record.reportedCompletionSha256),'RECOVERY_ORIGINAL_RECEIPT');
  need(instant(record.startedAt)&&instant(record.completedAt)&&Date.parse(record.startedAt)<=Date.parse(record.completedAt)&&Date.parse(record.completedAt)<=now,'RECOVERY_TIME');
  need(SHA64.test(record.beforeSha256)&&SHA64.test(record.afterSha256)&&text(record.rehearsalPassedRef)&&instant(record.recoveryObservedAt)&&Date.parse(record.recoveryObservedAt)<=now,'RECOVERY_STATE_BINDING');
@@ -28,11 +28,12 @@ function validateRecord(record,files,{source,operator,now=Date.now()}={}){
  need(approval.version===1&&approval.stage==='E4'&&approval.environment==='isolated-test'&&approval.project===PROJECT&&approval.source===source&&approval.actor===record.actor&&approval.operator===record.operator,'RECOVERY_APPROVAL_SEMANTICS');
  need(instant(approval.startsAt)&&instant(approval.expiresAt)&&Date.parse(approval.startsAt)<=Date.parse(record.startedAt)&&Date.parse(record.completedAt)<Date.parse(approval.expiresAt),'RECOVERY_HISTORICAL_AUTHORITY');
  need(digest(files.approvalBytes)===record.approvalSha256,'RECOVERY_APPROVAL_DIGEST');
- const manifest=verified(files.manifestBytes,'MANIFEST',record.manifestSha256),artifact=verified(files.artifactBytes,'ARTIFACT',record.artifactSha256),packet=verified(files.packetBytes,'PACKET',record.packetSha256),register=verified(files.registerBytes,'REGISTER',record.registerSha256),lifecycle=verified(files.lifecycleBytes,'LIFECYCLE',record.lifecycleSha256),inspection=verified(files.postcommitBytes,'POSTCOMMIT',record.postcommitInspectionSha256);
- need(manifest.project===PROJECT&&manifest.h02?.beforeSha256===record.beforeSha256&&manifest.h02?.afterSha256===record.afterSha256,'RECOVERY_MANIFEST_SEMANTICS');
- need(artifact.operation==='H02_REVOKE_PUBLIC_EXECUTE_COMMIT'&&artifact.project===PROJECT&&artifact.rehearsalPassedRef===record.rehearsalPassedRef,'RECOVERY_ARTIFACT_SEMANTICS');
- need(packet.project===PROJECT&&packet.lifecycle?.e4After?.policy,'RECOVERY_PACKET_SEMANTICS');
- need(register.manifestSha256===record.manifestSha256&&register.lifecycleSha256===record.lifecycleSha256&&lifecycle.e4After?.policy,'RECOVERY_REGISTER_SEMANTICS');
+ const manifest=verified(files.manifestBytes,'MANIFEST',record.manifestSha256),artifact=verified(files.artifactBytes,'ARTIFACT',record.artifactSha256),packet=verified(files.packetBytes,'PACKET',record.packetSha256),register=verified(files.registerBytes,'REGISTER',record.registerSha256),lifecycle=json(files.lifecycleBytes,'RECOVERY_LIFECYCLE_JSON'),inspection=verified(files.postcommitBytes,'POSTCOMMIT',record.postcommitInspectionSha256);
+ need((manifest.target?.project===PROJECT||manifest.project===PROJECT)&&manifest.h02?.beforeSha256===record.beforeSha256&&manifest.h02?.afterSha256===record.afterSha256,'RECOVERY_MANIFEST_SEMANTICS');
+ need(artifact.operation==='H02_REVOKE_PUBLIC_EXECUTE_COMMIT'&&artifact.project===PROJECT&&artifact.rehearsalPassedRef===record.rehearsalPassedRef&&artifact.before&&artifact.after,'RECOVERY_ARTIFACT_SEMANTICS');
+ const capture=packet.captures?.find(c=>c.stage==='E1.7.4'),captureRaw=capture?.text?json(Buffer.from(capture.text),'RECOVERY_CAPTURE_JSON'):capture?.raw;
+ need((packet.project===PROJECT||captureRaw?.target?.project===PROJECT)&&packet.lifecycle?.e4After?.policy,'RECOVERY_PACKET_SEMANTICS');
+ need(register.manifestSha256===record.manifestSha256&&register.lifecycleSha256===record.lifecycleSha256&&(!lifecycle.planSha256||lifecycle.planSha256===record.lifecycleSha256)&&lifecycle.e4After?.policy,'RECOVERY_REGISTER_SEMANTICS');
  need(inspection.status==='OBSERVED_NOT_APPROVED'&&inspection.mutations==='NONE'&&inspection.target?.project===PROJECT,'RECOVERY_INSPECTION_SEMANTICS');
  return record;
 }
