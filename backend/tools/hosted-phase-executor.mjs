@@ -313,6 +313,8 @@ export async function runHostedPhaseExecutor(args,{
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E4_EVIDENCE_INELIGIBLE');
    const {before,after}=validateH02CommitPair(artifact.before,artifact.after,manifest,packet);
    const beforeSha256=snapshotHash(before),afterSha256=snapshotHash(after);
+   // Reserve protected output before opening a database connection or mutating.
+   const reservedDir=await makeOutDir(outPath);
    const config=parseTargetConfig(envBytes,caBytes);
    client=await connectVerified(config,connect);
    const startedAt=toUtcSecond(nowFn());
@@ -371,7 +373,7 @@ export async function runHostedPhaseExecutor(args,{
    const completionSha256=digest(completionBytes);
    let dir,completionPath;
    try{
-    dir=await makeOutDir(outPath);
+    dir=reservedDir;
     completionPath=join(dir,'e4-completion.json');
     await writeFile(completionPath,completionBytes);
    }catch{
