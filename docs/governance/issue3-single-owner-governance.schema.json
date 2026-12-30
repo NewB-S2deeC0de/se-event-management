@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "wms-issue3-single-owner-governance-v1",
+  "title": "Issue #3 single-owner governance records",
+  "oneOf": [
+    { "$ref": "#/$defs/transition" },
+    { "$ref": "#/$defs/delegation" },
+    { "$ref": "#/$defs/authorization" }
+  ],
+  "$defs": {
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "project", "issue", "work", "productionAllowed", "unrelatedProjectsAllowed"],
+      "properties": {
+        "environment": { "const": "isolated-test" },
+        "project": { "const": "mvvrejbrsiqihxkgwmtd" },
+        "issue": { "const": "3" },
+        "work": { "const": "remaining-issue3-isolated-test-execution" },
+        "productionAllowed": { "const": false },
+        "unrelatedProjectsAllowed": { "const": false }
+      }
+    },
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "displayName"],
+      "properties": {
+        "id": { "const": "NewB-S2deeC0de" },
+        "displayName": { "const": "Nguyễn Thế Anh" }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "type", "url", "externalId"],
+      "properties": {
+        "provider": { "const": "github" },
+        "type": { "enum": ["github-comment", "github-review"] },
+        "url": { "type": "string", "pattern": "^https://github\\.com/" },
+        "externalId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "version", "transitionId", "status", "accountableOwner", "reviewedGovernanceSourceRevision", "scope", "delegationRequirements", "conditions", "delegationApprovals"],
+      "properties": {
+        "format": { "const": "wms-governance-transition/v1" },
+        "version": { "const": 1 },
+        "transitionId": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["PROPOSED", "ACTIVE"] },
+        "accountableOwner": { "$ref": "#/$defs/owner" },
+        "reviewedGovernanceSourceRevision": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+        "scope": { "$ref": "#/$defs/scope" },
+        "delegationRequirements": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "object", "additionalProperties": false, "required": ["authorityId", "authorityRole", "decision", "independentlyVerifiableReferenceRequired"], "properties": { "authorityId": { "enum": ["DatBui1826", "chaengnchang"] }, "authorityRole": { "enum": ["Private Reviewer", "Foundation Owner"] }, "decision": { "const": "DELEGATE_SINGLE_OWNER" }, "independentlyVerifiableReferenceRequired": { "const": true } } }
+        },
+        "conditions": { "type": "object" },
+        "delegationApprovals": { "type": "array" }
+      }
+    },
+    "delegation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "version", "authorityId", "authorityRole", "decision", "source", "scope", "transitionPlanSha256", "reference", "statementSha256", "issuedAt", "expiresAt"],
+      "properties": {
+        "format": { "const": "wms-delegation-approval/v1" },
+        "version": { "const": 1 },
+        "authorityId": { "enum": ["DatBui1826", "chaengnchang"] },
+        "authorityRole": { "enum": ["Private Reviewer", "Foundation Owner"] },
+        "decision": { "const": "DELEGATE_SINGLE_OWNER" },
+        "source": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+        "scope": { "$ref": "#/$defs/scope" },
+        "transitionPlanSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "reference": { "$ref": "#/$defs/reference" },
+        "statementSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "issuedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "version", "authorizationType", "stage", "environment", "project", "issue", "scope", "source", "manifestSha256", "artifactSha256", "actor", "operator", "accountableOwner", "transitionSha256", "authorizationReference", "startsAt", "expiresAt", "allowedOperations", "requirements"],
+      "properties": {
+        "format": { "const": "wms-single-owner-authorization/v1" },
+        "version": { "const": 1 },
+        "authorizationType": { "enum": ["RECOVERY", "CONTINUATION", "PHASE", "EXCLUSIVE_WINDOW", "RUNTIME_ACCEPTANCE", "FINAL_ACCEPTANCE"] },
+        "stage": { "type": "string", "enum": ["E4", "E5", "E6", "E7", "RUNTIME", "FINAL"] },
+        "environment": { "const": "isolated-test" },
+        "project": { "const": "mvvrejbrsiqihxkgwmtd" },
+        "issue": { "const": "3" },
+        "scope": { "$ref": "#/$defs/scope" },
+        "source": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+        "manifestSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "artifactSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "actor": { "const": "postgres" },
+        "operator": { "const": "NewB-S2deeC0de" },
+        "accountableOwner": { "$ref": "#/$defs/owner" },
+        "transitionSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "authorizationReference": { "type": "string", "minLength": 1 },
+        "startsAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "allowedOperations": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "requirements": { "type": "object", "minProperties": 1 }
+      }
+    }
+  }
+}

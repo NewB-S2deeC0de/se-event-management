@@ -16,6 +16,7 @@ import {capturePolicy,policyBindingSql,policyQueryText,assertPolicy,wmsRoles} fr
 import {phaseNames,phaseObservation,samePolicy} from './evidence-phases.mjs';
 import {digest} from './realtime-scope.mjs';
 import {freshAfterFormat,recoveryFormat,validateRecoveryPredecessor,loadProtectedRecoveryContext,validateContinuationAuthorization,validateSourceTransition,validateFreshAfterVerification} from './e4-recovery.mjs';
+import {singleOwnerAuthorizationFormat,authorizationReference} from './governance-transition.mjs';
 
 const PROJECT='mvvrejbrsiqihxkgwmtd';
 const HOST='aws-1-ap-northeast-2.pooler.supabase.com';
@@ -326,9 +327,24 @@ export async function runHostedPhaseExecutor(args,{
  env=process.env,
  localFixture=false,
  recoveryContext=null,
+ governanceTransitionBytes=null,
 }={}){
  let client;
+ let governanceTransitionPath=null;
+ const transitionFlag=args.indexOf('--governance-transition');
+ if(transitionFlag!==-1){
+  if(transitionFlag!==args.length-2)throw Object.assign(Error('INVALID_ARGS'),{code:'INVALID_ARGS'});
+  governanceTransitionPath=args[transitionFlag+1];
+  args=args.slice(0,transitionFlag);
+ }
  const mode=args[0];
+ const isSingleOwner=approval=>approval?.format===singleOwnerAuthorizationFormat;
+ const loadGovernanceTransition=async approval=>{
+  if(!isSingleOwner(approval))return null;
+  if(governanceTransitionBytes)return Buffer.from(governanceTransitionBytes);
+  if(!governanceTransitionPath)fail('GOVERNANCE_TRANSITION_REQUIRED');
+  return load(governanceTransitionPath);
+ };
  try{
   if(args.length===0||(args.length===1&&(mode==='--help'||mode==='--plan'))){
    write(JSON.stringify({
@@ -341,6 +357,7 @@ export async function runHostedPhaseExecutor(args,{
      e5Observe:'node backend/tools/hosted-phase-executor.mjs --e5-observe <E5_APPROVAL> <MANIFEST> <PACKET> <E5_ARTIFACT> <E4_COMPLETION_OR_RECOVERY> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
      e6Install:'node backend/tools/hosted-phase-executor.mjs --e6-install <E6_APPROVAL> <MANIFEST> <PACKET> <E6_ARTIFACT> <E5_COMPLETION> <E5_OBSERVATION> <GENERATED_DIR> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
      e7Observe:'node backend/tools/hosted-phase-executor.mjs --e7-observe <E7_APPROVAL> <MANIFEST> <PACKET> <E7_ARTIFACT> <E6_COMPLETION> <E6_OBSERVATION> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
+     governanceTransition:'append --governance-transition <ACTIVE_TRANSITION> for single-owner authorization records',
     },
    }));
    return 0;
@@ -355,6 +372,7 @@ export async function runHostedPhaseExecutor(args,{
    const [approvalBytes,manifestBytes,packetBytes,artifactBytes,envBytes,caBytes]=await Promise.all([approvalPath,manifestPath,packetPath,artifactPath,envPath,caPath].map(p=>load(p)));
    const now=nowFn();
    const approval=parseStrictJson(approvalBytes.toString('utf8'));
+   if(isSingleOwner(approval))fail('E4_REPLAY_FORBIDDEN');
    checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E4',source,manifestBytes,artifactBytes,now}));
    const manifestText=manifestBytes.toString('utf8');
    const manifest=parseStrictJson(manifestText);
@@ -554,6 +572,7 @@ export async function runHostedPhaseExecutor(args,{
    if(recoveryMode&&!recoveryPackagePath&&!recoveryContext)fail('RECOVERY_CONTEXT_REQUIRED');
    const now=nowFn();
    const approval=parseStrictJson(approvalBytes.toString('utf8'));
+   const governanceTransition=await loadGovernanceTransition(approval);
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
@@ -568,8 +587,8 @@ export async function runHostedPhaseExecutor(args,{
     ? continuationContext.recovery
     : validateE4Completion(e4CompBytes,e4Comp,{source,manifestBytes});
    const continuation=continuationContext?.authorization??null;
-   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E5',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
-   const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,continuationAuthorization:continuation});
+   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E5',source,manifestBytes,artifactBytes,recordBytes:approvalBytes,transitionBytes:governanceTransition,now,continuationAuthorization:continuation}));
+   const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E5_EVIDENCE_INELIGIBLE');
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
    const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
@@ -609,7 +628,7 @@ export async function runHostedPhaseExecutor(args,{
    const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
    const observation=phaseObservation(phaseNames.e5,observedPolicy,{
     sourceRevision:source,
-    authorizationReference:approval.approvalReference,
+    authorizationReference:authorizationReference(approval),
     operationReference,
     authorizationRecordSha256:digest(approvalBytes),
     operationRecordSha256:digest(completionBytes),
@@ -626,6 +645,7 @@ export async function runHostedPhaseExecutor(args,{
     approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E5',
     actor:approval.actor,operator:approval.operator,
     previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
+    transitionBytes:governanceTransition,
     continuationAuthorization:continuation,
     now:Math.max(nowFn(),Date.parse(observation.observedAt)),
    }));
@@ -662,12 +682,13 @@ export async function runHostedPhaseExecutor(args,{
    ].map(p=>load(p)));
    const now=nowFn();
    const approval=parseStrictJson(approvalBytes.toString('utf8'));
+   const governanceTransition=await loadGovernanceTransition(approval);
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
    const continuationContext=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packetBytes,packet,approval,artifactBytes,stage:'E6',now,recoveryContext:recoveryPackagePath?null:recoveryContext});
    const continuation=continuationContext?.authorization??null;
-   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E6',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
+   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E6',source,manifestBytes,artifactBytes,recordBytes:approvalBytes,transitionBytes:governanceTransition,now,continuationAuthorization:continuation}));
    const receipt=parseStrictJson(receiptBytes.toString('utf8'));
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
    const bootstrapPlan=packet.lifecycle.plan.bootstrapPlan;
@@ -703,7 +724,7 @@ export async function runHostedPhaseExecutor(args,{
     expectedPolicy:packet.lifecycle.e4After.policy,policyName:policy,assertPhase:'E5',now,
     invalidCode:'E5_OBSERVATION_INVALID',
    });
-   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation});
+   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E6_EVIDENCE_INELIGIBLE');
    const dir=await makeOutDir(outPath);
    const config=parseTargetConfig(envBytes,caBytes);
@@ -881,7 +902,7 @@ export async function runHostedPhaseExecutor(args,{
    const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
    const e6Obs=phaseObservation(phaseNames.e6,e6ObsPolicy,{
     sourceRevision:source,
-    authorizationReference:approval.approvalReference,
+    authorizationReference:authorizationReference(approval),
     operationReference,
     authorizationRecordSha256:digest(approvalBytes),
     operationRecordSha256:digest(completionBytes),
@@ -900,6 +921,7 @@ export async function runHostedPhaseExecutor(args,{
      approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E6',
      actor:approval.actor,operator:approval.operator,
      previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
+     transitionBytes:governanceTransition,
      continuationAuthorization:continuation,
      now:Math.max(nowFn(),Date.parse(e6Obs.observedAt)),
     }));
@@ -989,12 +1011,13 @@ export async function runHostedPhaseExecutor(args,{
    ].map(p=>load(p)));
    const now=nowFn();
    const approval=parseStrictJson(approvalBytes.toString('utf8'));
+   const governanceTransition=await loadGovernanceTransition(approval);
    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
    const artifact=parseStrictJson(artifactBytes.toString('utf8'));
    const continuationContext=await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packetBytes,packet,approval,artifactBytes,stage:'E7',now,recoveryContext:recoveryPackagePath?null:recoveryContext});
    const continuation=continuationContext?.authorization??null;
-   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E7',source,manifestBytes,artifactBytes,now,continuationAuthorization:continuation}));
+   checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E7',source,manifestBytes,artifactBytes,recordBytes:approvalBytes,transitionBytes:governanceTransition,now,continuationAuthorization:continuation}));
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
    const bootstrapPlan=packet.lifecycle.plan.bootstrapPlan;
    if(!bootstrapPlan||bootstrapPlan.maintenanceBoundary!==true||policy!=='B')fail('E7_BOOTSTRAP_PLAN_INVALID');
@@ -1019,7 +1042,7 @@ export async function runHostedPhaseExecutor(args,{
     expectedPolicy:packet.lifecycle.e6Expected.policy,policyName:policy,assertPhase:'E6',bootstrapPlan,now,
     invalidCode:'E6_OBSERVATION_INVALID',
    });
-   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation});
+   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E7_EVIDENCE_INELIGIBLE');
    const reservedDir=await makeOutDir(outPath);
    const config=parseTargetConfig(envBytes,caBytes);
@@ -1057,7 +1080,7 @@ export async function runHostedPhaseExecutor(args,{
    const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
    const postObs=phaseObservation(phaseNames.post,postObsPolicy,{
     sourceRevision:source,
-    authorizationReference:approval.approvalReference,
+    authorizationReference:authorizationReference(approval),
     operationReference,
     authorizationRecordSha256:digest(approvalBytes),
     operationRecordSha256:digest(completionBytes),
@@ -1074,6 +1097,7 @@ export async function runHostedPhaseExecutor(args,{
     approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage:'E7',
     actor:approval.actor,operator:approval.operator,
     previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,
+    transitionBytes:governanceTransition,
     continuationAuthorization:continuation,
     now:Math.max(nowFn(),Date.parse(postObs.observedAt)),
    }));

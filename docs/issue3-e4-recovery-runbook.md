@@ -82,3 +82,31 @@ node backend/test/runtime-issue3.mjs
 - **Stop immediately** on any non-zero exit (`exit 2`, `exit 3` unknown commit, `exit 4` receipt/gate failure), validator mismatch, or unexpected catalog drift. Never rerun a mutation blindly; preserve all evidence and send sanitized logs / `e6-failure-ledger.json` to Private Reviewer and Foundation Owner.
 - **Durable atomic no-overwrite writes:** `atomicWriteFile` writes and `fsync`s a `0o600` temp file, publishes it via kernel-atomic `link()` (`EEXIST` under concurrent races, never overwriting an existing receipt), unlinks the temp file, and `fsync`s the parent directory.
 - **Test-scope boundary:** `backend/test/e4-recovery-executor.test.mjs` exercises the full recovery-to-E7 CLI flow against an in-memory mocked DB client and in-memory filesystem (plus a separate temp-dir concurrency test for `atomicWriteFile`); it validates executor logic and fail-closed gates offline and is **not** Hosted Supabase TEST acceptance.
+
+## 5. Single-owner governance overlay
+
+For the remaining Issue #3 isolated-test work, the active transition is scoped to project `mvvrejbrsiqihxkgwmtd`, Issue `3`, and the final reviewed source SHA supplied at activation. It does not authorize production, unrelated projects, E4 replay, database reset, or Hosted operations during implementation.
+
+Prepare and activate only with actual, independently verifiable delegation records from `DatBui1826` (Private Reviewer) and `chaengnchang` (Foundation Owner):
+
+```bash
+node backend/tools/governance-transition.mjs --plan "$SOURCE"
+node backend/tools/governance-transition.mjs --propose \
+  "$SOURCE" \
+  "$HOME/.config/wms-test/issue3-governance-proposed.json"
+node backend/tools/governance-transition.mjs --activate \
+  "$HOME/.config/wms-test/issue3-governance-proposed.json" \
+  "$HOME/.config/wms-test/delegation-private-reviewer.json" \
+  "$HOME/.config/wms-test/delegation-foundation-owner.json" \
+  "$HOME/.config/wms-test/issue3-governance-active.json"
+```
+
+The transition remains inactive until both real records validate. After activation, use `wms-single-owner-authorization/v1` records and append `--governance-transition <ACTIVE_TRANSITION>` to E5/E6/E7 executor commands. The explicit E4 verify-after predecessor is generated offline with:
+
+```bash
+node backend/tools/e4-recovery.mjs --verify-after \
+  <HISTORICAL_STATUS> <FRESH_AFTER> <RECOVERY_AUTH> <ACTIVE_TRANSITION> \
+  <MANIFEST> <ARTIFACT> <SOURCE_SHA> <OUTPUT_COMPLETION>
+```
+
+This path preserves historical dual-approval validation for the recovery package. It does not rewrite legacy records or create approvals for either authority.

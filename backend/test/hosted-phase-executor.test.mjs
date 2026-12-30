@@ -12,6 +12,7 @@ import {approvedRealtimeResidualAcceptance} from '../tools/realtime-deny.mjs';
 import {fingerprint} from '../tools/strict-manifest.mjs';
 import {digest} from '../tools/realtime-scope.mjs';
 import {stages,checkPhaseCompletion} from '../tools/test-operation-gates.mjs';
+import {makeProposedTransition,activateGovernanceTransition,transitionPlanDigest,transitionScope,accountableOwner,phaseRequirements,singleOwnerAuthorizationFormat} from '../tools/governance-transition.mjs';
 
 const fixture=JSON.parse(readFileSync(new URL('./fixtures/r2-local-policy.json',import.meta.url),'utf8'));
 const SOURCE='e01c4e5499ab4555be48eb67645516eca8db05e8';
@@ -102,6 +103,17 @@ function buildChainArtifacts(x,manifestBytes){
   a6:makeApproval('E6',manifestBytes,e6Art),
   a7:makeApproval('E7',manifestBytes,e7Art),
  };
+}
+
+function buildSingleOwnerTransition(){
+ const proposed=makeProposedTransition({source:SOURCE}),proposedBytes=jsonBuf(proposed),planSha=transitionPlanDigest(proposed);
+ const delegation=(authorityId,authorityRole)=>jsonBuf({format:'wms-delegation-approval/v1',version:1,authorityId,authorityRole,decision:'DELEGATE_SINGLE_OWNER',source:SOURCE,scope:transitionScope(),transitionPlanSha256:planSha,reference:{provider:'github',type:'github-comment',url:'https://github.com/NewB-S2deeC0de/se-event-management/pull/34#issuecomment-123456',externalId:`issuecomment-${authorityId}`},statementSha256:'b'.repeat(64),issuedAt:'2026-12-30T00:00:00Z',expiresAt:'2099-01-01T00:00:00Z'});
+ return activateGovernanceTransition(proposedBytes,delegation('DatBui1826','Private Reviewer'),delegation('chaengnchang','Foundation Owner'),{now:Date.now()});
+}
+
+function makeSingleOwnerApproval(stage,manifestBytes,artifactBytes,transitionSha256){
+ const now=Date.now(),toUtc=ms=>new Date(ms).toISOString().replace(/\.\d{3}Z$/u,'Z');
+ return jsonBuf({format:singleOwnerAuthorizationFormat,version:1,authorizationType:'PHASE',stage,environment:'isolated-test',project:PROJECT,issue:'3',scope:transitionScope(),source:SOURCE,manifestSha256:digest(manifestBytes),artifactSha256:digest(artifactBytes),actor:'postgres',operator:accountableOwner.id,accountableOwner,transitionSha256,authorizationReference:`SO-${stage}-${now}`,startsAt:toUtc(now-60000),expiresAt:toUtc(now+3600000),allowedOperations:[{E5:'E5_OBSERVE',E6:'E6_INSTALL',E7:'E7_OBSERVE'}[stage]],requirements:Object.fromEntries(phaseRequirements[stage].map((key,index)=>[key,`OWNER_GATE_REFERENCE_${index+1}`]))});
 }
 
 function makeChainClient({before,after,e4After,e6Expected,postExpected,hasAuthTrigger=true,failSql=null,idRo=ID_ROW_RO,commitError=null}={}){
@@ -514,4 +526,27 @@ test('E6 edge cases: partial CREATE ROLE tracking, post-commit expiry ledger, de
   assert.equal(rcBoundary2,2);
   assert.equal(out.code,'E5_OBSERVATION_INVALID');
  }
+});
+
+test('full E5 -> E6 -> E7 chain accepts explicit single-owner phase authorizations after an E4 verify-after predecessor',async()=>{
+ const {x,manifestBytes,packetBytes}=buildHostedFixture();
+ const c=buildChainArtifacts(x,manifestBytes),transition=buildSingleOwnerTransition();
+ const e4After=x.evidencePacket.lifecycle.e4After.policy,e6Expected=x.evidencePacket.lifecycle.e6Expected.policy,postExpected=x.evidencePacket.lifecycle.postExpected.policy;
+ const e5Art=jsonBuf({...JSON.parse(c.e5Art.toString()),operator:accountableOwner.id}),e6Art=jsonBuf({...JSON.parse(c.e6Art.toString()),operator:accountableOwner.id}),e7Art=jsonBuf({...JSON.parse(c.e7Art.toString()),operator:accountableOwner.id});
+ const a5=makeSingleOwnerApproval('E5',manifestBytes,e5Art,transition.transitionSha256),a6=makeSingleOwnerApproval('E6',manifestBytes,e6Art,transition.transitionSha256),a7=makeSingleOwnerApproval('E7',manifestBytes,e7Art,transition.transitionSha256);
+ const now=Date.now(),toUtc=ms=>new Date(ms).toISOString().replace(/\.\d{3}Z$/u,'Z'),started=toUtc(now-30000);
+ const e4Comp=jsonBuf({version:1,kind:'OPERATION_COMPLETION',stage:'E4',operationReference:'E4-VERIFY-AFTER-FIXTURE',approvalSha256:'a'.repeat(64),manifestSha256:digest(manifestBytes),artifactSha256:digest(c.e4Art),source:SOURCE,project:PROJECT,actor:'postgres',operator:accountableOwner.id,startedAt:started,completedAt:started,outcome:'SUCCEEDED',beforeSha256:'b'.repeat(64),afterSha256:'c'.repeat(64),rehearsalPassedRef:'E4_VERIFY_AFTER:FIXTURE'});
+ const files=new Map([
+  ['m',manifestBytes],['p',packetBytes],['env',ENV_BYTES],['ca',CA_BYTES],['a5',a5],['art5',e5Art],['a6',a6],['art6',e6Art],['a7',a7],['art7',e7Art],['e4',e4Comp],
+  [join('gen','receipt.json'),c.receiptBytes],[join('gen','010.sql'),c.sqlFiles['010']],[join('gen','020.sql'),c.sqlFiles['020']],[join('gen','030.sql'),c.sqlFiles['030']],[join('gen','040.sql'),c.sqlFiles['040']],[join('gen','postcleanup.sql'),c.sqlPost],
+ ]);
+ const mem=makeMemoryFs(files);let output;
+ const run=(args,client)=>runHostedPhaseExecutor(args,{load:mem.load,makeOutDir:mem.makeOutDir,writeFile:mem.writeFile,nodeVersion:'24.24.0',env:{},nowFn:()=>Date.now(),localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>client,governanceTransitionBytes:transition.bytes,write:value=>output=JSON.parse(value)}).then(rc=>{for(const [key,value] of mem.written)files.set(key,value);return {rc,out:output};});
+ const r5=await run(['--e5-observe','a5','m','p','art5','e4','env','ca',SOURCE,'out5'],makeChainClient({e4After}));
+ assert.equal(r5.rc,0,r5.out&&JSON.stringify(r5.out));
+ const r6=await run(['--e6-install','a6','m','p','art6','out5/e5-completion.json','out5/e5-observation.json','gen','env','ca',SOURCE,'out6'],makeChainClient({e6Expected,postExpected}));
+ assert.equal(r6.rc,0,r6.out&&JSON.stringify(r6.out));
+ const r7=await run(['--e7-observe','a7','m','p','art7','out6/e6-completion.json','out6/e6-observation.json','env','ca',SOURCE,'out7'],makeChainClient({e6Expected:postExpected,postExpected}));
+ assert.equal(r7.rc,0,r7.out&&JSON.stringify(r7.out));
+ assert.equal(r7.out.status,'E7_POSTCLEANUP_OBSERVED_OK');
 });

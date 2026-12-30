@@ -18,6 +18,10 @@ Clean/upgrade test groups use actual wms_app_runtime login, strict/role/owner/nu
 
 Actual runtime still requires owner-approved combined migrations, reviewed IC06/07/08/11, isolated TEST/operator approval, real Auth/provisioning/AS33 and backfill evidence, separate Storage/DB POC06, pooler/TLS/server-timeout/cancellation and provider controls. #7 owns actual catalog/list integration; #8 owner screens and #9 email PoC/full FIFO remain separate scope. No flags changed.
 
+## Delegated governance scope
+
+The remaining Issue #3 isolated-test execution has a separate inactive governance transition implemented in `backend/tools/governance-transition.mjs`. It is bound to project `mvvrejbrsiqihxkgwmtd`, Issue #3 and an exact clean source SHA. It becomes active only when actual delegation records from `DatBui1826` (Private Reviewer) and `chaengnchang` (Foundation Owner) are independently verifiable. The repository does not create those records. After activation, the accountable owner `NewB-S2deeC0de` uses explicit single-owner authorizations; legacy historical approvals remain unchanged. Production and unrelated projects remain out of scope.
+
 ## Unified review U28-01/02
 
 Create uses Foundation's proposed `trim_input` (exact ECMAScript whitespace set) for all user text. SQL/TS parity cases cover tabs/newlines/NBSP/BOM, astral code-point boundaries, invalid blank text and eligibility. DEC-04 now rejects finer-than-microsecond input before cast: UTC uppercaseZ, seconds, optional1–6 fractional digits, Gregorian0001–9999 and valid calendar/time. API Contract/shared TS/SQL and HTTP/directSQL tests change together. Existing server-generated timestamps/internal response normalization are unchanged; locale/Unicode case boundaries remain separate. Routine file040 is atomic with explicit PUBLIC/browser/runtime REVOKE, exact entry grants and ACL assertion.
