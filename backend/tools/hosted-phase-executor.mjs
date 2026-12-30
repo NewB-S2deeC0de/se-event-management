@@ -96,7 +96,9 @@ function assertWindowActive(approval,manifest,nowMs,continuation=null){
  return Number.isFinite(nowMs)&&
   nowMs>=Date.parse(approval.startsAt)&&
   nowMs<Date.parse(approval.expiresAt)&&
-  (continuation
+  (approval?.format===singleOwnerAuthorizationFormat&&approval?.authorizationType==='PHASE'
+   ? true
+   : continuation
    ? nowMs>=Date.parse(continuation.startsAt)&&nowMs<Date.parse(continuation.expiresAt)
    : nowMs<Date.parse(manifest.review.expiresAt));
 }
@@ -212,8 +214,9 @@ function validatePhaseArtifact(artifact,{stage,source,actor,operator,queryBytes}
 }
 
 function validateE4Completion(compBytes,comp,{source,manifestBytes}){
+ const verifyAfter=typeof comp.rehearsalPassedRef==='string'&&comp.rehearsalPassedRef.startsWith('E4_VERIFY_AFTER:');
  try{
-  fixedKeys(comp,['version','kind','stage','operationReference','approvalSha256','manifestSha256','artifactSha256','source','project','actor','operator','startedAt','completedAt','outcome','beforeSha256','afterSha256','rehearsalPassedRef']);
+  fixedKeys(comp,['version','kind','stage','operationReference','approvalSha256','manifestSha256','artifactSha256','source','project','actor','operator','startedAt','completedAt','outcome','beforeSha256','afterSha256','rehearsalPassedRef',...(verifyAfter?['historicalRecordSha256','freshAfterVerificationSha256','transitionSha256','recoveryAuthorizationSha256','verifyAfterArtifactSha256']:[])]);
  }catch{fail('PREDECESSOR_INVALID');}
  if(
   comp.version!==1||
@@ -236,6 +239,7 @@ function validateE4Completion(compBytes,comp,{source,manifestBytes}){
   !instant(comp.completedAt)||
   Date.parse(comp.startedAt)>Date.parse(comp.completedAt)
  )fail('PREDECESSOR_INVALID');
+ if(verifyAfter&&![comp.historicalRecordSha256,comp.freshAfterVerificationSha256,comp.transitionSha256,comp.recoveryAuthorizationSha256,comp.verifyAfterArtifactSha256].every(v=>SHA64_RE.test(v)))fail('PREDECESSOR_INVALID');
  return {sha256:digest(compBytes),completedAt:comp.completedAt};
 }
 
@@ -518,7 +522,7 @@ export async function runHostedPhaseExecutor(args,{
     const policyQueryBytes=Buffer.from(policyQueryText([]),'utf8');
     validateSingleOwnerE4VerifyAfterArtifact(artifactBytes,{source,manifestBytes,snapshotQueryBytes,policyQueryBytes,operator:authorization.operator});
     validateSingleOwnerAuthorization(authorizationBytes,{stage:'E4',source,manifestBytes,artifactBytes,transitionBytes,now});
-    const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,governanceTransitionBytes:transitionBytes});
+    const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,governanceTransitionBytes:transitionBytes,governanceSource:source,singleOwnerAuthorizationBytes:authorizationBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes});
     if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E4_VERIFY_AFTER_EVIDENCE_INELIGIBLE');
     const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
     const reservedDir=await makeOutDir(outPath);
@@ -537,12 +541,14 @@ export async function runHostedPhaseExecutor(args,{
     }finally{await client.query('ROLLBACK').catch(()=>{});}
     if(!samePolicy(observedPolicy,packet.lifecycle.e4After.policy))fail('E4_AFTER_POLICY_MISMATCH');
     assertPolicy(observedPolicy,policy,{phase:'E5'});
+    const actualAfterSha256=snapshotHash(snapshot);
+    if(actualAfterSha256!==historical.record.afterSha256)fail('E4_AFTER_SNAPSHOT_MISMATCH');
     const observedAt=toUtcSecond(Math.max(Date.parse(historical.record.observedAt),nowFn()));
     const verification={
      format:singleOwnerFreshAfterFormat,version:1,stage:'E4',status:'PASS',project:PROJECT,
      historicalRecordSha256:digest(historicalBytes),historicalSourceRevision:historical.record.historicalSourceRevision,
      source,manifestSha256:digest(manifestBytes),artifactSha256:digest(artifactBytes),authorizationSha256:digest(authorizationBytes),
-     transitionSha256:digest(transitionBytes),target,identity,observedAt,
+     transitionSha256:digest(transitionBytes),afterSha256:actualAfterSha256,target,identity,observedAt,
      windowStart:authorization.startsAt,windowEnd:authorization.expiresAt,mutations:'NONE',snapshot,catalogPolicy:observedPolicy,
      publicExecute:false,explicitGrantsPreserved:true,functionUnchanged:true,eventBindingsUnchanged:true,dependenciesUnchanged:true,samePolicy:true,assertPolicyE5:true,
     };
@@ -551,9 +557,17 @@ export async function runHostedPhaseExecutor(args,{
     const completion=makeE4VerifyAfterCompletion({historicalRecordBytes:historicalBytes,freshAfterBytes:verificationBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes,source,now:Math.max(nowFn(),Date.parse(observedAt))});
     const verificationPath=join(reservedDir,'e4-fresh-after-verification.json');
     const completionPath=join(reservedDir,'e4-verify-after-completion.json');
+    const historicalStatusPath=join(reservedDir,'historical-e4-status.json');
+    const recoveryAuthorizationOutputPath=join(reservedDir,'e4-recovery-authorization.json');
+    const verifyAfterArtifactPath=join(reservedDir,'e4-verify-after-artifact.json');
+    const activeTransitionPath=join(reservedDir,'issue3-governance-active.json');
     await writeFile(verificationPath,verificationBytes);
     await writeFile(completionPath,completion.bytes);
-    write(JSON.stringify({status:'E4_VERIFY_AFTER_SINGLE_OWNER_OK',stage:'E4_VERIFY_AFTER',mutations:'NONE',path:reservedDir,verificationPath,verificationSha256:digest(verificationBytes),completionPath,completionSha256:completion.completionSha256,afterSha256:snapshotHash(snapshot),observedAt,transitionSha256:digest(transitionBytes)}));
+    await writeFile(historicalStatusPath,historicalBytes);
+    await writeFile(recoveryAuthorizationOutputPath,authorizationBytes);
+    await writeFile(verifyAfterArtifactPath,artifactBytes);
+    await writeFile(activeTransitionPath,transitionBytes);
+    write(JSON.stringify({status:'E4_VERIFY_AFTER_SINGLE_OWNER_OK',stage:'E4_VERIFY_AFTER',mutations:'NONE',path:reservedDir,verificationPath,verificationSha256:digest(verificationBytes),completionPath,completionSha256:completion.completionSha256,historicalPath:historicalStatusPath,recoveryAuthorizationPath:recoveryAuthorizationOutputPath,artifactPath:verifyAfterArtifactPath,transitionPath:activeTransitionPath,afterSha256:actualAfterSha256,observedAt,transitionSha256:digest(transitionBytes)}));
     return 0;
    }
    const [,manifestPath,packetPath,recoveryRecordPath,continuationAuthPath,envPath,caPath,source,outPath]=args;
@@ -637,19 +651,44 @@ export async function runHostedPhaseExecutor(args,{
    const queryBytes=Buffer.from(policyQueryText([]),'utf8');
    validatePhaseArtifact(artifact,{stage:'E5',source,actor:approval.actor,operator:approval.operator,queryBytes});
    const e4Comp=parseStrictJson(e4CompBytes.toString('utf8'));
+   const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
    const continuationContext=recoveryMode
     ? await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packetBytes,packet,approval,artifactBytes,stage:'E5',now,recoveryContext})
     : null;
    if(recoveryMode&&digest(e4CompBytes)!==digest(continuationContext.files.recordBytes))fail('RECOVERY_RECORD_SUBSTITUTED');
-   const predecessor=recoveryMode
-    ? continuationContext.recovery
-    : validateE4Completion(e4CompBytes,e4Comp,{source,manifestBytes});
+   let predecessor;
+   if(recoveryMode){
+    predecessor=continuationContext.recovery;
+   }else{
+    predecessor=validateE4Completion(e4CompBytes,e4Comp,{source,manifestBytes});
+    const verifyAfter=typeof e4Comp.rehearsalPassedRef==='string'&&e4Comp.rehearsalPassedRef.startsWith('E4_VERIFY_AFTER:');
+    if(isSingleOwner(approval)){
+     if(!verifyAfter)fail('SINGLE_OWNER_VERIFY_AFTER_PREDECESSOR_REQUIRED');
+     const verifyDir=dirname(e4CompPath);
+     const [historicalBytes,freshAfterBytes,recoveryAuthorizationBytes,verifyAfterArtifactBytes,verifyTransitionBytes]=await Promise.all([
+      join(verifyDir,'historical-e4-status.json'),
+      join(verifyDir,'e4-fresh-after-verification.json'),
+      join(verifyDir,'e4-recovery-authorization.json'),
+      join(verifyDir,'e4-verify-after-artifact.json'),
+      join(verifyDir,'issue3-governance-active.json'),
+     ].map(p=>load(p)));
+     if(digest(verifyTransitionBytes)!==digest(governanceTransition))fail('VERIFY_AFTER_TRANSITION_SUBSTITUTED');
+     const verifyAfterChecked=validateSingleOwnerFreshAfterVerification(freshAfterBytes,{historicalRecordBytes:historicalBytes,authorizationBytes:recoveryAuthorizationBytes,transitionBytes:verifyTransitionBytes,source,manifestBytes,artifactBytes:verifyAfterArtifactBytes,target:{...rt.target,tlsAuthorized:true},now});
+     if(verifyAfterChecked.historical.record.manifestSha256!==digest(manifestBytes))fail('VERIFY_AFTER_HISTORICAL_MANIFEST_BINDING');
+     if(
+      e4Comp.historicalRecordSha256!==digest(historicalBytes)
+      ||e4Comp.freshAfterVerificationSha256!==verifyAfterChecked.verificationSha256
+      ||e4Comp.transitionSha256!==digest(verifyTransitionBytes)
+      ||e4Comp.recoveryAuthorizationSha256!==digest(recoveryAuthorizationBytes)
+      ||e4Comp.verifyAfterArtifactSha256!==digest(verifyAfterArtifactBytes)
+     )fail('VERIFY_AFTER_PREDECESSOR_BINDING');
+    }
+   }
    const continuation=continuationContext?.authorization??null;
    checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E5',source,manifestBytes,artifactBytes,recordBytes:approvalBytes,transitionBytes:governanceTransition,now,continuationAuthorization:continuation}));
-   const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition});
+   const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition,governanceSource:source,...(isSingleOwner(approval)?{singleOwnerAuthorizationBytes:approvalBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes}: {})});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E5_EVIDENCE_INELIGIBLE');
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
-   const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
    const reservedDir=await makeOutDir(outPath);
    const config=parseTargetConfig(envBytes,caBytes);
    client=await connectVerified(config,connect);
@@ -782,7 +821,7 @@ export async function runHostedPhaseExecutor(args,{
     expectedPolicy:packet.lifecycle.e4After.policy,policyName:policy,assertPhase:'E5',now,
     invalidCode:'E5_OBSERVATION_INVALID',
    });
-   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition});
+   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition,governanceSource:source,...(isSingleOwner(approval)?{singleOwnerAuthorizationBytes:approvalBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes}: {})});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E6_EVIDENCE_INELIGIBLE');
    const dir=await makeOutDir(outPath);
    const config=parseTargetConfig(envBytes,caBytes);
@@ -1100,7 +1139,7 @@ export async function runHostedPhaseExecutor(args,{
     expectedPolicy:packet.lifecycle.e6Expected.policy,policyName:policy,assertPhase:'E6',bootstrapPlan,now,
     invalidCode:'E6_OBSERVATION_INVALID',
    });
-   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition});
+   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition,governanceSource:source,...(isSingleOwner(approval)?{singleOwnerAuthorizationBytes:approvalBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes}: {})});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E7_EVIDENCE_INELIGIBLE');
    const reservedDir=await makeOutDir(outPath);
    const config=parseTargetConfig(envBytes,caBytes);

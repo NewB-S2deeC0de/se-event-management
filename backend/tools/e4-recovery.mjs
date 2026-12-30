@@ -9,7 +9,7 @@ import {normalizeSnapshot} from './h02-rehearsal.mjs';
 import {assertPolicy,policyQueryText} from './catalog-policy.mjs';
 import {samePolicy} from './evidence-phases.mjs';
 import {ALLOWED_CONTINUATION_OPS,APPROVAL_PROVENANCE_TRUST_MODEL,protectedBytes,validateDualApprovals} from './test-operation-gates.mjs';
-import {assertActiveGovernanceTransition,validateSingleOwnerAuthorization,singleOwnerAuthorizationFormat,readProtectedGovernanceRecord,writeProtectedGovernanceRecord} from './governance-transition.mjs';
+import {assertActiveGovernanceTransition,validateSingleOwnerAuthorization,singleOwnerAuthorizationFormat,phaseRequirements,readProtectedGovernanceRecord,writeProtectedGovernanceRecord} from './governance-transition.mjs';
 
 const SHA64=/^[a-f0-9]{64}$/u, SHA40=/^[a-f0-9]{40}$/u, PROJECT='mvvrejbrsiqihxkgwmtd';
 export const recoveryFormat='wms-e4-commit-recovery/v1';
@@ -255,21 +255,24 @@ function validateSingleOwnerIdentity(identity){
 
 export function validateHistoricalE4Record(bytes,{source,now=Date.now()}={}){
  const record=json(Buffer.from(bytes),'HISTORICAL_E4_JSON');
- fixedKeys(record,['format','version','stage','status','project','historicalSourceRevision','manifestSha256','afterSha256','originalCompletionReceiptAvailable','originalResultStatus','mutationReplayAllowed','observedAt','verificationReference']);
+ fixedKeys(record,['format','version','stage','status','project','historicalSourceRevision','manifestSha256','afterSha256','originalCompletionReceiptAvailable','originalResultStatus','mutationReplayAllowed','approvalRequirements','observedAt','verificationReference']);
  need(record.format===historicalE4Format&&record.version===1&&record.stage==='E4'&&record.status==='COMMITTED_VERIFIED','HISTORICAL_E4_STATUS');
  need(record.project===PROJECT&&SHA40.test(record.historicalSourceRevision)&&(!source||record.historicalSourceRevision===source),'HISTORICAL_E4_SOURCE');
  need(SHA64.test(record.manifestSha256)&&SHA64.test(record.afterSha256),'HISTORICAL_E4_DIGESTS');
  need(record.originalCompletionReceiptAvailable===false&&record.originalResultStatus==='UNRECOVERABLE'&&record.mutationReplayAllowed===false,'HISTORICAL_E4_RECEIPT_RULE');
+ fixedKeys(record.approvalRequirements,phaseRequirements.E4);
+ for(const requirement of Object.values(record.approvalRequirements))need(text(requirement)&&!/(?:PENDING|SYNTHETIC|FIXTURE|FAKE|TODO|EXAMPLE|GENERATED|NOT[_ -]?APPROVAL)/iu.test(requirement),'HISTORICAL_E4_APPROVAL_REQUIREMENTS');
  need(instant(record.observedAt)&&Date.parse(record.observedAt)<=now&&text(record.verificationReference),'HISTORICAL_E4_TIME');
  return {record,recordSha256:digest(bytes)};
 }
 
 export function validateSingleOwnerFreshAfterVerification(bytes,{historicalRecordBytes,authorizationBytes,transitionBytes,source,manifestBytes,artifactBytes,target,now=Date.now()}={}){
  const verification=json(Buffer.from(bytes),'FRESH_AFTER_JSON');
- fixedKeys(verification,['format','version','stage','status','project','historicalRecordSha256','historicalSourceRevision','source','manifestSha256','artifactSha256','authorizationSha256','transitionSha256','target','identity','observedAt','windowStart','windowEnd','mutations','snapshot','catalogPolicy','publicExecute','explicitGrantsPreserved','functionUnchanged','eventBindingsUnchanged','dependenciesUnchanged','samePolicy','assertPolicyE5']);
+ fixedKeys(verification,['format','version','stage','status','project','historicalRecordSha256','historicalSourceRevision','source','manifestSha256','artifactSha256','authorizationSha256','transitionSha256','afterSha256','target','identity','observedAt','windowStart','windowEnd','mutations','snapshot','catalogPolicy','publicExecute','explicitGrantsPreserved','functionUnchanged','eventBindingsUnchanged','dependenciesUnchanged','samePolicy','assertPolicyE5']);
  need(verification.format===singleOwnerFreshAfterFormat&&verification.version===1&&verification.stage==='E4'&&verification.status==='PASS'&&verification.project===PROJECT&&verification.mutations==='NONE','FRESH_AFTER_STATUS');
  const historical=validateHistoricalE4Record(Buffer.from(historicalRecordBytes),{now});
  need(verification.historicalRecordSha256===historical.recordSha256&&verification.historicalSourceRevision===historical.record.historicalSourceRevision,'FRESH_AFTER_HISTORICAL_BINDING');
+ need(SHA64.test(verification.afterSha256)&&verification.afterSha256===historical.record.afterSha256,'FRESH_AFTER_AFTER_HASH');
  need(SHA40.test(verification.source)&&(!source||verification.source===source),'FRESH_AFTER_SOURCE');
  need(Buffer.isBuffer(authorizationBytes)&&Buffer.isBuffer(transitionBytes),'FRESH_AFTER_AUTH_REQUIRED');
  const authorization=parseStrictJson(authorizationBytes.toString('utf8'));
@@ -309,7 +312,10 @@ export function makeE4VerifyAfterCompletion({historicalRecordBytes,freshAfterByt
   version:1,kind:'OPERATION_COMPLETION',stage:'E4',operationReference:`E4-VERIFY-AFTER-${checked.verificationSha256.slice(0,16)}`,
   approvalSha256:digest(Buffer.from(authorizationBytes)),manifestSha256:checked.authorization.manifestSha256,artifactSha256:checked.authorization.artifactSha256,
   source,project:PROJECT,actor:'postgres',operator:checked.authorization.operator,startedAt,completedAt,outcome:'SUCCEEDED',
-  beforeSha256:checked.historical.record.afterSha256,afterSha256:checked.historical.record.afterSha256,rehearsalPassedRef:`E4_VERIFY_AFTER:${checked.verificationSha256}`,
+  beforeSha256:checked.historical.record.afterSha256,afterSha256:checked.historical.record.afterSha256,
+  historicalRecordSha256:checked.historical.recordSha256,freshAfterVerificationSha256:checked.verificationSha256,
+  transitionSha256:checked.transition.transitionSha256,recoveryAuthorizationSha256:digest(Buffer.from(authorizationBytes)),
+  verifyAfterArtifactSha256:checked.authorization.artifactSha256,rehearsalPassedRef:`E4_VERIFY_AFTER:${checked.verificationSha256}`,
  };
  const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
  return {completion,bytes:completionBytes,completionSha256:digest(completionBytes),canAuthorizeE4Replay:false,mode:'VERIFY_AFTER_ONLY'};

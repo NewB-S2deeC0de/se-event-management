@@ -123,3 +123,49 @@ node backend/tools/hosted-phase-executor.mjs --e4-verify-after \
 ```
 
 This path preserves historical dual-approval validation for the recovery package. It does not rewrite legacy records or create approvals for either authority.
+
+## 6. Exact PR #35 single-owner executor sequence
+
+For the PR #35 compatibility acceptance fixture, keep the historical values exact: `historicalSourceRevision=73535dbd319d94ed5d94abf295ce7cad762adf2b`, `review.expiresAt=register.expiresAt=2026-12-29T14:28:54Z`, a different active `$SOURCE`, `originalCompletionReceiptAvailable=false`, and no original E4 receipt. The fixture must be disposable evidence with the repository schemas; do not replace it with an unexpired historical manifest or provider evidence.
+
+After the read-only E4 verify-after command above has produced the bound output directory, the remaining commands are:
+
+```bash
+# E5 OBSERVE — the verify-after predecessor and active transition are mandatory.
+node backend/tools/hosted-phase-executor.mjs --e5-observe \
+  "$WMS_PROTECTED/e5-authorization.json" \
+  "$WMS_PROTECTED/manifest.json" "$WMS_PROTECTED/evidence-packet.json" \
+  "$WMS_PROTECTED/e5-artifact.json" \
+  "$WMS_PROTECTED/e4-verify-after-output/e4-verify-after-completion.json" \
+  "$WMS_PROTECTED/test.env" "$WMS_PROTECTED/supabase-ca.crt" "$SOURCE" \
+  "$WMS_PROTECTED/e5-out" \
+  --governance-transition "$WMS_PROTECTED/issue3-governance-active.json"
+
+# E6 INSTALL — preserve the durable generated receipt and post-cleanup observation.
+node backend/tools/hosted-phase-executor.mjs --e6-install \
+  "$WMS_PROTECTED/e6-authorization.json" \
+  "$WMS_PROTECTED/manifest.json" "$WMS_PROTECTED/evidence-packet.json" \
+  "$WMS_PROTECTED/e6-artifact.json" \
+  "$WMS_PROTECTED/e5-out/e5-completion.json" \
+  "$WMS_PROTECTED/e5-out/e5-observation.json" \
+  "$WMS_PROTECTED/generated" \
+  "$WMS_PROTECTED/test.env" "$WMS_PROTECTED/supabase-ca.crt" "$SOURCE" \
+  "$WMS_PROTECTED/e6-out" \
+  --governance-transition "$WMS_PROTECTED/issue3-governance-active.json"
+
+# E7 POSTCLEANUP OBSERVE.
+node backend/tools/hosted-phase-executor.mjs --e7-observe \
+  "$WMS_PROTECTED/e7-authorization.json" \
+  "$WMS_PROTECTED/manifest.json" "$WMS_PROTECTED/evidence-packet.json" \
+  "$WMS_PROTECTED/e7-artifact.json" \
+  "$WMS_PROTECTED/e6-out/e6-completion.json" \
+  "$WMS_PROTECTED/e6-out/e6-observation.json" \
+  "$WMS_PROTECTED/test.env" "$WMS_PROTECTED/supabase-ca.crt" "$SOURCE" \
+  "$WMS_PROTECTED/e7-out" \
+  --governance-transition "$WMS_PROTECTED/issue3-governance-active.json"
+
+# Fresh CI-equivalent verification from the clean checkout.
+(cd backend && npm test)
+```
+
+The protected phase index must bind the E5 predecessor plus the five verify-after files written under `e4-verify-after-output` (`historical-e4-status.json`, `e4-fresh-after-verification.json`, `e4-recovery-authorization.json`, `e4-verify-after-artifact.json`, and `issue3-governance-active.json`) by exact SHA-256 before `verifyProtectedPhaseObservations` is accepted. A wrong historical `afterSha256`, expired or missing authorization, or substituted predecessor/evidence must stop the chain.
