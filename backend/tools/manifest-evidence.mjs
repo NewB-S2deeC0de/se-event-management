@@ -23,6 +23,11 @@ export async function loadProtectedPhaseContext(packet,path,{root,read=protected
    need(digest(bytes)===entry[key+'Sha256'],'PROTECTED_PHASE_DIGEST');
    context[key==='approval'?'approvalBytes':key==='completion'?'completionBytes':key+'Bytes']=bytes;
   }
+  if(entry.governanceTransitionPath){
+   const bytes=await read(entry.governanceTransitionPath,root);
+   need(digest(bytes)===entry.governanceTransitionSha256,'PROTECTED_GOVERNANCE_TRANSITION_DIGEST');
+   context.governanceTransitionBytes=bytes;
+  }
   if(entry.predecessorPath){
    const bytes=await read(entry.predecessorPath,root);
    need(digest(bytes)===entry.predecessorSha256,'PROTECTED_PREDECESSOR_DIGEST');
@@ -80,7 +85,7 @@ export function verifyProtectedPhaseObservations(manifest,packet,phaseReceipts=c
    need(context.source===activeContinuation.toSource&&digest(context.manifestBytes)===digest(activeContinuation.files.manifestBytes),'PROTECTED_RECOVERY_CHAIN_BINDING');
    validateSourceTransition(activeContinuation.files.sourceTransitionBytes,{recovery:activeContinuation.recovery,authorization:activeContinuation.files.continuationAuthorizationBytes,fromSource:activeContinuation.fromSource,toSource:activeContinuation.toSource,stage,stageArtifactBytes:context.artifactBytes});
   }
-  const result=checkPhaseCompletion(capture.raw,{...context,stage,previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,continuationAuthorization:activeContinuation?.authorization??null,now});
+  const result=checkPhaseCompletion(capture.raw,{...context,stage,transitionBytes:context.governanceTransitionBytes??null,previousCompletionSha256:predecessor.sha256,previousCompletedAt:predecessor.completedAt,continuationAuthorization:activeContinuation?.authorization??null,now});
   predecessor={sha256:result.completionSha256,completedAt:result.completedAt};
  }
  return {status:'PROTECTED_RECORDS_VERIFIED',releaseAuthorized:false,recoveryMode:Boolean(activeContinuation)};

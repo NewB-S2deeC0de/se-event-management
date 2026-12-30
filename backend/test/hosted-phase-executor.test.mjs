@@ -4,8 +4,9 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {runHostedPhaseExecutor} from '../tools/hosted-phase-executor.mjs';
 import {localEvidence} from './support/r2-evidence.mjs';
-import {encodeEvidencePacket,evidenceEligibility,captureReceipts} from '../tools/manifest-evidence.mjs';
+import {encodeEvidencePacket,evidenceEligibility,captureReceipts,loadProtectedPhaseContext,verifyProtectedPhaseObservations} from '../tools/manifest-evidence.mjs';
 import {makeLifecycle,phaseNames} from '../tools/evidence-phases.mjs';
+import {historicalE4Format,singleOwnerE4VerifyAfterArtifactFormat} from '../tools/e4-recovery.mjs';
 import {snapshotSql} from '../tools/h02-rehearsal.mjs';
 import {contextSql,functionSnapshotSql,policyQueryText,targetSignatures} from '../tools/catalog-policy.mjs';
 import {approvedRealtimeResidualAcceptance} from '../tools/realtime-deny.mjs';
@@ -535,18 +536,40 @@ test('full E5 -> E6 -> E7 chain accepts explicit single-owner phase authorizatio
  const e5Art=jsonBuf({...JSON.parse(c.e5Art.toString()),operator:accountableOwner.id}),e6Art=jsonBuf({...JSON.parse(c.e6Art.toString()),operator:accountableOwner.id}),e7Art=jsonBuf({...JSON.parse(c.e7Art.toString()),operator:accountableOwner.id});
  const a5=makeSingleOwnerApproval('E5',manifestBytes,e5Art,transition.transitionSha256),a6=makeSingleOwnerApproval('E6',manifestBytes,e6Art,transition.transitionSha256),a7=makeSingleOwnerApproval('E7',manifestBytes,e7Art,transition.transitionSha256);
  const now=Date.now(),toUtc=ms=>new Date(ms).toISOString().replace(/\.\d{3}Z$/u,'Z'),started=toUtc(now-30000);
- const e4Comp=jsonBuf({version:1,kind:'OPERATION_COMPLETION',stage:'E4',operationReference:'E4-VERIFY-AFTER-FIXTURE',approvalSha256:'a'.repeat(64),manifestSha256:digest(manifestBytes),artifactSha256:digest(c.e4Art),source:SOURCE,project:PROJECT,actor:'postgres',operator:accountableOwner.id,startedAt:started,completedAt:started,outcome:'SUCCEEDED',beforeSha256:'b'.repeat(64),afterSha256:'c'.repeat(64),rehearsalPassedRef:'E4_VERIFY_AFTER:FIXTURE'});
+ const e4Artifact=jsonBuf({format:singleOwnerE4VerifyAfterArtifactFormat,version:1,stage:'E4',operation:'E4_VERIFY_AFTER_READ_ONLY',project:PROJECT,source:SOURCE,actor:'postgres',operator:accountableOwner.id,manifestSha256:digest(manifestBytes),snapshotQuerySha256:digest(Buffer.from(snapshotSql,'utf8')),policyQuerySha256:digest(Buffer.from(policyQueryText([]),'utf8')),mutations:'NONE'});
+ const e4Authorization=jsonBuf({format:singleOwnerAuthorizationFormat,version:1,authorizationType:'RECOVERY',stage:'E4',environment:'isolated-test',project:PROJECT,issue:'3',scope:transitionScope(),source:SOURCE,manifestSha256:digest(manifestBytes),artifactSha256:digest(e4Artifact),actor:'postgres',operator:accountableOwner.id,accountableOwner,transitionSha256:transition.transitionSha256,authorizationReference:`SO-E4-${now}`,startsAt:toUtc(now-60000),expiresAt:toUtc(now+3600000),allowedOperations:['E4_VERIFY_AFTER'],requirements:Object.fromEntries(phaseRequirements.E4.map(key=>[key,`OWNER_GATE_REFERENCE_${key}`]))});
+ const historical=jsonBuf({format:historicalE4Format,version:1,stage:'E4',status:'COMMITTED_VERIFIED',project:PROJECT,historicalSourceRevision:'d'.repeat(40),manifestSha256:digest(manifestBytes),afterSha256:'c'.repeat(64),originalCompletionReceiptAvailable:false,originalResultStatus:'UNRECOVERABLE',mutationReplayAllowed:false,observedAt:toUtc(now-120000),verificationReference:'CdYRNA-HISTORICAL-SINGLE-OWNER'});
  const files=new Map([
-  ['m',manifestBytes],['p',packetBytes],['env',ENV_BYTES],['ca',CA_BYTES],['a5',a5],['art5',e5Art],['a6',a6],['art6',e6Art],['a7',a7],['art7',e7Art],['e4',e4Comp],
+  ['m',manifestBytes],['p',packetBytes],['env',ENV_BYTES],['ca',CA_BYTES],['a5',a5],['art5',e5Art],['a6',a6],['art6',e6Art],['a7',a7],['art7',e7Art],['hist',historical],['e4auth',e4Authorization],['e4art',e4Artifact],
   [join('gen','receipt.json'),c.receiptBytes],[join('gen','010.sql'),c.sqlFiles['010']],[join('gen','020.sql'),c.sqlFiles['020']],[join('gen','030.sql'),c.sqlFiles['030']],[join('gen','040.sql'),c.sqlFiles['040']],[join('gen','postcleanup.sql'),c.sqlPost],
  ]);
- const mem=makeMemoryFs(files);let output;
+  files.set('transition',transition.bytes);
+  const mem=makeMemoryFs(files);let output;
  const run=(args,client)=>runHostedPhaseExecutor(args,{load:mem.load,makeOutDir:mem.makeOutDir,writeFile:mem.writeFile,nodeVersion:'24.24.0',env:{},nowFn:()=>Date.now(),localFixture:true,checkout:()=>({revision:SOURCE,dirty:''}),connect:async()=>client,governanceTransitionBytes:transition.bytes,write:value=>output=JSON.parse(value)}).then(rc=>{for(const [key,value] of mem.written)files.set(key,value);return {rc,out:output};});
- const r5=await run(['--e5-observe','a5','m','p','art5','e4','env','ca',SOURCE,'out5'],makeChainClient({e4After}));
+ const r4=await run(['--e4-verify-after','m','p','hist','e4auth','e4art','env','ca',SOURCE,'out4'],makeChainClient({before:c.before,after:c.after,e4After}));
+ assert.equal(r4.rc,0,r4.out&&JSON.stringify(r4.out));
+ assert.equal(r4.out.status,'E4_VERIFY_AFTER_SINGLE_OWNER_OK');
+ assert.equal(r4.out.mutations,'NONE');
+ assert.ok(files.has('out4/e4-verify-after-completion.json'));
+ const r5=await run(['--e5-observe','a5','m','p','art5','out4/e4-verify-after-completion.json','env','ca',SOURCE,'out5'],makeChainClient({e4After}));
  assert.equal(r5.rc,0,r5.out&&JSON.stringify(r5.out));
  const r6=await run(['--e6-install','a6','m','p','art6','out5/e5-completion.json','out5/e5-observation.json','gen','env','ca',SOURCE,'out6'],makeChainClient({e6Expected,postExpected}));
  assert.equal(r6.rc,0,r6.out&&JSON.stringify(r6.out));
  const r7=await run(['--e7-observe','a7','m','p','art7','out6/e6-completion.json','out6/e6-observation.json','env','ca',SOURCE,'out7'],makeChainClient({e6Expected:postExpected,postExpected}));
  assert.equal(r7.rc,0,r7.out&&JSON.stringify(r7.out));
  assert.equal(r7.out.status,'E7_POSTCLEANUP_OBSERVED_OK');
+ const phasePacket={...x.evidencePacket,phaseCaptures:[
+  {stage:'E5_OBSERVED_AFTER',text:files.get('out5/e5-observation.json').toString('utf8')},
+  {stage:'E6_OBSERVED_BOOTSTRAP',text:files.get('out6/e6-observation.json').toString('utf8')},
+  {stage:'POSTCLEANUP_OBSERVED',text:files.get('out7/postcleanup-observation.json').toString('utf8')},
+ ]};
+ const shaOf=path=>digest(files.get(path));
+ const phaseIndex={
+  E5_OBSERVED_AFTER:{source:SOURCE,actor:'postgres',operator:accountableOwner.id,approvalPath:'a5',approvalSha256:shaOf('a5'),completionPath:'out5/e5-completion.json',completionSha256:shaOf('out5/e5-completion.json'),manifestPath:'m',manifestSha256:shaOf('m'),artifactPath:'art5',artifactSha256:shaOf('art5'),queryPath:'out5/e5-query.sql',querySha256:shaOf('out5/e5-query.sql'),predecessorPath:'out4/e4-verify-after-completion.json',predecessorSha256:shaOf('out4/e4-verify-after-completion.json'),governanceTransitionPath:'transition',governanceTransitionSha256:shaOf('transition')},
+  E6_OBSERVED_BOOTSTRAP:{source:SOURCE,actor:'postgres',operator:accountableOwner.id,approvalPath:'a6',approvalSha256:shaOf('a6'),completionPath:'out6/e6-completion.json',completionSha256:shaOf('out6/e6-completion.json'),manifestPath:'m',manifestSha256:shaOf('m'),artifactPath:'art6',artifactSha256:shaOf('art6'),queryPath:'out6/e6-query.sql',querySha256:shaOf('out6/e6-query.sql'),predecessorPath:'out5/e5-completion.json',predecessorSha256:shaOf('out5/e5-completion.json'),governanceTransitionPath:'transition',governanceTransitionSha256:shaOf('transition')},
+  POSTCLEANUP_OBSERVED:{source:SOURCE,actor:'postgres',operator:accountableOwner.id,approvalPath:'a7',approvalSha256:shaOf('a7'),completionPath:'out7/e7-completion.json',completionSha256:shaOf('out7/e7-completion.json'),manifestPath:'m',manifestSha256:shaOf('m'),artifactPath:'art7',artifactSha256:shaOf('art7'),queryPath:'out7/e7-query.sql',querySha256:shaOf('out7/e7-query.sql'),predecessorPath:'out6/e6-completion.json',predecessorSha256:shaOf('out6/e6-completion.json'),governanceTransitionPath:'transition',governanceTransitionSha256:shaOf('transition')},
+ };
+ files.set('phase-index',jsonBuf(phaseIndex));
+ await loadProtectedPhaseContext(phasePacket,'phase-index',{root:'root',read:mem.load});
+ assert.equal(verifyProtectedPhaseObservations(x.manifest,phasePacket).status,'PROTECTED_RECORDS_VERIFIED');
 });

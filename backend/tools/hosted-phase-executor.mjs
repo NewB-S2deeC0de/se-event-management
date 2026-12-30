@@ -15,8 +15,8 @@ import {snapshotSql,normalizeSnapshot} from './h02-rehearsal.mjs';
 import {capturePolicy,policyBindingSql,policyQueryText,assertPolicy,wmsRoles} from './catalog-policy.mjs';
 import {phaseNames,phaseObservation,samePolicy} from './evidence-phases.mjs';
 import {digest} from './realtime-scope.mjs';
-import {freshAfterFormat,recoveryFormat,validateRecoveryPredecessor,loadProtectedRecoveryContext,validateContinuationAuthorization,validateSourceTransition,validateFreshAfterVerification} from './e4-recovery.mjs';
-import {singleOwnerAuthorizationFormat,authorizationReference} from './governance-transition.mjs';
+import {freshAfterFormat,recoveryFormat,validateRecoveryPredecessor,loadProtectedRecoveryContext,validateContinuationAuthorization,validateSourceTransition,validateFreshAfterVerification,singleOwnerFreshAfterFormat,validateSingleOwnerFreshAfterVerification,makeE4VerifyAfterCompletion,validateHistoricalE4Record,validateSingleOwnerE4VerifyAfterArtifact} from './e4-recovery.mjs';
+import {singleOwnerAuthorizationFormat,authorizationReference,validateSingleOwnerAuthorization} from './governance-transition.mjs';
 
 const PROJECT='mvvrejbrsiqihxkgwmtd';
 const HOST='aws-1-ap-northeast-2.pooler.supabase.com';
@@ -353,7 +353,7 @@ export async function runHostedPhaseExecutor(args,{
     execution:'NOT_RUN',
     usage:{
      e4Commit:'node backend/tools/hosted-phase-executor.mjs --e4-commit <E4_APPROVAL> <MANIFEST> <PACKET> <E4_COMMIT_ARTIFACT> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
-     e4VerifyAfter:'node backend/tools/hosted-phase-executor.mjs --e4-verify-after <MANIFEST> <PACKET> <E4_RECOVERY_RECORD> <CONTINUATION_AUTH> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
+     e4VerifyAfter:'node backend/tools/hosted-phase-executor.mjs --e4-verify-after <MANIFEST> <PACKET> <E4_RECOVERY_OR_HISTORICAL_RECORD> <RECOVERY_OR_CONTINUATION_AUTH> [E4_VERIFY_AFTER_ARTIFACT] <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR>',
      e5Observe:'node backend/tools/hosted-phase-executor.mjs --e5-observe <E5_APPROVAL> <MANIFEST> <PACKET> <E5_ARTIFACT> <E4_COMPLETION_OR_RECOVERY> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
      e6Install:'node backend/tools/hosted-phase-executor.mjs --e6-install <E6_APPROVAL> <MANIFEST> <PACKET> <E6_ARTIFACT> <E5_COMPLETION> <E5_OBSERVATION> <GENERATED_DIR> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
      e7Observe:'node backend/tools/hosted-phase-executor.mjs --e7-observe <E7_APPROVAL> <MANIFEST> <PACKET> <E7_ARTIFACT> <E6_COMPLETION> <E6_OBSERVATION> <ENV_FILE> <CA_FILE> <SOURCE_SHA> <NEW_OUT_DIR> [RECOVERY_PACKAGE]',
@@ -497,7 +497,65 @@ export async function runHostedPhaseExecutor(args,{
    return 0;
   }
   if(mode==='--e4-verify-after'){
-   if(args.length!==9)fail('INVALID_ARGS');
+   if(args.length!==9&&args.length!==10)fail('INVALID_ARGS');
+   if(args.length===10){
+    const [,manifestPath,packetPath,historicalPath,authorizationPath,artifactPath,envPath,caPath,source,outPath]=args;
+    if(!SHA40_RE.test(source))fail('INVALID_SOURCE_SHA');
+    const ck=checkout();if(ck.revision!==source||ck.dirty)fail('SOURCE_MISMATCH_OR_DIRTY');
+    const [manifestBytes,packetBytes,historicalBytes,authorizationBytes,artifactBytes,envBytes,caBytes]=await Promise.all([
+     manifestPath,packetPath,historicalPath,authorizationPath,artifactPath,envPath,caPath,
+    ].map(p=>load(p)));
+    const now=nowFn();
+    const authorization=parseStrictJson(authorizationBytes.toString('utf8'));
+    if(authorization.format!==singleOwnerAuthorizationFormat)fail('SINGLE_OWNER_RECOVERY_AUTH_REQUIRED');
+    const transitionBytes=await loadGovernanceTransition(authorization);
+    const manifest=parseStrictJson(manifestBytes.toString('utf8'));
+    const packet=decodeEvidencePacket(parseStrictJson(packetBytes.toString('utf8')));
+    const historical=validateHistoricalE4Record(historicalBytes,{now});
+    if(historical.record.manifestSha256!==digest(manifestBytes))fail('HISTORICAL_MANIFEST_MISMATCH');
+    const rt=parseStrictJson(packet.captures.find(c=>c.stage==='E1.7.4').text);
+    const snapshotQueryBytes=Buffer.from(snapshotSql,'utf8');
+    const policyQueryBytes=Buffer.from(policyQueryText([]),'utf8');
+    validateSingleOwnerE4VerifyAfterArtifact(artifactBytes,{source,manifestBytes,snapshotQueryBytes,policyQueryBytes,operator:authorization.operator});
+    validateSingleOwnerAuthorization(authorizationBytes,{stage:'E4',source,manifestBytes,artifactBytes,transitionBytes,now});
+    const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,governanceTransitionBytes:transitionBytes});
+    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E4_VERIFY_AFTER_EVIDENCE_INELIGIBLE');
+    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
+    const reservedDir=await makeOutDir(outPath);
+    const config=parseTargetConfig(envBytes,caBytes);
+    const target={...rt.target,tlsAuthorized:true};
+    client=await connectVerified(config,connect);
+    let snapshot,observedPolicy,identity;
+    try{
+     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+     await client.query("SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='2s'; SET LOCAL search_path=pg_catalog");
+     identity=await assertIdentity(client,{readOnly:true,expectedIdentity:rt.identity});
+     const snapRes=await client.query(snapshotSql);
+     if(snapRes.rows.length!==1)fail('E4_AFTER_SNAPSHOT_MISSING');
+     snapshot=snapRes.rows[0].snapshot;
+     observedPolicy=await capturePolicy(client,[]);
+    }finally{await client.query('ROLLBACK').catch(()=>{});}
+    if(!samePolicy(observedPolicy,packet.lifecycle.e4After.policy))fail('E4_AFTER_POLICY_MISMATCH');
+    assertPolicy(observedPolicy,policy,{phase:'E5'});
+    const observedAt=toUtcSecond(Math.max(Date.parse(historical.record.observedAt),nowFn()));
+    const verification={
+     format:singleOwnerFreshAfterFormat,version:1,stage:'E4',status:'PASS',project:PROJECT,
+     historicalRecordSha256:digest(historicalBytes),historicalSourceRevision:historical.record.historicalSourceRevision,
+     source,manifestSha256:digest(manifestBytes),artifactSha256:digest(artifactBytes),authorizationSha256:digest(authorizationBytes),
+     transitionSha256:digest(transitionBytes),target,identity,observedAt,
+     windowStart:authorization.startsAt,windowEnd:authorization.expiresAt,mutations:'NONE',snapshot,catalogPolicy:observedPolicy,
+     publicExecute:false,explicitGrantsPreserved:true,functionUnchanged:true,eventBindingsUnchanged:true,dependenciesUnchanged:true,samePolicy:true,assertPolicyE5:true,
+    };
+    const verificationBytes=Buffer.from(JSON.stringify(verification,null,2)+'\n','utf8');
+    validateSingleOwnerFreshAfterVerification(verificationBytes,{historicalRecordBytes:historicalBytes,authorizationBytes,transitionBytes,source,manifestBytes,artifactBytes,target,now:Math.max(nowFn(),Date.parse(observedAt))});
+    const completion=makeE4VerifyAfterCompletion({historicalRecordBytes:historicalBytes,freshAfterBytes:verificationBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes,source,now:Math.max(nowFn(),Date.parse(observedAt))});
+    const verificationPath=join(reservedDir,'e4-fresh-after-verification.json');
+    const completionPath=join(reservedDir,'e4-verify-after-completion.json');
+    await writeFile(verificationPath,verificationBytes);
+    await writeFile(completionPath,completion.bytes);
+    write(JSON.stringify({status:'E4_VERIFY_AFTER_SINGLE_OWNER_OK',stage:'E4_VERIFY_AFTER',mutations:'NONE',path:reservedDir,verificationPath,verificationSha256:digest(verificationBytes),completionPath,completionSha256:completion.completionSha256,afterSha256:snapshotHash(snapshot),observedAt,transitionSha256:digest(transitionBytes)}));
+    return 0;
+   }
    const [,manifestPath,packetPath,recoveryRecordPath,continuationAuthPath,envPath,caPath,source,outPath]=args;
    if(!SHA40_RE.test(source))fail('INVALID_SOURCE_SHA');
    const ck=checkout();if(ck.revision!==source||ck.dirty)fail('SOURCE_MISMATCH_OR_DIRTY');

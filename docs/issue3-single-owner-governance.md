@@ -16,7 +16,7 @@ The repository never creates either delegation. Each record must be supplied as 
 The schemas are implemented in `backend/tools/governance-transition.mjs`.
 The reviewable JSON Schema is [`docs/governance/issue3-single-owner-governance.schema.json`](governance/issue3-single-owner-governance.schema.json).
 
-`wms-governance-transition/v1` is the protected transition record. A proposed record has `status: "PROPOSED"` and an empty `delegationApprovals` array. It is intentionally inactive. An active record has exactly one validated delegation summary for each required authority and an activation record. The transition binds:
+`wms-governance-transition/v1` is the protected transition record. A proposed record has `status: "PROPOSED"` and empty `delegationApprovals` and `delegationRecords` arrays. It is intentionally inactive. An active record has exactly one validated delegation summary and one exact base64-encoded, SHA-256-bound original delegation record for each required authority, plus an activation record. Activation revalidates the original protected bytes, authority identities, distinct references, scope, source, plan digest, and validity window:
 
 - accountable owner `NewB-S2deeC0de` / Nguyễn Thế Anh;
 - the exact `reviewedGovernanceSourceRevision`;
@@ -24,7 +24,7 @@ The reviewable JSON Schema is [`docs/governance/issue3-single-owner-governance.s
 - no production or unrelated-project scope;
 - historical E4 `COMMITTED_VERIFIED`, unrecoverable original receipt, no E4 replay, no database reset, and no protected historical-evidence mutation.
 
-`wms-delegation-approval/v1` is external input. The two records are validated independently and then summarized into the active transition. The activation command does not sign, invent, or edit either approval.
+`wms-delegation-approval/v1` is external input. The two records are validated independently and then summarized into the active transition with their exact original bytes and hashes. A later validator can also be given the original protected bytes and will reject any byte mismatch. The activation command does not sign, invent, or edit either approval.
 
 `wms-single-owner-authorization/v1` is used for recovery, continuation, E5/E6/E7 phase authorization, exclusive windows, runtime acceptance, and final acceptance. It has an explicit `authorizationType`, `accountableOwner`, active `transitionSha256`, exact source/manifest/artifact hashes, phase requirements, and a source-bound execution window. It does not contain `approvedBy`, `privateReviewer`, `foundationOwner`, or a fabricated dual-approval field.
 
@@ -60,3 +60,18 @@ Before activation, the command must fail closed if either delegation is absent, 
 Single-owner governance removes repeated human approval dependencies only within the delegated scope. It does not remove exact source checkout and clean-tree checks, protected input ownership, manifest and artifact/SQL hashes, target/database identity, verify-full TLS, active windows, fresh catalog-backed observations, predecessor chains, transaction outcomes, durable failure ledgers, recovery controls, or atomic no-overwrite evidence output.
 
 The former `approvedBy` record is not reused. Historical E4 remains a committed verification fact; the missing original completion receipt is not reconstructed. `backend/tools/e4-recovery.mjs` accepts only a fresh read-only E4 verify-after record and creates an E5 predecessor marked `VERIFY_AFTER_ONLY`. It cannot authorize `--e4-commit` or any E4 replay.
+
+The single-owner catalog-backed verify-after executor uses the existing PR #34 snapshot, identity/TLS, policy, manifest, and predecessor gates. Its additional arguments are:
+
+```bash
+node backend/tools/hosted-phase-executor.mjs --e4-verify-after \
+  "$WMS_PROTECTED/manifest.json" "$WMS_PROTECTED/evidence-packet.json" \
+  "$WMS_PROTECTED/historical-e4-status.json" \
+  "$WMS_PROTECTED/e4-recovery-authorization.json" \
+  "$WMS_PROTECTED/e4-verify-after-artifact.json" \
+  "$WMS_PROTECTED/test.env" "$WMS_PROTECTED/supabase-ca.crt" "$SOURCE" \
+  "$WMS_PROTECTED/e4-verify-after-output" \
+  --governance-transition "$WMS_PROTECTED/issue3-governance-active.json"
+```
+
+It performs read-only catalog verification, writes both `e4-fresh-after-verification.json` and `e4-verify-after-completion.json`, and cannot replay E4 or synthesize the historical receipt.

@@ -44,7 +44,7 @@
     "transition": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["format", "version", "transitionId", "status", "accountableOwner", "reviewedGovernanceSourceRevision", "scope", "delegationRequirements", "conditions", "delegationApprovals"],
+      "required": ["format", "version", "transitionId", "status", "accountableOwner", "reviewedGovernanceSourceRevision", "scope", "delegationRequirements", "conditions", "delegationApprovals", "delegationRecords"],
       "properties": {
         "format": { "const": "wms-governance-transition/v1" },
         "version": { "const": 1 },
@@ -60,7 +60,21 @@
           "items": { "type": "object", "additionalProperties": false, "required": ["authorityId", "authorityRole", "decision", "independentlyVerifiableReferenceRequired"], "properties": { "authorityId": { "enum": ["DatBui1826", "chaengnchang"] }, "authorityRole": { "enum": ["Private Reviewer", "Foundation Owner"] }, "decision": { "const": "DELEGATE_SINGLE_OWNER" }, "independentlyVerifiableReferenceRequired": { "const": true } } }
         },
         "conditions": { "type": "object" },
-        "delegationApprovals": { "type": "array" }
+        "delegationApprovals": { "type": "array" },
+        "delegationRecords": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["authorityId", "authorityRole", "recordSha256", "recordBytesBase64"],
+            "properties": {
+              "authorityId": { "enum": ["DatBui1826", "chaengnchang"] },
+              "authorityRole": { "enum": ["Private Reviewer", "Foundation Owner"] },
+              "recordSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+              "recordBytesBase64": { "type": "string", "minLength": 4 }
+            }
+          }
+        }
       }
     },
     "delegation": {

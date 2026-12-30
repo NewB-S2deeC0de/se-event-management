@@ -97,6 +97,7 @@ export function makeProposedTransition({source,transitionId='issue3-single-owner
   delegationRequirements:delegationRequirements(),
   conditions:transitionConditions(),
   delegationApprovals:[],
+  delegationRecords:[],
  };
 }
 
@@ -123,7 +124,7 @@ function validateScope(scope){
 }
 
 function validateCommonTransition(record,{source}={}){
- fixedKeys(record,['format','version','transitionId','status','accountableOwner','reviewedGovernanceSourceRevision','scope','delegationRequirements','conditions','delegationApprovals',...(record.status==='ACTIVE'?['activation']:[])]);
+ fixedKeys(record,['format','version','transitionId','status','accountableOwner','reviewedGovernanceSourceRevision','scope','delegationRequirements','conditions','delegationApprovals','delegationRecords',...(record.status==='ACTIVE'?['activation']:[])]);
  need(record.format===transitionFormat&&record.version===1&&noPlaceholder(record.transitionId),'GOVERNANCE_TRANSITION_SHAPE');
  need(record.status==='PROPOSED'||record.status==='ACTIVE','GOVERNANCE_TRANSITION_STATUS');
  need(record.accountableOwner?.id===accountableOwner.id&&record.accountableOwner?.displayName===accountableOwner.displayName,'GOVERNANCE_OWNER_MISMATCH');
@@ -139,6 +140,7 @@ function validateCommonTransition(record,{source}={}){
   need(requirement.authorityId===expected.authorityId&&requirement.authorityRole===expected.authorityRole&&requirement.decision==='DELEGATE_SINGLE_OWNER'&&requirement.independentlyVerifiableReferenceRequired===true,'GOVERNANCE_DELEGATION_REQUIREMENT');
  }
  need(Array.isArray(record.delegationApprovals),'GOVERNANCE_DELEGATION_RECORDS');
+ need(Array.isArray(record.delegationRecords),'GOVERNANCE_DELEGATION_BYTES');
  return record;
 }
 
@@ -177,9 +179,25 @@ function delegationSummary(approval){
  };
 }
 
-function validateActiveDelegations(record,{now=Date.now()}={}){
+function decodeExactBase64(value){
+ need(text(value)&&Buffer.from(value,'base64').toString('base64')===value,'GOVERNANCE_DELEGATION_ENCODING');
+ return Buffer.from(value,'base64');
+}
+
+function delegationRecordBinding(approval,bytes){
+ return {
+  authorityId:approval.authorityId,
+  authorityRole:approval.authorityRole,
+  recordSha256:digest(bytes),
+  recordBytesBase64:Buffer.from(bytes).toString('base64'),
+ };
+}
+
+function validateActiveDelegations(record,{now=Date.now(),delegationRecordBytes=null}={}){
  need(record.delegationApprovals.length===2,'GOVERNANCE_DELEGATIONS_INCOMPLETE');
- const seen=new Set();
+ need(record.delegationRecords.length===2,'GOVERNANCE_DELEGATION_BYTES');
+ if(delegationRecordBytes)need(Array.isArray(delegationRecordBytes)&&delegationRecordBytes.length===2,'GOVERNANCE_DELEGATION_BYTES');
+ const seen=new Set(),references=new Set();
  for(const [index,approval] of record.delegationApprovals.entries()){
   fixedKeys(approval,['authorityId','authorityRole','approvalReference','approvalSha256','reference','source','transitionPlanSha256','issuedAt','expiresAt']);
   const expected=delegationAuthorities[index];
@@ -187,23 +205,35 @@ function validateActiveDelegations(record,{now=Date.now()}={}){
   seen.add(approval.authorityId);
   need(SHA64.test(approval.approvalSha256)&&noPlaceholder(approval.approvalReference),'GOVERNANCE_DELEGATION_HASH');
   validateReference(approval.reference);
+  need(!references.has(approval.approvalReference),'GOVERNANCE_DELEGATION_REFERENCES_NOT_DISTINCT');
+  references.add(approval.approvalReference);
   need(approval.approvalReference===approval.reference.externalId&&approval.source===record.reviewedGovernanceSourceRevision&&approval.transitionPlanSha256===transitionPlanDigest(record),'GOVERNANCE_DELEGATION_BINDING');
-  need(instant(approval.issuedAt)&&instant(approval.expiresAt)&&Date.parse(approval.expiresAt)>now,'GOVERNANCE_DELEGATION_EXPIRED');
+  const binding=record.delegationRecords[index];
+  fixedKeys(binding,['authorityId','authorityRole','recordSha256','recordBytesBase64']);
+  need(binding.authorityId===approval.authorityId&&binding.authorityRole===approval.authorityRole&&SHA64.test(binding.recordSha256),'GOVERNANCE_DELEGATION_BYTES');
+  const raw=decodeExactBase64(binding.recordBytesBase64);
+  need(digest(raw)===binding.recordSha256,'GOVERNANCE_DELEGATION_DIGEST');
+  if(delegationRecordBytes){
+   need(Buffer.isBuffer(delegationRecordBytes[index])&&Buffer.compare(raw,delegationRecordBytes[index])===0,'GOVERNANCE_DELEGATION_BYTES_MISMATCH');
+  }
+  const original=validateDelegationApproval(raw,{authorityId:approval.authorityId,source:record.reviewedGovernanceSourceRevision,transitionPlanSha256:transitionPlanDigest(record),now});
+  need(canonical(delegationSummary(original))===canonical(approval),'GOVERNANCE_DELEGATION_BINDING');
  }
  need(seen.size===2,'GOVERNANCE_DELEGATIONS_INCOMPLETE');
  fixedKeys(record.activation,['activatedAt','activatedBy','delegationCount']);
  need(instant(record.activation.activatedAt)&&noPlaceholder(record.activation.activatedBy)&&record.activation.delegationCount===2&&Date.parse(record.activation.activatedAt)<=now,'GOVERNANCE_ACTIVATION_INVALID');
 }
 
-export function validateGovernanceTransition(bytes,{source,now=Date.now(),allowProposed=true}={}){
+export function validateGovernanceTransition(bytes,{source,now=Date.now(),allowProposed=true,delegationRecordBytes=null}={}){
  const record=json(Buffer.from(bytes),'GOVERNANCE_TRANSITION_JSON');
  validateCommonTransition(record,{source});
  if(record.status==='PROPOSED'){
   need(record.delegationApprovals.length===0,'PROPOSED_TRANSITION_HAS_APPROVALS');
+  need(record.delegationRecords.length===0,'PROPOSED_TRANSITION_HAS_DELEGATION_BYTES');
   need(allowProposed===true,'GOVERNANCE_TRANSITION_INACTIVE');
   return {status:'INACTIVE_PENDING_DELEGATION',active:false,record,transitionSha256:digest(bytes),transitionPlanSha256:transitionPlanDigest(record)};
  }
- validateActiveDelegations(record,{now});
+ validateActiveDelegations(record,{now,delegationRecordBytes});
  return {status:'ACTIVE',active:true,record,transitionSha256:digest(bytes),transitionPlanSha256:transitionPlanDigest(record)};
 }
 
@@ -222,9 +252,9 @@ export function activateGovernanceTransition(proposedBytes,privateReviewerBytes,
  const planSha256=transitionPlanDigest(proposed);
  const privateReviewer=validateDelegationApproval(Buffer.from(privateReviewerBytes),{authorityId:'DatBui1826',source:proposed.reviewedGovernanceSourceRevision,transitionPlanSha256:planSha256,now});
  const foundationOwner=validateDelegationApproval(Buffer.from(foundationOwnerBytes),{authorityId:'chaengnchang',source:proposed.reviewedGovernanceSourceRevision,transitionPlanSha256:planSha256,now});
- const record={...proposed,status:'ACTIVE',delegationApprovals:[delegationSummary(privateReviewer),delegationSummary(foundationOwner)],activation:{activatedAt:utcSecond(),activatedBy,delegationCount:2}};
+ const record={...proposed,status:'ACTIVE',delegationApprovals:[delegationSummary(privateReviewer),delegationSummary(foundationOwner)],delegationRecords:[delegationRecordBinding(privateReviewer,Buffer.from(privateReviewerBytes)),delegationRecordBinding(foundationOwner,Buffer.from(foundationOwnerBytes))],activation:{activatedAt:utcSecond(),activatedBy,delegationCount:2}};
  const bytes=Buffer.from(JSON.stringify(record,null,2)+'\n','utf8');
- validateGovernanceTransition(bytes,{source:proposed.reviewedGovernanceSourceRevision,now,allowProposed:false});
+ validateGovernanceTransition(bytes,{source:proposed.reviewedGovernanceSourceRevision,now,allowProposed:false,delegationRecordBytes:[Buffer.from(privateReviewerBytes),Buffer.from(foundationOwnerBytes)]});
  return {record,bytes,transitionSha256:digest(bytes),transitionPlanSha256:planSha256};
 }
 
@@ -324,11 +354,11 @@ async function cli(args){
    return 0;
   }
   if(args.length===5&&args[0]==='--activate'){
-   const [,,proposedPath,privatePath,foundationPath]=args;
+   const [,proposedPath,privatePath,foundationPath,activePath]=args;
    const root=join(homedir(),'.config/wms-test');
    const [proposed,privateApproval,foundationApproval]=await Promise.all([proposedPath,privatePath,foundationPath].map(path=>readProtectedGovernanceRecord(path,{root})));
    const activated=activateGovernanceTransition(proposed,privateApproval,foundationApproval,{});
-   const output=await writeProtectedGovernanceRecord(args[4],activated.bytes,{root});
+   const output=await writeProtectedGovernanceRecord(activePath,activated.bytes,{root});
    console.log(JSON.stringify({status:'ACTIVE',path:output,transitionSha256:activated.transitionSha256},null,2));
    return 0;
   }

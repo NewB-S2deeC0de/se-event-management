@@ -109,4 +109,17 @@ node backend/tools/e4-recovery.mjs --verify-after \
   <MANIFEST> <ARTIFACT> <SOURCE_SHA> <OUTPUT_COMPLETION>
 ```
 
+For the actual catalog-backed single-owner E4 boundary, run the executor with the historical status, recovery authorization, and verify-after artifact. It performs the read-only snapshot/policy/identity/TLS checks and writes the fresh verification plus the E4-shaped predecessor used by E5:
+
+```bash
+node backend/tools/hosted-phase-executor.mjs --e4-verify-after \
+  "$WMS_PROTECTED/manifest.json" "$WMS_PROTECTED/evidence-packet.json" \
+  "$WMS_PROTECTED/historical-e4-status.json" \
+  "$WMS_PROTECTED/e4-recovery-authorization.json" \
+  "$WMS_PROTECTED/e4-verify-after-artifact.json" \
+  "$WMS_PROTECTED/test.env" "$WMS_PROTECTED/supabase-ca.crt" "$SOURCE" \
+  "$WMS_PROTECTED/e4-verify-after-output" \
+  --governance-transition "$WMS_PROTECTED/issue3-governance-active.json"
+```
+
 This path preserves historical dual-approval validation for the recovery package. It does not rewrite legacy records or create approvals for either authority.

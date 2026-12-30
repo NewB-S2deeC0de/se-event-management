@@ -246,6 +246,7 @@ export function makeContinuationArtifacts({source,operator,bootstrapPlan,e6Recei
 // the historical recovery package above: it never replays E4 or mutates SQL.
 export const historicalE4Format='wms-e4-historical-status/v1';
 export const singleOwnerFreshAfterFormat='wms-e4-fresh-after-verification/v1';
+export const singleOwnerE4VerifyAfterArtifactFormat='wms-e4-verify-after-artifact/v1';
 
 function validateSingleOwnerIdentity(identity){
  fixedKeys(identity,['current_user','session_user','database','server_version','version_num','read_only','recovery']);
@@ -265,7 +266,7 @@ export function validateHistoricalE4Record(bytes,{source,now=Date.now()}={}){
 
 export function validateSingleOwnerFreshAfterVerification(bytes,{historicalRecordBytes,authorizationBytes,transitionBytes,source,manifestBytes,artifactBytes,target,now=Date.now()}={}){
  const verification=json(Buffer.from(bytes),'FRESH_AFTER_JSON');
- fixedKeys(verification,['format','version','stage','status','project','historicalRecordSha256','historicalSourceRevision','source','manifestSha256','artifactSha256','authorizationSha256','transitionSha256','target','identity','observedAt','windowStart','windowEnd','mutations','publicExecute','explicitGrantsPreserved','functionUnchanged','eventBindingsUnchanged','dependenciesUnchanged','samePolicy','assertPolicyE5']);
+ fixedKeys(verification,['format','version','stage','status','project','historicalRecordSha256','historicalSourceRevision','source','manifestSha256','artifactSha256','authorizationSha256','transitionSha256','target','identity','observedAt','windowStart','windowEnd','mutations','snapshot','catalogPolicy','publicExecute','explicitGrantsPreserved','functionUnchanged','eventBindingsUnchanged','dependenciesUnchanged','samePolicy','assertPolicyE5']);
  need(verification.format===singleOwnerFreshAfterFormat&&verification.version===1&&verification.stage==='E4'&&verification.status==='PASS'&&verification.project===PROJECT&&verification.mutations==='NONE','FRESH_AFTER_STATUS');
  const historical=validateHistoricalE4Record(Buffer.from(historicalRecordBytes),{now});
  need(verification.historicalRecordSha256===historical.recordSha256&&verification.historicalSourceRevision===historical.record.historicalSourceRevision,'FRESH_AFTER_HISTORICAL_BINDING');
@@ -285,6 +286,17 @@ export function validateSingleOwnerFreshAfterVerification(bytes,{historicalRecor
  need(start<=observed&&observed<end&&observed<=now,'FRESH_AFTER_WINDOW');
  for(const key of ['publicExecute','explicitGrantsPreserved','functionUnchanged','eventBindingsUnchanged','dependenciesUnchanged','samePolicy','assertPolicyE5'])need(verification[key]===(['publicExecute'].includes(key)?false:true),'FRESH_AFTER_POLICY');
  return {verification,verificationSha256:digest(bytes),historical,authorization,transition};
+}
+
+export function validateSingleOwnerE4VerifyAfterArtifact(bytes,{source,manifestBytes,snapshotQueryBytes,policyQueryBytes,operator}={}){
+ const artifact=json(Buffer.from(bytes),'E4_VERIFY_AFTER_ARTIFACT_JSON');
+ fixedKeys(artifact,['format','version','stage','operation','project','source','actor','operator','manifestSha256','snapshotQuerySha256','policyQuerySha256','mutations']);
+ need(artifact.format===singleOwnerE4VerifyAfterArtifactFormat&&artifact.version===1&&artifact.stage==='E4'&&artifact.operation==='E4_VERIFY_AFTER_READ_ONLY'&&artifact.project===PROJECT&&artifact.actor==='postgres'&&artifact.mutations==='NONE','E4_VERIFY_AFTER_ARTIFACT_SHAPE');
+ need(SHA40.test(artifact.source)&&artifact.source===source&&text(artifact.operator)&&(!operator||artifact.operator===operator),'E4_VERIFY_AFTER_ARTIFACT_IDENTITY');
+ need(SHA64.test(artifact.manifestSha256)&&Buffer.isBuffer(manifestBytes)&&artifact.manifestSha256===digest(manifestBytes),'E4_VERIFY_AFTER_ARTIFACT_MANIFEST');
+ need(SHA64.test(artifact.snapshotQuerySha256)&&Buffer.isBuffer(snapshotQueryBytes)&&artifact.snapshotQuerySha256===digest(snapshotQueryBytes),'E4_VERIFY_AFTER_ARTIFACT_SNAPSHOT_QUERY');
+ need(SHA64.test(artifact.policyQuerySha256)&&Buffer.isBuffer(policyQueryBytes)&&artifact.policyQuerySha256===digest(policyQueryBytes),'E4_VERIFY_AFTER_ARTIFACT_POLICY_QUERY');
+ return artifact;
 }
 
 // Produces an E4-shaped predecessor for the existing E5 executor. It is
@@ -315,7 +327,7 @@ async function singleOwnerCli(args){
    return 0;
   }
   if(args.length!==9||args[0]!=='--verify-after')throw Object.assign(Error('INVALID_ARGS'),{code:'INVALID_ARGS'});
-  const [,,historicalPath,freshPath,authorizationPath,transitionPath,manifestPath,artifactPath,source,outputPath]=args;
+  const [,historicalPath,freshPath,authorizationPath,transitionPath,manifestPath,artifactPath,source,outputPath]=args;
   const root=join(homedir(),'.config/wms-test');
   const [historicalBytes,freshBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes]=await Promise.all([historicalPath,freshPath,authorizationPath,transitionPath,manifestPath,artifactPath].map(path=>readProtectedGovernanceRecord(path,{root})));
   const result=makeE4VerifyAfterCompletion({historicalRecordBytes:historicalBytes,freshAfterBytes:freshBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes,source});
