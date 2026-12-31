@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {runHostedPhaseExecutor} from '../tools/hosted-phase-executor.mjs';
 import {localEvidence} from './support/r2-evidence.mjs';
 import {encodeEvidencePacket,evidenceEligibility,captureReceipts,loadProtectedPhaseContext,verifyProtectedPhaseObservations} from '../tools/manifest-evidence.mjs';
-import {makeLifecycle,phaseNames} from '../tools/evidence-phases.mjs';
-import {historicalE4Format,singleOwnerE4VerifyAfterArtifactFormat} from '../tools/e4-recovery.mjs';
+import {makeLifecycle,phaseNames,historicalSourceProvenance} from '../tools/evidence-phases.mjs';
+import {historicalE4Format,singleOwnerE4VerifyAfterArtifactFormat,validateSingleOwnerFreshAfterVerification} from '../tools/e4-recovery.mjs';
 import {snapshotSql,normalizeSnapshot} from '../tools/h02-rehearsal.mjs';
 import {contextSql,functionSnapshotSql,policyQueryText,targetSignatures} from '../tools/catalog-policy.mjs';
 import {approvedRealtimeResidualAcceptance} from '../tools/realtime-deny.mjs';
@@ -536,11 +536,16 @@ test('E6 edge cases: partial CREATE ROLE tracking, post-commit expiry ledger, de
 test('full E5 -> E6 -> E7 chain accepts explicit single-owner phase authorizations after an E4 verify-after predecessor',async()=>{
  const {x}=buildHostedFixture(HISTORICAL_SOURCE);
  x.manifest.review.expiresAt=HISTORICAL_EXPIRES;
- const manifestBytes=jsonBuf(x.manifest);
  const packet=structuredClone(x.evidencePacket);
+ const rt=JSON.parse(packet.captures.find(capture=>capture.stage==='E1.7.4').text);
+ const historicalTransitionSources=Object.fromEntries(Object.entries(historicalSourceProvenance).map(([name,entry])=>[name,entry.sha256]));
+ packet.lifecycle=makeLifecycle(packet.lifecycle.e1.policy,packet.lifecycle.e1.observationSha256,{bootstrapPlan:packet.lifecycle.plan.bootstrapPlan,observations:captureReceipts(packet.phaseCaptures),transitionSources:historicalTransitionSources});
+ x.manifest.evidenceBinding.lifecycleSha256=packet.lifecycle.planSha256;
+ const manifestBytes=jsonBuf(x.manifest);
  packet.register.expiresAt=HISTORICAL_EXPIRES;
  packet.register.manifestSha256=fingerprint(x.manifest);
  packet.register.privateReview.manifestSha256=fingerprint(x.manifest);
+ packet.register.lifecycleSha256=packet.lifecycle.planSha256;
  packet.registerSha256=fingerprint(packet.register);
  x.evidencePacket=packet;
  const packetBytes=jsonBuf(encodeEvidencePacket(packet));
@@ -569,6 +574,18 @@ test('full E5 -> E6 -> E7 chain accepts explicit single-owner phase authorizatio
  assert.ok(files.has('out4/e4-recovery-authorization.json'));
  assert.ok(files.has('out4/e4-verify-after-artifact.json'));
  assert.ok(files.has('out4/issue3-governance-active.json'));
+ const alteredFresh=JSON.parse(files.get('out4/e4-fresh-after-verification.json').toString('utf8'));
+ alteredFresh.snapshot={...alteredFresh.snapshot,definition:`${alteredFresh.snapshot.definition}\n`};
+ assert.throws(()=>validateSingleOwnerFreshAfterVerification(jsonBuf(alteredFresh),{
+  historicalRecordBytes:files.get('out4/historical-e4-status.json'),
+  authorizationBytes:files.get('out4/e4-recovery-authorization.json'),
+  transitionBytes:files.get('out4/issue3-governance-active.json'),
+  manifestBytes:manifestBytes,
+  artifactBytes:files.get('out4/e4-verify-after-artifact.json'),
+  source:SOURCE,
+  target:{...rt.target,tlsAuthorized:true},
+  now:Date.now(),
+ }),/FRESH_AFTER_SNAPSHOT_HASH/);
  const wrongHistorical=JSON.parse(historical.toString('utf8'));wrongHistorical.afterSha256='0'.repeat(64);
  const wrongFiles=new Map(files);wrongFiles.set('wrong-historical',jsonBuf(wrongHistorical));
  const wrongMem=makeMemoryFs(wrongFiles);

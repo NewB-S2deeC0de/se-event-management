@@ -15,6 +15,10 @@ import {
 } from '../tools/governance-transition.mjs';
 import {checkOperationRecord} from '../tools/test-operation-gates.mjs';
 import {makeE4VerifyAfterCompletion,validateSingleOwnerFreshAfterVerification,historicalE4Format,singleOwnerFreshAfterFormat} from '../tools/e4-recovery.mjs';
+import {canonical} from '../tools/strict-json.mjs';
+import {normalizeFunction} from '../tools/strict-manifest.mjs';
+import {normalizeSnapshot} from '../tools/h02-rehearsal.mjs';
+import {fn} from './support/manifest-fixtures.mjs';
 
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const bytes=value=>Buffer.from(JSON.stringify(value,null,2)+'\n');
@@ -22,6 +26,9 @@ const SOURCE='a'.repeat(40);
 const NOW=Date.parse('2098-12-30T12:00:00Z');
 const manifestBytes=bytes({status:'LOCAL_CANDIDATE_PENDING_REVIEW',review:{externalApprovalRequired:true,expiresAt:'2099-01-01T00:00:00Z'}});
 const artifactBytes=bytes({format:'wms-phase-operation/v1',stage:'E5',source:SOURCE});
+const normalizedFunction=normalizeFunction(fn());
+const validSnapshot={identity:normalizedFunction.signature,owner:normalizedFunction.owner,definition:normalizedFunction.definition,config:normalizedFunction.configuration,securityDefiner:normalizedFunction.securityDefiner,returnType:normalizedFunction.returnType,language:normalizedFunction.language,kind:normalizedFunction.kind,volatility:normalizedFunction.volatility,parallel:normalizedFunction.parallel,leakproof:normalizedFunction.leakproof,strict:normalizedFunction.strict,returnsSet:normalizedFunction.returnsSet,cost:normalizedFunction.cost,rows:normalizedFunction.rows,support:normalizedFunction.support,rawAcl:normalizedFunction.rawAcl,acl:normalizedFunction.acl,events:[],dependencies:[],sharedDependencies:[]};
+const validSnapshotSha=sha(canonical(normalizeSnapshot(validSnapshot)));
 
 function delegation(authorityId,authorityRole,planSha){
  return bytes({
@@ -102,8 +109,8 @@ test('historical E4 remains committed-verified and fresh-after is bound to the s
   format:singleOwnerAuthorizationFormat,version:1,authorizationType:'RECOVERY',stage:'E4',environment:'isolated-test',project:'mvvrejbrsiqihxkgwmtd',issue:'3',scope:transitionScope(),source:SOURCE,
   manifestSha256:sha(manifestBytes),artifactSha256:sha(recoveryArtifact),actor:'postgres',operator:accountableOwner.id,accountableOwner,transitionSha256:active.transitionSha256,authorizationReference:'SO-E4-VERIFY-AFTER-20261230-01',startsAt:'2026-12-30T00:00:00Z',expiresAt:'2099-01-01T00:00:00Z',allowedOperations:['E4_VERIFY_AFTER'],requirements:Object.fromEntries(phaseRequirements.E4.map(key=>[key,`OWNER_VERIFIED_${key}`])),
  });
- const historicalBytes=bytes({format:historicalE4Format,version:1,stage:'E4',status:'COMMITTED_VERIFIED',project:'mvvrejbrsiqihxkgwmtd',historicalSourceRevision:'d'.repeat(40),manifestSha256:'e'.repeat(64),afterSha256:'f'.repeat(64),originalCompletionReceiptAvailable:false,originalResultStatus:'UNRECOVERABLE',mutationReplayAllowed:false,approvalRequirements:Object.fromEntries(phaseRequirements.E4.map(key=>[key,`HISTORICAL_APPROVAL_${key}`])),observedAt:'2026-12-29T12:00:00Z',verificationReference:'CdYRNA-HISTORICAL-VERIFICATION'});
- const freshBytes=bytes({format:singleOwnerFreshAfterFormat,version:1,stage:'E4',status:'PASS',project:'mvvrejbrsiqihxkgwmtd',historicalRecordSha256:sha(historicalBytes),historicalSourceRevision:'d'.repeat(40),source:SOURCE,manifestSha256:sha(manifestBytes),artifactSha256:sha(recoveryArtifact),authorizationSha256:sha(recoveryAuth),transitionSha256:active.transitionSha256,afterSha256:'f'.repeat(64),target:{project:'mvvrejbrsiqihxkgwmtd',host:'aws-1-ap-northeast-2.pooler.supabase.com',port:5432,tlsAuthorized:true,tlsPolicy:'verify-full'},identity:{current_user:'postgres',session_user:'postgres',database:'postgres',server_version:'17.12',version_num:'170012',read_only:'on',recovery:false},observedAt:'2026-12-30T01:00:00Z',windowStart:'2026-12-30T00:00:00Z',windowEnd:'2099-01-01T00:00:00Z',mutations:'NONE',snapshot:{},catalogPolicy:{},publicExecute:false,explicitGrantsPreserved:true,functionUnchanged:true,eventBindingsUnchanged:true,dependenciesUnchanged:true,samePolicy:true,assertPolicyE5:true});
+ const historicalBytes=bytes({format:historicalE4Format,version:1,stage:'E4',status:'COMMITTED_VERIFIED',project:'mvvrejbrsiqihxkgwmtd',historicalSourceRevision:'d'.repeat(40),manifestSha256:'e'.repeat(64),afterSha256:validSnapshotSha,originalCompletionReceiptAvailable:false,originalResultStatus:'UNRECOVERABLE',mutationReplayAllowed:false,approvalRequirements:Object.fromEntries(phaseRequirements.E4.map(key=>[key,`HISTORICAL_APPROVAL_${key}`])),observedAt:'2026-12-29T12:00:00Z',verificationReference:'CdYRNA-HISTORICAL-VERIFICATION'});
+ const freshBytes=bytes({format:singleOwnerFreshAfterFormat,version:1,stage:'E4',status:'PASS',project:'mvvrejbrsiqihxkgwmtd',historicalRecordSha256:sha(historicalBytes),historicalSourceRevision:'d'.repeat(40),source:SOURCE,manifestSha256:sha(manifestBytes),artifactSha256:sha(recoveryArtifact),authorizationSha256:sha(recoveryAuth),transitionSha256:active.transitionSha256,afterSha256:validSnapshotSha,target:{project:'mvvrejbrsiqihxkgwmtd',host:'aws-1-ap-northeast-2.pooler.supabase.com',port:5432,tlsAuthorized:true,tlsPolicy:'verify-full'},identity:{current_user:'postgres',session_user:'postgres',database:'postgres',server_version:'17.12',version_num:'170012',read_only:'on',recovery:false},observedAt:'2026-12-30T01:00:00Z',windowStart:'2026-12-30T00:00:00Z',windowEnd:'2099-01-01T00:00:00Z',mutations:'NONE',snapshot:validSnapshot,catalogPolicy:{},publicExecute:false,explicitGrantsPreserved:true,functionUnchanged:true,eventBindingsUnchanged:true,dependenciesUnchanged:true,samePolicy:true,assertPolicyE5:true});
  const checked=validateSingleOwnerFreshAfterVerification(freshBytes,{historicalRecordBytes:historicalBytes,authorizationBytes:recoveryAuth,transitionBytes:active.bytes,source:SOURCE,manifestBytes,artifactBytes:recoveryArtifact,now:NOW});
  assert.equal(checked.verification.status,'PASS');
  const predecessor=makeE4VerifyAfterCompletion({historicalRecordBytes:historicalBytes,freshAfterBytes:freshBytes,authorizationBytes:recoveryAuth,transitionBytes:active.bytes,manifestBytes,artifactBytes:recoveryArtifact,source:SOURCE,now:NOW});

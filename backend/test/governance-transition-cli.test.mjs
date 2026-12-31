@@ -16,6 +16,10 @@ import {
  singleOwnerAuthorizationFormat,
 } from '../tools/governance-transition.mjs';
 import {historicalE4Format,singleOwnerFreshAfterFormat} from '../tools/e4-recovery.mjs';
+import {canonical} from '../tools/strict-json.mjs';
+import {normalizeFunction} from '../tools/strict-manifest.mjs';
+import {normalizeSnapshot} from '../tools/h02-rehearsal.mjs';
+import {fn} from './support/manifest-fixtures.mjs';
 
 const SOURCE='a'.repeat(40);
 const PROJECT='mvvrejbrsiqihxkgwmtd';
@@ -24,6 +28,9 @@ const bytes=value=>Buffer.from(JSON.stringify(value,null,2)+'\n','utf8');
 const utc=ms=>new Date(ms).toISOString().replace(/\.\d{3}Z$/u,'Z');
 const governanceCli=fileURLToPath(new URL('../tools/governance-transition.mjs',import.meta.url));
 const recoveryCli=fileURLToPath(new URL('../tools/e4-recovery.mjs',import.meta.url));
+const normalizedFunction=normalizeFunction(fn());
+const validSnapshot={identity:normalizedFunction.signature,owner:normalizedFunction.owner,definition:normalizedFunction.definition,config:normalizedFunction.configuration,securityDefiner:normalizedFunction.securityDefiner,returnType:normalizedFunction.returnType,language:normalizedFunction.language,kind:normalizedFunction.kind,volatility:normalizedFunction.volatility,parallel:normalizedFunction.parallel,leakproof:normalizedFunction.leakproof,strict:normalizedFunction.strict,returnsSet:normalizedFunction.returnsSet,cost:normalizedFunction.cost,rows:normalizedFunction.rows,support:normalizedFunction.support,rawAcl:normalizedFunction.rawAcl,acl:normalizedFunction.acl,events:[],dependencies:[],sharedDependencies:[]};
+const validSnapshotSha=digest(canonical(normalizeSnapshot(validSnapshot)));
 const run=(script,args,env)=>{
  const result=spawnSync(process.execPath,[script,...args],{encoding:'utf8',env:{...process.env,...env}});
  assert.equal(result.error,undefined,result.error?.message);
@@ -74,8 +81,8 @@ test('governance and E4 recovery CLIs execute the corrected argument workflow wi
    authorizationReference:'SO-E4-CLI-1001',startsAt:issuedAt,expiresAt:'2099-01-01T00:00:00Z',allowedOperations:['E4_VERIFY_AFTER'],
    requirements:Object.fromEntries(phaseRequirements.E4.map(key=>[key,'OWNER_GATE_REFERENCE_'+key])),
   });
-  const historical=bytes({format:historicalE4Format,version:1,stage:'E4',status:'COMMITTED_VERIFIED',project:PROJECT,historicalSourceRevision:'d'.repeat(40),manifestSha256:digest(manifest),afterSha256:'e'.repeat(64),originalCompletionReceiptAvailable:false,originalResultStatus:'UNRECOVERABLE',mutationReplayAllowed:false,approvalRequirements:Object.fromEntries(phaseRequirements.E4.map(key=>[key,'HISTORICAL_APPROVAL_'+key])),observedAt:utc(Date.now()-120000),verificationReference:'CdYRNA-HISTORICAL-CLI'});
-  const fresh=bytes({format:singleOwnerFreshAfterFormat,version:1,stage:'E4',status:'PASS',project:PROJECT,historicalRecordSha256:digest(historical),historicalSourceRevision:'d'.repeat(40),source:SOURCE,manifestSha256:digest(manifest),artifactSha256:digest(artifact),authorizationSha256:digest(authorization),transitionSha256:digest(activeBytes),afterSha256:'e'.repeat(64),target:{project:PROJECT,host:'aws-1-ap-northeast-2.pooler.supabase.com',port:5432,tlsAuthorized:true,tlsPolicy:'verify-full'},identity:{current_user:'postgres',session_user:'postgres',database:'postgres',server_version:'17.12',version_num:'170012',read_only:'on',recovery:false},observedAt:utc(Date.now()-30000),windowStart:issuedAt,windowEnd:'2099-01-01T00:00:00Z',mutations:'NONE',snapshot:{},catalogPolicy:{},publicExecute:false,explicitGrantsPreserved:true,functionUnchanged:true,eventBindingsUnchanged:true,dependenciesUnchanged:true,samePolicy:true,assertPolicyE5:true});
+  const historical=bytes({format:historicalE4Format,version:1,stage:'E4',status:'COMMITTED_VERIFIED',project:PROJECT,historicalSourceRevision:'d'.repeat(40),manifestSha256:digest(manifest),afterSha256:validSnapshotSha,originalCompletionReceiptAvailable:false,originalResultStatus:'UNRECOVERABLE',mutationReplayAllowed:false,approvalRequirements:Object.fromEntries(phaseRequirements.E4.map(key=>[key,'HISTORICAL_APPROVAL_'+key])),observedAt:utc(Date.now()-120000),verificationReference:'CdYRNA-HISTORICAL-CLI'});
+  const fresh=bytes({format:singleOwnerFreshAfterFormat,version:1,stage:'E4',status:'PASS',project:PROJECT,historicalRecordSha256:digest(historical),historicalSourceRevision:'d'.repeat(40),source:SOURCE,manifestSha256:digest(manifest),artifactSha256:digest(artifact),authorizationSha256:digest(authorization),transitionSha256:digest(activeBytes),afterSha256:validSnapshotSha,target:{project:PROJECT,host:'aws-1-ap-northeast-2.pooler.supabase.com',port:5432,tlsAuthorized:true,tlsPolicy:'verify-full'},identity:{current_user:'postgres',session_user:'postgres',database:'postgres',server_version:'17.12',version_num:'170012',read_only:'on',recovery:false},observedAt:utc(Date.now()-30000),windowStart:issuedAt,windowEnd:'2099-01-01T00:00:00Z',mutations:'NONE',snapshot:validSnapshot,catalogPolicy:{},publicExecute:false,explicitGrantsPreserved:true,functionUnchanged:true,eventBindingsUnchanged:true,dependenciesUnchanged:true,samePolicy:true,assertPolicyE5:true});
   await put('historical.json',historical);await put('fresh.json',fresh);await put('recovery-auth.json',authorization);await put('manifest.json',manifest);await put('artifact.json',artifact);
   const verify=run(recoveryCli,['--verify-after',sourcePath('historical.json'),sourcePath('fresh.json'),sourcePath('recovery-auth.json'),activePath,sourcePath('manifest.json'),sourcePath('artifact.json'),SOURCE,sourcePath('completion.json')],env);
   assert.equal(verify.code,0,verify.stderr||verify.stdout);

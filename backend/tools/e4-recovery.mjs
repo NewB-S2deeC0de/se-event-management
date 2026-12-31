@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {homedir} from 'node:os';
 import {parseStrictJson,fixedKeys,canonical} from './strict-json.mjs';
 import {fingerprint,normalizeFunction} from './strict-manifest.mjs';
-import {normalizeSnapshot} from './h02-rehearsal.mjs';
+import {normalizeSnapshot,snapshotSql} from './h02-rehearsal.mjs';
 import {assertPolicy,policyQueryText} from './catalog-policy.mjs';
 import {samePolicy} from './evidence-phases.mjs';
 import {ALLOWED_CONTINUATION_OPS,APPROVAL_PROVENANCE_TRUST_MODEL,protectedBytes,validateDualApprovals} from './test-operation-gates.mjs';
@@ -247,6 +247,18 @@ export function makeContinuationArtifacts({source,operator,bootstrapPlan,e6Recei
 export const historicalE4Format='wms-e4-historical-status/v1';
 export const singleOwnerFreshAfterFormat='wms-e4-fresh-after-verification/v1';
 export const singleOwnerE4VerifyAfterArtifactFormat='wms-e4-verify-after-artifact/v1';
+export const singleOwnerPredecessorChainFormat='wms-single-owner-predecessor-chain/v1';
+export const singleOwnerPredecessorChainFiles=Object.freeze({
+ completion:'single-owner-e4-completion.json',
+ historical:'single-owner-historical-e4-status.json',
+ freshAfter:'single-owner-e4-fresh-after.json',
+ authorization:'single-owner-e4-authorization.json',
+ artifact:'single-owner-e4-artifact.json',
+ transition:'single-owner-e4-transition.json',
+ e5Completion:'single-owner-e5-completion.json',
+ e5Observation:'single-owner-e5-observation.json',
+ chain:'single-owner-predecessor-chain.json',
+});
 
 function validateSingleOwnerIdentity(identity){
  fixedKeys(identity,['current_user','session_user','database','server_version','version_num','read_only','recovery']);
@@ -287,6 +299,7 @@ export function validateSingleOwnerFreshAfterVerification(bytes,{historicalRecor
  need(instant(verification.observedAt)&&instant(verification.windowStart)&&instant(verification.windowEnd)&&verification.windowStart===authorization.startsAt&&verification.windowEnd===authorization.expiresAt,'FRESH_AFTER_WINDOW_BINDING');
  const observed=Date.parse(verification.observedAt),start=Date.parse(verification.windowStart),end=Date.parse(verification.windowEnd);
  need(start<=observed&&observed<end&&observed<=now,'FRESH_AFTER_WINDOW');
+ need(digest(canonical(normalizeSnapshot(verification.snapshot)))===verification.afterSha256,'FRESH_AFTER_SNAPSHOT_HASH');
  for(const key of ['publicExecute','explicitGrantsPreserved','functionUnchanged','eventBindingsUnchanged','dependenciesUnchanged','samePolicy','assertPolicyE5'])need(verification[key]===(['publicExecute'].includes(key)?false:true),'FRESH_AFTER_POLICY');
  return {verification,verificationSha256:digest(bytes),historical,authorization,transition};
 }
@@ -319,6 +332,36 @@ export function makeE4VerifyAfterCompletion({historicalRecordBytes,freshAfterByt
  };
  const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
  return {completion,bytes:completionBytes,completionSha256:digest(completionBytes),canAuthorizeE4Replay:false,mode:'VERIFY_AFTER_ONLY'};
+}
+
+function validateSingleOwnerE4Completion(bytes,{historicalRecordBytes,freshAfterBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes,source,target,now=Date.now()}={}){
+ const completion=json(Buffer.from(bytes),'SINGLE_OWNER_E4_COMPLETION_JSON');
+ fixedKeys(completion,['version','kind','stage','operationReference','approvalSha256','manifestSha256','artifactSha256','source','project','actor','operator','startedAt','completedAt','outcome','beforeSha256','afterSha256','historicalRecordSha256','freshAfterVerificationSha256','transitionSha256','recoveryAuthorizationSha256','verifyAfterArtifactSha256','rehearsalPassedRef']);
+ const checked=validateSingleOwnerFreshAfterVerification(freshAfterBytes,{historicalRecordBytes,authorizationBytes,transitionBytes,source,manifestBytes,artifactBytes,target,now});
+ need(completion.version===1&&completion.kind==='OPERATION_COMPLETION'&&completion.stage==='E4'&&completion.outcome==='SUCCEEDED'&&text(completion.operationReference),'SINGLE_OWNER_E4_COMPLETION_SHAPE');
+ need(completion.approvalSha256===digest(authorizationBytes)&&completion.manifestSha256===digest(manifestBytes)&&completion.artifactSha256===digest(artifactBytes)&&completion.source===source&&completion.project===PROJECT&&completion.actor==='postgres'&&completion.operator===checked.authorization.operator,'SINGLE_OWNER_E4_COMPLETION_BINDING');
+ need(instant(completion.startedAt)&&instant(completion.completedAt)&&completion.startedAt===checked.authorization.startsAt&&completion.completedAt===checked.verification.observedAt&&Date.parse(completion.startedAt)<=Date.parse(completion.completedAt),'SINGLE_OWNER_E4_COMPLETION_WINDOW');
+ need(completion.beforeSha256===checked.historical.record.afterSha256&&completion.afterSha256===checked.historical.record.afterSha256,'SINGLE_OWNER_E4_COMPLETION_SNAPSHOT');
+ need(completion.historicalRecordSha256===digest(historicalRecordBytes)&&completion.freshAfterVerificationSha256===checked.verificationSha256&&completion.transitionSha256===digest(transitionBytes)&&completion.recoveryAuthorizationSha256===digest(authorizationBytes)&&completion.verifyAfterArtifactSha256===digest(artifactBytes)&&completion.rehearsalPassedRef===`E4_VERIFY_AFTER:${checked.verificationSha256}`,'SINGLE_OWNER_E4_COMPLETION_CHAIN');
+ return {completion,completionSha256:digest(bytes),checked};
+}
+
+export function makeSingleOwnerPredecessorChain({source,manifestBytes,transitionBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,authorizationBytes,artifactBytes,e5CompletionBytes,e5ObservationBytes}={}){
+ for(const bytes of [manifestBytes,transitionBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,authorizationBytes,artifactBytes,e5CompletionBytes,e5ObservationBytes])need(Buffer.isBuffer(bytes),'SINGLE_OWNER_CHAIN_BYTES');
+ const chain={format:singleOwnerPredecessorChainFormat,version:1,stage:'E5',source,project:PROJECT,manifestSha256:digest(manifestBytes),transitionSha256:digest(transitionBytes),e4CompletionSha256:digest(e4CompletionBytes),historicalRecordSha256:digest(historicalRecordBytes),freshAfterSha256:digest(freshAfterBytes),authorizationSha256:digest(authorizationBytes),artifactSha256:digest(artifactBytes),e4TransitionSha256:digest(transitionBytes),e5CompletionSha256:digest(e5CompletionBytes),e5ObservationSha256:digest(e5ObservationBytes)};
+ return Buffer.from(JSON.stringify(chain,null,2)+'\n','utf8');
+}
+
+export function validateSingleOwnerPredecessorChain(chainBytes,{source,manifestBytes,transitionBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,authorizationBytes,artifactBytes,e5CompletionBytes,e5ObservationBytes,target,now=Date.now()}={}){
+ const chain=json(Buffer.from(chainBytes),'SINGLE_OWNER_CHAIN_JSON');
+ const chainKeys=['format','version','stage','source','project','manifestSha256','transitionSha256','e4CompletionSha256','historicalRecordSha256','freshAfterSha256','authorizationSha256','artifactSha256','e4TransitionSha256','e5CompletionSha256','e5ObservationSha256'];
+ fixedKeys(chain,chainKeys);
+ need(chain.format===singleOwnerPredecessorChainFormat&&chain.version===1&&chain.stage==='E5'&&chain.source===source&&chain.project===PROJECT,'SINGLE_OWNER_CHAIN_SHAPE');
+ const expected={manifestSha256:manifestBytes,transitionSha256:transitionBytes,e4CompletionSha256:e4CompletionBytes,historicalRecordSha256:historicalRecordBytes,freshAfterSha256:freshAfterBytes,authorizationSha256:authorizationBytes,artifactSha256:artifactBytes,e4TransitionSha256:transitionBytes,e5CompletionSha256:e5CompletionBytes,e5ObservationSha256:e5ObservationBytes};
+ for(const [key,bytes] of Object.entries(expected))need(Buffer.isBuffer(bytes)&&chain[key]===digest(bytes),`SINGLE_OWNER_CHAIN_${key.toUpperCase()}`);
+ const artifact=validateSingleOwnerE4VerifyAfterArtifact(artifactBytes,{source,manifestBytes,snapshotQueryBytes:Buffer.from(snapshotSql,'utf8'),policyQueryBytes:Buffer.from(policyQueryText([]),'utf8')});
+ const completion=validateSingleOwnerE4Completion(e4CompletionBytes,{historicalRecordBytes,freshAfterBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes,source,target,now});
+ return {chain,chainBytes:Buffer.from(chainBytes),artifact,completion:completion.completion,historicalRecordBytes,freshAfterBytes,authorizationBytes,artifactBytes,transitionBytes,e4CompletionBytes,e5CompletionBytes,e5ObservationBytes};
 }
 
 export function validateE4RecoveryPredecessor(bytes,options={}){

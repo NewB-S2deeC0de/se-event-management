@@ -15,7 +15,7 @@ import {snapshotSql,normalizeSnapshot} from './h02-rehearsal.mjs';
 import {capturePolicy,policyBindingSql,policyQueryText,assertPolicy,wmsRoles} from './catalog-policy.mjs';
 import {phaseNames,phaseObservation,samePolicy} from './evidence-phases.mjs';
 import {digest} from './realtime-scope.mjs';
-import {freshAfterFormat,recoveryFormat,validateRecoveryPredecessor,loadProtectedRecoveryContext,validateContinuationAuthorization,validateSourceTransition,validateFreshAfterVerification,singleOwnerFreshAfterFormat,validateSingleOwnerFreshAfterVerification,makeE4VerifyAfterCompletion,validateHistoricalE4Record,validateSingleOwnerE4VerifyAfterArtifact} from './e4-recovery.mjs';
+import {freshAfterFormat,recoveryFormat,validateRecoveryPredecessor,loadProtectedRecoveryContext,validateContinuationAuthorization,validateSourceTransition,validateFreshAfterVerification,singleOwnerFreshAfterFormat,validateSingleOwnerFreshAfterVerification,makeE4VerifyAfterCompletion,validateHistoricalE4Record,validateSingleOwnerE4VerifyAfterArtifact,makeSingleOwnerPredecessorChain,validateSingleOwnerPredecessorChain,singleOwnerPredecessorChainFiles} from './e4-recovery.mjs';
 import {singleOwnerAuthorizationFormat,authorizationReference,validateSingleOwnerAuthorization} from './governance-transition.mjs';
 
 const PROJECT='mvvrejbrsiqihxkgwmtd';
@@ -522,7 +522,7 @@ export async function runHostedPhaseExecutor(args,{
     const policyQueryBytes=Buffer.from(policyQueryText([]),'utf8');
     validateSingleOwnerE4VerifyAfterArtifact(artifactBytes,{source,manifestBytes,snapshotQueryBytes,policyQueryBytes,operator:authorization.operator});
     validateSingleOwnerAuthorization(authorizationBytes,{stage:'E4',source,manifestBytes,artifactBytes,transitionBytes,now});
-    const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,governanceTransitionBytes:transitionBytes,governanceSource:source,singleOwnerAuthorizationBytes:authorizationBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes});
+    const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,governanceTransitionBytes:transitionBytes,governanceSource:source,singleOwnerAuthorizationBytes:authorizationBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes,historicalLifecycleCompatibility:{historicalStatusBytes:historicalBytes,manifestBytes}});
     if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E4_VERIFY_AFTER_EVIDENCE_INELIGIBLE');
     const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
     const reservedDir=await makeOutDir(outPath);
@@ -656,7 +656,7 @@ export async function runHostedPhaseExecutor(args,{
     ? await loadContinuationForStage({packagePath:recoveryPackagePath,load,root,source,manifestBytes,manifest,packetBytes,packet,approval,artifactBytes,stage:'E5',now,recoveryContext})
     : null;
    if(recoveryMode&&digest(e4CompBytes)!==digest(continuationContext.files.recordBytes))fail('RECOVERY_RECORD_SUBSTITUTED');
-   let predecessor;
+   let predecessor,singleOwnerChainInputs=null,historicalLifecycleCompatibility=null;
    if(recoveryMode){
     predecessor=continuationContext.recovery;
    }else{
@@ -682,11 +682,13 @@ export async function runHostedPhaseExecutor(args,{
       ||e4Comp.recoveryAuthorizationSha256!==digest(recoveryAuthorizationBytes)
       ||e4Comp.verifyAfterArtifactSha256!==digest(verifyAfterArtifactBytes)
      )fail('VERIFY_AFTER_PREDECESSOR_BINDING');
+     singleOwnerChainInputs={source,manifestBytes,e4CompletionBytes:e4CompBytes,historicalRecordBytes:historicalBytes,freshAfterBytes,authorizationBytes:recoveryAuthorizationBytes,artifactBytes:verifyAfterArtifactBytes,transitionBytes:verifyTransitionBytes};
+     historicalLifecycleCompatibility={historicalStatusBytes:historicalBytes,manifestBytes};
     }
    }
    const continuation=continuationContext?.authorization??null;
    checkGateOrFail(()=>checkOperationRecord(approval,{stage:'E5',source,manifestBytes,artifactBytes,recordBytes:approvalBytes,transitionBytes:governanceTransition,now,continuationAuthorization:continuation}));
-   const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition,governanceSource:source,...(isSingleOwner(approval)?{singleOwnerAuthorizationBytes:approvalBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes}: {})});
+   const elig=evidenceEligibility(manifest,packet,{purpose:'E4',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition,governanceSource:source,...(isSingleOwner(approval)?{singleOwnerAuthorizationBytes:approvalBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes}: {}),...(historicalLifecycleCompatibility?{historicalLifecycleCompatibility}: {})});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E5_EVIDENCE_INELIGIBLE');
    const policy=manifest.policies.h04==='B_LOCAL_CANDIDATE'?'B':'A';
    const reservedDir=await makeOutDir(outPath);
@@ -749,9 +751,25 @@ export async function runHostedPhaseExecutor(args,{
    const dir=reservedDir;
    const queryPath=join(dir,'e5-query.sql'),completionPath=join(dir,'e5-completion.json'),observationPath=join(dir,'e5-observation.json');
    const obsBytes=Buffer.from(JSON.stringify(observation,null,2)+'\n','utf8');
+   let chainBytes=null;
+   if(singleOwnerChainInputs){
+    chainBytes=makeSingleOwnerPredecessorChain({...singleOwnerChainInputs,e5CompletionBytes:completionBytes,e5ObservationBytes:obsBytes});
+    validateSingleOwnerPredecessorChain(chainBytes,{...singleOwnerChainInputs,e5CompletionBytes:completionBytes,e5ObservationBytes:obsBytes,source,manifestBytes,target:{...rt.target,tlsAuthorized:true},now:Math.max(nowFn(),Date.parse(observation.observedAt))});
+   }
    await writeFile(queryPath,queryBytes);
    await writeFile(completionPath,completionBytes);
    await writeFile(observationPath,obsBytes);
+   if(chainBytes){
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.completion),singleOwnerChainInputs.e4CompletionBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.historical),singleOwnerChainInputs.historicalRecordBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.freshAfter),singleOwnerChainInputs.freshAfterBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.authorization),singleOwnerChainInputs.authorizationBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.artifact),singleOwnerChainInputs.artifactBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.transition),singleOwnerChainInputs.transitionBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.e5Completion),completionBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.e5Observation),obsBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.chain),chainBytes);
+   }
    write(JSON.stringify({
     status:'E5_OBSERVED_OK',
     stage:'E5',
@@ -821,9 +839,36 @@ export async function runHostedPhaseExecutor(args,{
     expectedPolicy:packet.lifecycle.e4After.policy,policyName:policy,assertPhase:'E5',now,
     invalidCode:'E5_OBSERVATION_INVALID',
    });
-   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition,governanceSource:source,...(isSingleOwner(approval)?{singleOwnerAuthorizationBytes:approvalBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes}: {})});
+   let singleOwnerChain=null,historicalLifecycleCompatibility=null;
+   if(isSingleOwner(approval)&&!continuationContext){
+    const chainDir=dirname(e5CompPath);
+    const [chainBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,recoveryAuthorizationBytes,verifyAfterArtifactBytes,verifyTransitionBytes]=await Promise.all([
+     join(chainDir,singleOwnerPredecessorChainFiles.chain),
+     join(chainDir,singleOwnerPredecessorChainFiles.completion),
+     join(chainDir,singleOwnerPredecessorChainFiles.historical),
+     join(chainDir,singleOwnerPredecessorChainFiles.freshAfter),
+     join(chainDir,singleOwnerPredecessorChainFiles.authorization),
+     join(chainDir,singleOwnerPredecessorChainFiles.artifact),
+     join(chainDir,singleOwnerPredecessorChainFiles.transition),
+    ].map(p=>load(p)));
+    if(digest(verifyTransitionBytes)!==digest(governanceTransition))fail('SINGLE_OWNER_CHAIN_TRANSITION_SUBSTITUTED');
+    singleOwnerChain=validateSingleOwnerPredecessorChain(chainBytes,{source,manifestBytes,transitionBytes:verifyTransitionBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,authorizationBytes:recoveryAuthorizationBytes,artifactBytes:verifyAfterArtifactBytes,e5CompletionBytes:e5CompBytes,e5ObservationBytes:e5ObsBytes,target:{...rt.target,tlsAuthorized:true},now});
+    historicalLifecycleCompatibility={historicalStatusBytes:historicalRecordBytes,manifestBytes};
+   }
+   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition,governanceSource:source,...(isSingleOwner(approval)?{singleOwnerAuthorizationBytes:approvalBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes}: {}),...(historicalLifecycleCompatibility?{historicalLifecycleCompatibility}: {})});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E6_EVIDENCE_INELIGIBLE');
    const dir=await makeOutDir(outPath);
+   if(singleOwnerChain){
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.completion),singleOwnerChain.e4CompletionBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.historical),singleOwnerChain.historicalRecordBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.freshAfter),singleOwnerChain.freshAfterBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.authorization),singleOwnerChain.authorizationBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.artifact),singleOwnerChain.artifactBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.transition),singleOwnerChain.transitionBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.e5Completion),singleOwnerChain.e5CompletionBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.e5Observation),singleOwnerChain.e5ObservationBytes);
+    await writeFile(join(dir,singleOwnerPredecessorChainFiles.chain),singleOwnerChain.chainBytes);
+   }
    const config=parseTargetConfig(envBytes,caBytes);
    client=await connectVerified(config,connect);
    const startedAt=toUtcSecond(Math.max(Date.parse(predecessor.completedAt),nowFn()));
@@ -1139,7 +1184,25 @@ export async function runHostedPhaseExecutor(args,{
     expectedPolicy:packet.lifecycle.e6Expected.policy,policyName:policy,assertPhase:'E6',bootstrapPlan,now,
     invalidCode:'E6_OBSERVATION_INVALID',
    });
-   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition,governanceSource:source,...(isSingleOwner(approval)?{singleOwnerAuthorizationBytes:approvalBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes}: {})});
+   let historicalLifecycleCompatibility=null;
+   if(isSingleOwner(approval)&&!continuationContext){
+    const chainDir=dirname(e6CompPath);
+    const [chainBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,recoveryAuthorizationBytes,verifyAfterArtifactBytes,verifyTransitionBytes,e5CompletionBytes,e5ObservationBytes]=await Promise.all([
+     join(chainDir,singleOwnerPredecessorChainFiles.chain),
+     join(chainDir,singleOwnerPredecessorChainFiles.completion),
+     join(chainDir,singleOwnerPredecessorChainFiles.historical),
+     join(chainDir,singleOwnerPredecessorChainFiles.freshAfter),
+     join(chainDir,singleOwnerPredecessorChainFiles.authorization),
+     join(chainDir,singleOwnerPredecessorChainFiles.artifact),
+     join(chainDir,singleOwnerPredecessorChainFiles.transition),
+     join(chainDir,singleOwnerPredecessorChainFiles.e5Completion),
+     join(chainDir,singleOwnerPredecessorChainFiles.e5Observation),
+    ].map(p=>load(p)));
+    if(digest(verifyTransitionBytes)!==digest(governanceTransition))fail('SINGLE_OWNER_CHAIN_TRANSITION_SUBSTITUTED');
+    validateSingleOwnerPredecessorChain(chainBytes,{source,manifestBytes,transitionBytes:verifyTransitionBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,authorizationBytes:recoveryAuthorizationBytes,artifactBytes:verifyAfterArtifactBytes,e5CompletionBytes,e5ObservationBytes,target:{...rt.target,tlsAuthorized:true},now});
+    historicalLifecycleCompatibility={historicalStatusBytes:historicalRecordBytes,manifestBytes};
+   }
+   const elig=evidenceEligibility(manifest,packet,{purpose:'MATERIALIZE',now,continuationAuthorization:continuation,governanceTransitionBytes:governanceTransition,governanceSource:source,...(isSingleOwner(approval)?{singleOwnerAuthorizationBytes:approvalBytes,singleOwnerArtifactBytes:artifactBytes,singleOwnerManifestBytes:manifestBytes}: {}),...(historicalLifecycleCompatibility?{historicalLifecycleCompatibility}: {})});
    if(!elig.eligible||(!localFixture&&elig.status!=='ELIGIBLE_FOR_OWNER_REVIEW'))fail('E7_EVIDENCE_INELIGIBLE');
    const reservedDir=await makeOutDir(outPath);
    const config=parseTargetConfig(envBytes,caBytes);
