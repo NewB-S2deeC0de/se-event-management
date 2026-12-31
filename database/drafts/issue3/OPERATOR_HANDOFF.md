@@ -90,6 +90,10 @@ This section supersedes historical BLOCKED_TARGET statements above: the bounded 
 
 The completion review packet contains the consolidated remaining actor/approval list. No real credentials, provider definitions, fixture approvals or verification flags are bundled. No live E4–E7 operation is implied by local success.
 
+## Single-owner governance transition
+
+The remaining isolated-test Issue #3 work now has an explicit, protected governance-transition path in `backend/tools/governance-transition.mjs`. It remains `PROPOSED_NOT_ACTIVE` until actual delegation records from `DatBui1826` and `chaengnchang` are supplied. Do not create those records in the repository, use `approvedBy` as a substitute, or reuse historical dual-approval evidence for a new source. After activation, the accountable owner `NewB-S2deeC0de` may issue the explicit recovery, continuation, phase, exclusive-window, runtime-acceptance and final-acceptance records described in [the E4–E7 runbook](../../../docs/issue3-e4-recovery-runbook.md). The project remains `mvvrejbrsiqihxkgwmtd`; production and unrelated projects are rejected.
+
 ## Completion review R2 delta (F01–F05)
 
 Use `materializeVerifiedFoundation` rather than composing the old helper/B/managed substitutions separately. Input is the four pinned accepted sources, explicit A/B policy, immutable reviewed manifest digest and verified evidence packet. Output has SQL010/020/030/040, postcleanup SQL and deterministic artifact hashes; it never connects or approves deployment. Actual context absent/UNKNOWN blocks reviewed materialization. Keep A binding until external policy approval; `localFixture:true` is only for disposable test code and produces SYNTHETIC_LOCAL_NOT_RELEASE.

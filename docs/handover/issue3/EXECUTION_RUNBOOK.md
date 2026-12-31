@@ -10,3 +10,7 @@ As of 2026-12-23 UTC; anchor `1a1cb99474c24533fd4824b3598298d24533bce7`.
 6. E4–E7: execute only with legitimate authority and exact gates; record before/after, rollback/compensation and actual POCs. Stop on mismatch, timeout, unknown outcome or stale scope.
 
 The handover itself performs no Hosted mutation. Receiver must not use old `/tmp` paths or historical receipts as current evidence.
+
+## Delegated single-owner continuation
+
+The current draft adds a separate protected governance transition for the remaining Issue #3 isolated-test work. It is inactive until real delegation records from `DatBui1826` (Private Reviewer) and `chaengnchang` (Foundation Owner) are supplied and independently verifiable. The owner is `NewB-S2deeC0de`; the transition does not cover production or unrelated projects. Use [the consolidated E4–E7 runbook](../../issue3-e4-recovery-runbook.md) after activation. Legacy dual-approval records and historical evidence remain valid under their original rules.

@@ -1,11 +1,15 @@
 // Offline E4 postcommit recovery validation, catalog-backed verification, and continuation package.
 import {createHash} from 'node:crypto';
+import {resolve,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {homedir} from 'node:os';
 import {parseStrictJson,fixedKeys,canonical} from './strict-json.mjs';
 import {fingerprint,normalizeFunction} from './strict-manifest.mjs';
-import {normalizeSnapshot} from './h02-rehearsal.mjs';
+import {normalizeSnapshot,snapshotSql} from './h02-rehearsal.mjs';
 import {assertPolicy,policyQueryText} from './catalog-policy.mjs';
 import {samePolicy} from './evidence-phases.mjs';
 import {ALLOWED_CONTINUATION_OPS,APPROVAL_PROVENANCE_TRUST_MODEL,protectedBytes,validateDualApprovals} from './test-operation-gates.mjs';
+import {assertActiveGovernanceTransition,validateSingleOwnerAuthorization,singleOwnerAuthorizationFormat,phaseRequirements,readProtectedGovernanceRecord,writeProtectedGovernanceRecord} from './governance-transition.mjs';
 
 const SHA64=/^[a-f0-9]{64}$/u, SHA40=/^[a-f0-9]{40}$/u, PROJECT='mvvrejbrsiqihxkgwmtd';
 export const recoveryFormat='wms-e4-commit-recovery/v1';
@@ -237,3 +241,152 @@ export function makeContinuationArtifacts({source,operator,bootstrapPlan,e6Recei
   E7:{format:'wms-phase-operation/v1',stage:'E7',project:PROJECT,source,actor:'postgres',operator,queryVersion:'catalog-policy/v1',querySha256:e67QuerySha},
  };
 }
+
+// Single-owner E4 verify-after boundary. This is deliberately separate from
+// the historical recovery package above: it never replays E4 or mutates SQL.
+export const historicalE4Format='wms-e4-historical-status/v1';
+export const singleOwnerFreshAfterFormat='wms-e4-fresh-after-verification/v1';
+export const singleOwnerE4VerifyAfterArtifactFormat='wms-e4-verify-after-artifact/v1';
+export const singleOwnerPredecessorChainFormat='wms-single-owner-predecessor-chain/v1';
+export const singleOwnerPredecessorChainFiles=Object.freeze({
+ completion:'single-owner-e4-completion.json',
+ historical:'single-owner-historical-e4-status.json',
+ freshAfter:'single-owner-e4-fresh-after.json',
+ authorization:'single-owner-e4-authorization.json',
+ artifact:'single-owner-e4-artifact.json',
+ transition:'single-owner-e4-transition.json',
+ e5Completion:'single-owner-e5-completion.json',
+ e5Observation:'single-owner-e5-observation.json',
+ chain:'single-owner-predecessor-chain.json',
+});
+
+function validateSingleOwnerIdentity(identity){
+ fixedKeys(identity,['current_user','session_user','database','server_version','version_num','read_only','recovery']);
+ need(identity.current_user==='postgres'&&identity.session_user==='postgres'&&identity.database==='postgres'&&text(identity.server_version)&&identity.version_num==='170012'&&identity.read_only==='on'&&identity.recovery===false,'FRESH_AFTER_IDENTITY');
+}
+
+export function validateHistoricalE4Record(bytes,{source,now=Date.now()}={}){
+ const record=json(Buffer.from(bytes),'HISTORICAL_E4_JSON');
+ fixedKeys(record,['format','version','stage','status','project','historicalSourceRevision','manifestSha256','afterSha256','originalCompletionReceiptAvailable','originalResultStatus','mutationReplayAllowed','approvalRequirements','observedAt','verificationReference']);
+ need(record.format===historicalE4Format&&record.version===1&&record.stage==='E4'&&record.status==='COMMITTED_VERIFIED','HISTORICAL_E4_STATUS');
+ need(record.project===PROJECT&&SHA40.test(record.historicalSourceRevision)&&(!source||record.historicalSourceRevision===source),'HISTORICAL_E4_SOURCE');
+ need(SHA64.test(record.manifestSha256)&&SHA64.test(record.afterSha256),'HISTORICAL_E4_DIGESTS');
+ need(record.originalCompletionReceiptAvailable===false&&record.originalResultStatus==='UNRECOVERABLE'&&record.mutationReplayAllowed===false,'HISTORICAL_E4_RECEIPT_RULE');
+ fixedKeys(record.approvalRequirements,phaseRequirements.E4);
+ for(const requirement of Object.values(record.approvalRequirements))need(text(requirement)&&!/(?:PENDING|SYNTHETIC|FIXTURE|FAKE|TODO|EXAMPLE|GENERATED|NOT[_ -]?APPROVAL)/iu.test(requirement),'HISTORICAL_E4_APPROVAL_REQUIREMENTS');
+ need(instant(record.observedAt)&&Date.parse(record.observedAt)<=now&&text(record.verificationReference),'HISTORICAL_E4_TIME');
+ return {record,recordSha256:digest(bytes)};
+}
+
+export function validateSingleOwnerFreshAfterVerification(bytes,{historicalRecordBytes,authorizationBytes,transitionBytes,source,manifestBytes,artifactBytes,target,now=Date.now()}={}){
+ const verification=json(Buffer.from(bytes),'FRESH_AFTER_JSON');
+ fixedKeys(verification,['format','version','stage','status','project','historicalRecordSha256','historicalSourceRevision','source','manifestSha256','artifactSha256','authorizationSha256','transitionSha256','afterSha256','target','identity','observedAt','windowStart','windowEnd','mutations','snapshot','catalogPolicy','publicExecute','explicitGrantsPreserved','functionUnchanged','eventBindingsUnchanged','dependenciesUnchanged','samePolicy','assertPolicyE5']);
+ need(verification.format===singleOwnerFreshAfterFormat&&verification.version===1&&verification.stage==='E4'&&verification.status==='PASS'&&verification.project===PROJECT&&verification.mutations==='NONE','FRESH_AFTER_STATUS');
+ const historical=validateHistoricalE4Record(Buffer.from(historicalRecordBytes),{now});
+ need(verification.historicalRecordSha256===historical.recordSha256&&verification.historicalSourceRevision===historical.record.historicalSourceRevision,'FRESH_AFTER_HISTORICAL_BINDING');
+ need(SHA64.test(verification.afterSha256)&&verification.afterSha256===historical.record.afterSha256,'FRESH_AFTER_AFTER_HASH');
+ need(SHA40.test(verification.source)&&(!source||verification.source===source),'FRESH_AFTER_SOURCE');
+ need(Buffer.isBuffer(authorizationBytes)&&Buffer.isBuffer(transitionBytes),'FRESH_AFTER_AUTH_REQUIRED');
+ const authorization=parseStrictJson(authorizationBytes.toString('utf8'));
+ need(authorization.format===singleOwnerAuthorizationFormat&&authorization.authorizationType==='RECOVERY'&&authorization.stage==='E4','FRESH_AFTER_RECOVERY_AUTH');
+ validateSingleOwnerAuthorization(authorizationBytes,{stage:'E4',source:verification.source,manifestBytes,artifactBytes,transitionBytes,now});
+ need(verification.manifestSha256===authorization.manifestSha256&&verification.artifactSha256===authorization.artifactSha256&&verification.authorizationSha256===digest(authorizationBytes),'FRESH_AFTER_AUTH_BINDING');
+ const transition=assertActiveGovernanceTransition(transitionBytes,{source:verification.source,now});
+ need(verification.transitionSha256===transition.transitionSha256,'FRESH_AFTER_TRANSITION_BINDING');
+ need(verification.target?.project===PROJECT&&verification.target?.host==='aws-1-ap-northeast-2.pooler.supabase.com'&&verification.target?.port===5432&&verification.target?.tlsAuthorized===true&&verification.target?.tlsPolicy==='verify-full','FRESH_AFTER_TARGET');
+ if(target)need(JSON.stringify(verification.target)===JSON.stringify(target),'FRESH_AFTER_TARGET_MISMATCH');
+ validateSingleOwnerIdentity(verification.identity);
+ need(instant(verification.observedAt)&&instant(verification.windowStart)&&instant(verification.windowEnd)&&verification.windowStart===authorization.startsAt&&verification.windowEnd===authorization.expiresAt,'FRESH_AFTER_WINDOW_BINDING');
+ const observed=Date.parse(verification.observedAt),start=Date.parse(verification.windowStart),end=Date.parse(verification.windowEnd);
+ need(start<=observed&&observed<end&&observed<=now,'FRESH_AFTER_WINDOW');
+ need(digest(canonical(normalizeSnapshot(verification.snapshot)))===verification.afterSha256,'FRESH_AFTER_SNAPSHOT_HASH');
+ for(const key of ['publicExecute','explicitGrantsPreserved','functionUnchanged','eventBindingsUnchanged','dependenciesUnchanged','samePolicy','assertPolicyE5'])need(verification[key]===(['publicExecute'].includes(key)?false:true),'FRESH_AFTER_POLICY');
+ return {verification,verificationSha256:digest(bytes),historical,authorization,transition};
+}
+
+export function validateSingleOwnerE4VerifyAfterArtifact(bytes,{source,manifestBytes,snapshotQueryBytes,policyQueryBytes,operator}={}){
+ const artifact=json(Buffer.from(bytes),'E4_VERIFY_AFTER_ARTIFACT_JSON');
+ fixedKeys(artifact,['format','version','stage','operation','project','source','actor','operator','manifestSha256','snapshotQuerySha256','policyQuerySha256','mutations']);
+ need(artifact.format===singleOwnerE4VerifyAfterArtifactFormat&&artifact.version===1&&artifact.stage==='E4'&&artifact.operation==='E4_VERIFY_AFTER_READ_ONLY'&&artifact.project===PROJECT&&artifact.actor==='postgres'&&artifact.mutations==='NONE','E4_VERIFY_AFTER_ARTIFACT_SHAPE');
+ need(SHA40.test(artifact.source)&&artifact.source===source&&text(artifact.operator)&&(!operator||artifact.operator===operator),'E4_VERIFY_AFTER_ARTIFACT_IDENTITY');
+ need(SHA64.test(artifact.manifestSha256)&&Buffer.isBuffer(manifestBytes)&&artifact.manifestSha256===digest(manifestBytes),'E4_VERIFY_AFTER_ARTIFACT_MANIFEST');
+ need(SHA64.test(artifact.snapshotQuerySha256)&&Buffer.isBuffer(snapshotQueryBytes)&&artifact.snapshotQuerySha256===digest(snapshotQueryBytes),'E4_VERIFY_AFTER_ARTIFACT_SNAPSHOT_QUERY');
+ need(SHA64.test(artifact.policyQuerySha256)&&Buffer.isBuffer(policyQueryBytes)&&artifact.policyQuerySha256===digest(policyQueryBytes),'E4_VERIFY_AFTER_ARTIFACT_POLICY_QUERY');
+ return artifact;
+}
+
+// Produces an E4-shaped predecessor for the existing E5 executor. It is
+// explicitly a verify-after record and cannot be used to invoke --e4-commit.
+export function makeE4VerifyAfterCompletion({historicalRecordBytes,freshAfterBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes,source,now=Date.now()}={}){
+ const checked=validateSingleOwnerFreshAfterVerification(freshAfterBytes,{historicalRecordBytes,authorizationBytes,transitionBytes,source,manifestBytes,artifactBytes,now});
+ const startedAt=checked.authorization.startsAt;
+ const completedAt=checked.verification.observedAt;
+ const completion={
+  version:1,kind:'OPERATION_COMPLETION',stage:'E4',operationReference:`E4-VERIFY-AFTER-${checked.verificationSha256.slice(0,16)}`,
+  approvalSha256:digest(Buffer.from(authorizationBytes)),manifestSha256:checked.authorization.manifestSha256,artifactSha256:checked.authorization.artifactSha256,
+  source,project:PROJECT,actor:'postgres',operator:checked.authorization.operator,startedAt,completedAt,outcome:'SUCCEEDED',
+  beforeSha256:checked.historical.record.afterSha256,afterSha256:checked.historical.record.afterSha256,
+  historicalRecordSha256:checked.historical.recordSha256,freshAfterVerificationSha256:checked.verificationSha256,
+  transitionSha256:checked.transition.transitionSha256,recoveryAuthorizationSha256:digest(Buffer.from(authorizationBytes)),
+  verifyAfterArtifactSha256:checked.authorization.artifactSha256,rehearsalPassedRef:`E4_VERIFY_AFTER:${checked.verificationSha256}`,
+ };
+ const completionBytes=Buffer.from(JSON.stringify(completion,null,2)+'\n','utf8');
+ return {completion,bytes:completionBytes,completionSha256:digest(completionBytes),canAuthorizeE4Replay:false,mode:'VERIFY_AFTER_ONLY'};
+}
+
+function validateSingleOwnerE4Completion(bytes,{historicalRecordBytes,freshAfterBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes,source,target,now=Date.now()}={}){
+ const completion=json(Buffer.from(bytes),'SINGLE_OWNER_E4_COMPLETION_JSON');
+ fixedKeys(completion,['version','kind','stage','operationReference','approvalSha256','manifestSha256','artifactSha256','source','project','actor','operator','startedAt','completedAt','outcome','beforeSha256','afterSha256','historicalRecordSha256','freshAfterVerificationSha256','transitionSha256','recoveryAuthorizationSha256','verifyAfterArtifactSha256','rehearsalPassedRef']);
+ const checked=validateSingleOwnerFreshAfterVerification(freshAfterBytes,{historicalRecordBytes,authorizationBytes,transitionBytes,source,manifestBytes,artifactBytes,target,now});
+ need(completion.version===1&&completion.kind==='OPERATION_COMPLETION'&&completion.stage==='E4'&&completion.outcome==='SUCCEEDED'&&text(completion.operationReference),'SINGLE_OWNER_E4_COMPLETION_SHAPE');
+ need(completion.approvalSha256===digest(authorizationBytes)&&completion.manifestSha256===digest(manifestBytes)&&completion.artifactSha256===digest(artifactBytes)&&completion.source===source&&completion.project===PROJECT&&completion.actor==='postgres'&&completion.operator===checked.authorization.operator,'SINGLE_OWNER_E4_COMPLETION_BINDING');
+ need(instant(completion.startedAt)&&instant(completion.completedAt)&&completion.startedAt===checked.authorization.startsAt&&completion.completedAt===checked.verification.observedAt&&Date.parse(completion.startedAt)<=Date.parse(completion.completedAt),'SINGLE_OWNER_E4_COMPLETION_WINDOW');
+ need(completion.beforeSha256===checked.historical.record.afterSha256&&completion.afterSha256===checked.historical.record.afterSha256,'SINGLE_OWNER_E4_COMPLETION_SNAPSHOT');
+ need(completion.historicalRecordSha256===digest(historicalRecordBytes)&&completion.freshAfterVerificationSha256===checked.verificationSha256&&completion.transitionSha256===digest(transitionBytes)&&completion.recoveryAuthorizationSha256===digest(authorizationBytes)&&completion.verifyAfterArtifactSha256===digest(artifactBytes)&&completion.rehearsalPassedRef===`E4_VERIFY_AFTER:${checked.verificationSha256}`,'SINGLE_OWNER_E4_COMPLETION_CHAIN');
+ return {completion,completionSha256:digest(bytes),checked};
+}
+
+export function makeSingleOwnerPredecessorChain({source,manifestBytes,transitionBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,authorizationBytes,artifactBytes,e5CompletionBytes,e5ObservationBytes}={}){
+ for(const bytes of [manifestBytes,transitionBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,authorizationBytes,artifactBytes,e5CompletionBytes,e5ObservationBytes])need(Buffer.isBuffer(bytes),'SINGLE_OWNER_CHAIN_BYTES');
+ const chain={format:singleOwnerPredecessorChainFormat,version:1,stage:'E5',source,project:PROJECT,manifestSha256:digest(manifestBytes),transitionSha256:digest(transitionBytes),e4CompletionSha256:digest(e4CompletionBytes),historicalRecordSha256:digest(historicalRecordBytes),freshAfterSha256:digest(freshAfterBytes),authorizationSha256:digest(authorizationBytes),artifactSha256:digest(artifactBytes),e4TransitionSha256:digest(transitionBytes),e5CompletionSha256:digest(e5CompletionBytes),e5ObservationSha256:digest(e5ObservationBytes)};
+ return Buffer.from(JSON.stringify(chain,null,2)+'\n','utf8');
+}
+
+export function validateSingleOwnerPredecessorChain(chainBytes,{source,manifestBytes,transitionBytes,e4CompletionBytes,historicalRecordBytes,freshAfterBytes,authorizationBytes,artifactBytes,e5CompletionBytes,e5ObservationBytes,target,now=Date.now()}={}){
+ const chain=json(Buffer.from(chainBytes),'SINGLE_OWNER_CHAIN_JSON');
+ const chainKeys=['format','version','stage','source','project','manifestSha256','transitionSha256','e4CompletionSha256','historicalRecordSha256','freshAfterSha256','authorizationSha256','artifactSha256','e4TransitionSha256','e5CompletionSha256','e5ObservationSha256'];
+ fixedKeys(chain,chainKeys);
+ need(chain.format===singleOwnerPredecessorChainFormat&&chain.version===1&&chain.stage==='E5'&&chain.source===source&&chain.project===PROJECT,'SINGLE_OWNER_CHAIN_SHAPE');
+ const expected={manifestSha256:manifestBytes,transitionSha256:transitionBytes,e4CompletionSha256:e4CompletionBytes,historicalRecordSha256:historicalRecordBytes,freshAfterSha256:freshAfterBytes,authorizationSha256:authorizationBytes,artifactSha256:artifactBytes,e4TransitionSha256:transitionBytes,e5CompletionSha256:e5CompletionBytes,e5ObservationSha256:e5ObservationBytes};
+ for(const [key,bytes] of Object.entries(expected))need(Buffer.isBuffer(bytes)&&chain[key]===digest(bytes),`SINGLE_OWNER_CHAIN_${key.toUpperCase()}`);
+ const artifact=validateSingleOwnerE4VerifyAfterArtifact(artifactBytes,{source,manifestBytes,snapshotQueryBytes:Buffer.from(snapshotSql,'utf8'),policyQueryBytes:Buffer.from(policyQueryText([]),'utf8')});
+ const completion=validateSingleOwnerE4Completion(e4CompletionBytes,{historicalRecordBytes,freshAfterBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes,source,target,now});
+ return {chain,chainBytes:Buffer.from(chainBytes),artifact,completion:completion.completion,historicalRecordBytes,freshAfterBytes,authorizationBytes,artifactBytes,transitionBytes,e4CompletionBytes,e5CompletionBytes,e5ObservationBytes};
+}
+
+export function validateE4RecoveryPredecessor(bytes,options={}){
+ const result=validateHistoricalE4Record(bytes,options);
+ return {...result,canAuthorizeE4Replay:false,mode:'VERIFY_AFTER_ONLY'};
+}
+
+async function singleOwnerCli(args){
+ try{
+  if(args.length===0||args[0]==='--plan'){
+   console.log(JSON.stringify({status:'PREPARED_NOT_AUTHORIZED',network:'NONE',execution:'NOT_RUN',usage:{verifyAfter:'node backend/tools/e4-recovery.mjs --verify-after <HISTORICAL_STATUS> <FRESH_AFTER> <RECOVERY_AUTH> <ACTIVE_TRANSITION> <MANIFEST> <ARTIFACT> <SOURCE_SHA> <OUTPUT_COMPLETION>'}},null,2));
+   return 0;
+  }
+  if(args.length!==9||args[0]!=='--verify-after')throw Object.assign(Error('INVALID_ARGS'),{code:'INVALID_ARGS'});
+  const [,historicalPath,freshPath,authorizationPath,transitionPath,manifestPath,artifactPath,source,outputPath]=args;
+  const root=join(homedir(),'.config/wms-test');
+  const [historicalBytes,freshBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes]=await Promise.all([historicalPath,freshPath,authorizationPath,transitionPath,manifestPath,artifactPath].map(path=>readProtectedGovernanceRecord(path,{root})));
+  const result=makeE4VerifyAfterCompletion({historicalRecordBytes:historicalBytes,freshAfterBytes:freshBytes,authorizationBytes,transitionBytes,manifestBytes,artifactBytes,source});
+  const output=await writeProtectedGovernanceRecord(outputPath,result.bytes,{root});
+  console.log(JSON.stringify({status:'E4_VERIFY_AFTER_ACCEPTED',path:output,completionSha256:result.completionSha256,canAuthorizeE4Replay:false},null,2));
+  return 0;
+ }catch(error){
+  console.log(JSON.stringify({status:'BLOCKED_E4_RECOVERY',code:error.code??'E4_RECOVERY_BLOCKED'}));
+  return 2;
+ }
+}
+
+if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1])process.exitCode=await singleOwnerCli(process.argv.slice(2));

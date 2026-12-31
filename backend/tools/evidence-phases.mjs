@@ -1,5 +1,7 @@
 // Lifecycle forecasts are never observations or authorization.
 import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {digest} from './realtime-scope.mjs';
 import {realtimeResiduals,acceptExactRealtimeResiduals} from './realtime-deny.mjs';
 import {canonical,canonicalSet,fixedKeys} from './strict-json.mjs';
@@ -8,6 +10,25 @@ import {normalizeSnapshot,snapshotFunction} from './h02-rehearsal.mjs';
 import {normalizeCatalogContext,assertPolicy,wmsRoles,projectCleanup} from './catalog-policy.mjs';
 import {creatorRoles} from './foundation-policy-candidate.mjs';
 export const phaseNames={e1:'E1_OBSERVED_PREINSTALL',e4Before:'E4_BEFORE',e4After:'E4_EXPECTED_AFTER',e5:'E5_OBSERVED_AFTER',e6Expected:'E6_EXPECTED_BOOTSTRAP',e6:'E6_OBSERVED_BOOTSTRAP',postExpected:'POSTCLEANUP_EXPECTED',post:'POSTCLEANUP_OBSERVED'};
+export const transitionSourceNames=Object.freeze([
+ 'evidence-phases.mjs',
+ 'catalog-policy.mjs',
+ 'semantic-coverage.mjs',
+ 'manifest-evidence.mjs',
+ 'realtime-deny.mjs',
+ 'test-operation-gates.mjs',
+ 'prepare-foundation-candidate.mjs',
+]);
+const SOURCE_ROOT=fileURLToPath(new URL('../../',import.meta.url));
+export const historicalSourceProvenance=Object.freeze({
+ 'evidence-phases.mjs':Object.freeze({source:'9466a428641fd910265d9cd49cca285b92b1c63a',sha256:'d6b50c9eb1326bd5ae5fec0b4e4580f762c181aaddcdda02a1c303d0b3dccdca'}),
+ 'catalog-policy.mjs':Object.freeze({source:'0065b811a3bc4f5f0898019afeb2ccb11e4897db',sha256:'346ea6af7e81af8f3fb91d476f2fee3f6e30586c55154a7bd21d9984ef6fe4ae'}),
+ 'semantic-coverage.mjs':Object.freeze({source:'4fee0196e666d1d997da3f4301a24781e135c33d',sha256:'bf6e5f171912d26a052c5be271ac50dcd7702485094f8be7c909b593ba9b7c25'}),
+ 'manifest-evidence.mjs':Object.freeze({source:'e01c4e5499ab4555be48eb67645516eca8db05e8',sha256:'8904140085d0c8475009011912cf5ae9b68b2bbc924fab26504f91751dd281bd'}),
+ 'realtime-deny.mjs':Object.freeze({source:'0065b811a3bc4f5f0898019afeb2ccb11e4897db',sha256:'bace664373df8db56143a6cc257728cfee4a69eb959b64f601cca19adb781b5e'}),
+ 'test-operation-gates.mjs':Object.freeze({source:'a2b2820289b1abbbe7c8d7954dc13ef48685144d',sha256:'b3319dafde5d9b7b3a3aa8807a9a57c38ae709adc382aa08483195b5c8a25f19'}),
+ 'prepare-foundation-candidate.mjs':Object.freeze({source:'a2b2820289b1abbbe7c8d7954dc13ef48685144d',sha256:'8ae265f631968959b0bb4c1783caf7c15f849f33e5a0e9539cfb79e47ddac856'}),
+});
 const need=(b,s)=>{if(!b)throw Error(s);};
 export function normalizePolicy(p){fixedKeys(p,['actors','context','functions']);return {actors:canonicalSet(p.actors),context:normalizeCatalogContext(p.context),functions:canonicalSet(p.functions.map(normalizeSnapshot))};}
 export function samePolicy(a,b){return canonical(normalizePolicy(a))===canonical(normalizePolicy(b));}
@@ -18,6 +39,21 @@ export function recomputeRights(policy){
  c.schemaPrivileges=canonicalSet(c.roles.flatMap(r=>c.schemas.map(s=>{const parents=inheritedRoles(c,r.name),a=s.acl.filter(a=>a.grantee==='PUBLIC'||parents.has(a.grantee));return {role:r.name,schema:s.name,usage:r.super||a.some(a=>a.privilege==='USAGE'),create:r.super||a.some(a=>a.privilege==='CREATE')};})));
  c.effectivePrivileges=canonicalSet(c.roles.flatMap(r=>p.functions.map(f=>({role:r.name,signature:f.identity,...privileges(c,r.name,f.owner,f.acl)}))));
  return normalizePolicy(p);
+}
+export const currentTransitionSources=()=>Object.fromEntries(transitionSourceNames.map(name=>[name,digest(readFileSync(new URL(name,import.meta.url)))]));
+const historicalBlob=(source,name)=>execFileSync('git',['-C',SOURCE_ROOT,'cat-file','blob',`${source}:backend/tools/${name}`]);
+export function verifyHistoricalTransitionSources(recorded,{currentSource,readBlob=historicalBlob}={}){
+ fixedKeys(recorded,transitionSourceNames);
+ need(typeof currentSource==='string'&&/^[a-f0-9]{40}$/u.test(currentSource),'HISTORICAL_CURRENT_SOURCE');
+ const current=currentTransitionSources();
+ const entries=transitionSourceNames.map(name=>{
+  const expected=historicalSourceProvenance[name];
+  need(expected,'HISTORICAL_SOURCE_PROVENANCE_MISSING');
+  const bytes=readBlob(expected.source,name),actual=digest(bytes);
+  need(actual===expected.sha256&&recorded[name]===expected.sha256,'HISTORICAL_SOURCE_BYTES_MISMATCH');
+  return {name,source:expected.source,recordedSha256:recorded[name],historicalBytesSha256:actual,currentSha256:current[name],changed:recorded[name]!==current[name]};
+ });
+ return {status:'HISTORICAL_TRANSITION_SOURCES_VERIFIED',currentSource,entries,recorded:{...recorded},current};
 }
 export function projectE4(observed){
  const p=normalizePolicy(observed),f=p.functions.find(f=>f.identity==='public.rls_auto_enable()');need(f,'H02_MISSING');const after=projectH02(snapshotFunction(f));f.acl=after.acl;f.rawAcl=after.rawAcl;
@@ -62,7 +98,7 @@ function projectPostCleanup(pre,plan){
  }
  return post;
 }
-export function makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan=null,observations=[]}={}){
+export function makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan=null,observations=[],transitionSources=null}={}){
  const e1={phase:phaseNames.e1,kind:'OBSERVED',observationSha256:e1RawSha,policy:normalizePolicy(e1Policy)};
  const e4Before=projected(phaseNames.e4Before,e1,'IDENTITY',e1.policy),e4After=projected(phaseNames.e4After,e4Before,'H02_PUBLIC_EXECUTE_ONLY',projectE4(e1.policy));
  const pick=key=>{const c=observations.find(c=>c.raw.phase===phaseNames[key]);return c?observed(phaseNames[key],c.raw,c.rawSha256):pending(phaseNames[key]);};
@@ -72,13 +108,13 @@ export function makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan=null,observations
  const e6Expected=bootstrapPlan?projected(phaseNames.e6Expected,e4After,'EXPLICIT_MINIMAL_BOOTSTRAP',projectBootstrap(e4After.policy,bootstrapPlan)):pending(phaseNames.e6Expected);
  const e6=pick('e6');
  const postExpected=e6Expected.kind!=='PENDING'?projected(phaseNames.postExpected,e6Expected,'INSTALL_AND_CLEANUP',projectPostCleanup(e6Expected.policy,bootstrapPlan)):pending(phaseNames.postExpected);
- const plan={format:'wms-e2-plan/v1',transitionSources:Object.fromEntries(['evidence-phases.mjs','catalog-policy.mjs','semantic-coverage.mjs','manifest-evidence.mjs','realtime-deny.mjs','test-operation-gates.mjs','prepare-foundation-candidate.mjs'].map(n=>[n,digest(readFileSync(new URL(n,import.meta.url)))])),bootstrapPlan,e1,e4Before,e4After,e6Expected,postExpected,realtimeAcceptance:bootstrapPlan?.realtimeAcceptance??null};
+ const plan={format:'wms-e2-plan/v1',transitionSources:transitionSources??currentTransitionSources(),bootstrapPlan,e1,e4Before,e4After,e6Expected,postExpected,realtimeAcceptance:bootstrapPlan?.realtimeAcceptance??null};
  const residuals=e6Expected.kind==='PENDING'?[]:(plan.realtimeAcceptance?acceptExactRealtimeResiduals(e6Expected.policy,plan.realtimeAcceptance):realtimeResiduals(e6Expected.policy));
  return {format:'wms-lifecycle/v1',plan,planSha256:fingerprint(plan),realtimeResiduals:residuals,e1,e4Before,e4After,e5,e6Expected,e6,postExpected,post:pick('post')};
 }
-export function validateLifecycle(life,{e1Policy,e1RawSha,observations=[],policy,purpose='REVIEW'}){
+export function validateLifecycle(life,{e1Policy,e1RawSha,observations=[],policy,purpose='REVIEW',transitionSources=null}){
  fixedKeys(life,['format','plan','planSha256','realtimeResiduals',...Object.keys(phaseNames)]);need(life.format==='wms-lifecycle/v1'&&life.plan?.format==='wms-e2-plan/v1','LIFECYCLE_FORMAT');need(life.planSha256===fingerprint(life.plan),'E2_PLAN_DIGEST');
- const expected=makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan:life.plan.bootstrapPlan,observations});
+ const expected=makeLifecycle(e1Policy,e1RawSha,{bootstrapPlan:life.plan.bootstrapPlan,observations,transitionSources});
  need(canonical(life.plan)===canonical(expected.plan),'PHASE_SOURCE_TRANSITION_OR_KIND');
  for(const key of ['e1','e4Before','e4After','e6Expected','postExpected'])need(canonical(life[key])===canonical(expected[key]),'PHASE_PLAN_DRIFT');
  for(const key of ['e5','e6','post'])need(canonical(life[key])===canonical(expected[key]),'PHASE_OBSERVATION_BINDING');

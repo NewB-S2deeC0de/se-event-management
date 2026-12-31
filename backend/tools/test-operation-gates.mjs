@@ -6,11 +6,9 @@ import {resolve,dirname,relative,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {homedir} from 'node:os';
 import {parseStrictJson,fixedKeys,canonical} from './strict-json.mjs';
+import {phaseRequirements,singleOwnerAuthorizationFormat,validateSingleOwnerAuthorization,authorizationReference} from './governance-transition.mjs';
 export const stages=Object.freeze({
- E4:['E2','H02_RESTORE','EXCLUSIVE_WINDOW','LATER_GATES_READY'],
- E5:['E4','EXPECTED_ACL_DEPENDENCY_DELTA'],
- E6:['E2','E5','BOOTSTRAP','GRANTOR','AUTH_TRIGGER_ROLLBACK','CREDENTIAL_RECOVERY','COMPENSATION'],
- E7:['E6','FIXTURES','PROVIDER_RESTORE','STORAGE_CLEANUP','SESSION_DRAIN','RECOVERY']
+ ...phaseRequirements,
 });
 const fail=()=>{throw Object.assign(Error('Operation gate not satisfied'),{code:'OPERATION_GATE_BLOCKED'})};
 const digest=x=>createHash('sha256').update(x).digest('hex');
@@ -52,7 +50,11 @@ export function validateDualApprovals(container,{expectedHistoricalSource,expect
 export function hasValidDualApprovals(container,options){
  try{validateDualApprovals(container,options);return true;}catch{return false;}
 }
-export function checkOperationRecord(record,{stage,source,manifestBytes,artifactBytes,now=Date.now(),continuationAuthorization=null}){
+export function checkOperationRecord(record,{stage,source,manifestBytes,artifactBytes,recordBytes=null,transitionBytes=null,now=Date.now(),continuationAuthorization=null}){
+ if(record?.format===singleOwnerAuthorizationFormat){
+  const result=validateSingleOwnerAuthorization(recordBytes??Buffer.from(JSON.stringify(record),'utf8'),{stage,source,manifestBytes,artifactBytes,transitionBytes,now});
+  return {status:'SINGLE_OWNER_AUTHORIZED',stage,source,manifestSha256:record.manifestSha256,artifactSha256:record.artifactSha256,execution:'NOT_RUN',authority:'DELEGATED_SINGLE_OWNER',authorizationReference:authorizationReference(record),transitionSha256:result.transition.transitionSha256};
+ }
  fixedKeys(record,['version','stage','environment','project','source','manifestSha256','artifactSha256','actor','operator','approvedBy','approvalReference','startsAt','expiresAt','requirements']);
  if(record.version!==1||record.stage!==stage||!Object.hasOwn(stages,stage)||record.environment!=='isolated-test'||record.project!=='mvvrejbrsiqihxkgwmtd'||!hex(source,40)||record.source!==source||!hex(record.manifestSha256,64)||record.manifestSha256!==digest(manifestBytes)||!hex(record.artifactSha256,64)||record.artifactSha256!==digest(artifactBytes)||!['actor','operator','approvedBy','approvalReference'].every(k=>text(record[k]))||!instant(record.startsAt)||!instant(record.expiresAt)||Date.parse(record.startsAt)>now||Date.parse(record.expiresAt)<=now||Date.parse(record.expiresAt)<=Date.parse(record.startsAt))fail();
  fixedKeys(record.requirements,stages[stage]);
@@ -97,16 +99,16 @@ export async function protectedBytes(path,root=join(homedir(),'.config/wms-test'
  return readFile(absolute);
 }
 // Historical completion is distinct from authorization for a new operation.
-export function checkPhaseCompletion(receipt,{approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage,actor,operator,previousCompletionSha256,previousCompletedAt,now=Date.now(),continuationAuthorization=null}){
+export function checkPhaseCompletion(receipt,{approvalBytes,completionBytes,manifestBytes,artifactBytes,queryBytes,source,stage,actor,operator,previousCompletionSha256,previousCompletedAt,transitionBytes=null,now=Date.now(),continuationAuthorization=null}){
  const approval=parseStrictJson(approvalBytes.toString('utf8'));
  const completion=parseStrictJson(completionBytes.toString('utf8'));
  const observed=Date.parse(receipt.observedAt);
  if(!Number.isFinite(observed)||!Number.isFinite(now)||observed>now)fail();
- checkOperationRecord(approval,{stage,source,manifestBytes,artifactBytes,now:observed,continuationAuthorization});
+ checkOperationRecord(approval,{stage,source,manifestBytes,artifactBytes,recordBytes:approvalBytes,transitionBytes,now:observed,continuationAuthorization});
  const artifact=parseStrictJson(artifactBytes.toString('utf8'));
  if(artifact.format!=='wms-phase-operation/v1'||artifact.stage!==stage||artifact.source!==source||artifact.project!==approval.project||artifact.actor!==actor||artifact.operator!==operator||artifact.querySha256!==digest(queryBytes)||artifact.queryVersion!=='catalog-policy/v1')fail();
  fixedKeys(completion,['version','kind','stage','operationReference','approvalSha256','manifestSha256','artifactSha256','querySha256','source','project','actor','operator','startedAt','completedAt','outcome','previousCompletionSha256']);
- if(completion.version!==1||completion.kind!=='OPERATION_COMPLETION'||completion.outcome!=='SUCCEEDED'||completion.stage!==stage||completion.source!==source||completion.project!==approval.project||completion.actor!==actor||completion.operator!==operator||approval.actor!==actor||approval.operator!==operator||completion.approvalSha256!==digest(approvalBytes)||completion.manifestSha256!==digest(manifestBytes)||completion.artifactSha256!==digest(artifactBytes)||completion.querySha256!==digest(queryBytes)||receipt.querySha256!==digest(queryBytes)||receipt.authorizationRecordSha256!==digest(approvalBytes)||receipt.operationRecordSha256!==digest(completionBytes)||receipt.authorizationReference!==approval.approvalReference||receipt.operationReference!==completion.operationReference||receipt.windowStart!==approval.startsAt||receipt.windowEnd!==approval.expiresAt||completion.previousCompletionSha256!==previousCompletionSha256||!instant(completion.startedAt)||!instant(completion.completedAt))fail();
+ if(completion.version!==1||completion.kind!=='OPERATION_COMPLETION'||completion.outcome!=='SUCCEEDED'||completion.stage!==stage||completion.source!==source||completion.project!==approval.project||completion.actor!==actor||completion.operator!==operator||approval.actor!==actor||approval.operator!==operator||completion.approvalSha256!==digest(approvalBytes)||completion.manifestSha256!==digest(manifestBytes)||completion.artifactSha256!==digest(artifactBytes)||completion.querySha256!==digest(queryBytes)||receipt.querySha256!==digest(queryBytes)||receipt.authorizationRecordSha256!==digest(approvalBytes)||receipt.operationRecordSha256!==digest(completionBytes)||receipt.authorizationReference!==authorizationReference(approval)||receipt.operationReference!==completion.operationReference||receipt.windowStart!==approval.startsAt||receipt.windowEnd!==approval.expiresAt||completion.previousCompletionSha256!==previousCompletionSha256||!instant(completion.startedAt)||!instant(completion.completedAt))fail();
  const start=Date.parse(completion.startedAt),end=Date.parse(completion.completedAt);
  if(start<Date.parse(approval.startsAt)||end>=Date.parse(approval.expiresAt)||start>end||end>observed||!Number.isFinite(Date.parse(previousCompletedAt))||start<Date.parse(previousCompletedAt))fail();
  return {completedAt:completion.completedAt,completionSha256:digest(completionBytes),execution:'RECORDED_SUCCESS_NOT_PRIVILEGE_PROOF'};
@@ -114,10 +116,15 @@ export function checkPhaseCompletion(receipt,{approvalBytes,completionBytes,mani
 export async function runGateCli(args,write=console.log){
  try{
   if(args.length===1&&args[0]==='--plan'){write(JSON.stringify({status:'PREPARED_NOT_AUTHORIZED',stages}));return 0;}
+  let transitionPath=null;
+  const transitionFlag=args.indexOf('--governance-transition');
+  if(transitionFlag!==-1){if(transitionFlag!==args.length-2)fail();transitionPath=args[transitionFlag+1];args=args.slice(0,transitionFlag);}
   if(args.length!==5)fail();
   const [stage,approvalPath,manifestPath,artifactPath,source]=args;
   const [approval,manifestBytes,artifactBytes]=await Promise.all([protectedBytes(approvalPath),protectedBytes(manifestPath),protectedBytes(artifactPath)]);
-  const result=checkOperationRecord(parseStrictJson(approval.toString('utf8')),{stage,source,manifestBytes,artifactBytes});
+  const parsedApproval=parseStrictJson(approval.toString('utf8'));
+  const transitionBytes=parsedApproval.format===singleOwnerAuthorizationFormat?await protectedBytes(transitionPath):null;
+  const result=checkOperationRecord(parsedApproval,{stage,source,manifestBytes,artifactBytes,recordBytes:approval,transitionBytes});
   write(JSON.stringify(result));return 0;
  }catch{write(JSON.stringify({status:'BLOCKED_APPROVAL',code:'OPERATION_GATE_BLOCKED',execution:'NOT_RUN'}));return 2;}
 }
