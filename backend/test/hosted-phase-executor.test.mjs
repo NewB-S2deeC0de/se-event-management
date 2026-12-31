@@ -113,7 +113,7 @@ function buildChainArtifacts(x,manifestBytes){
 function buildSingleOwnerTransition(){
  const proposed=makeProposedTransition({source:SOURCE}),proposedBytes=jsonBuf(proposed),planSha=transitionPlanDigest(proposed);
  const delegation=(authorityId,authorityRole)=>jsonBuf({format:'wms-delegation-approval/v1',version:1,authorityId,authorityRole,decision:'DELEGATE_SINGLE_OWNER',source:SOURCE,scope:transitionScope(),transitionPlanSha256:planSha,reference:{provider:'github',type:'github-comment',url:'https://github.com/NewB-S2deeC0de/se-event-management/pull/34#issuecomment-123456',externalId:`issuecomment-${authorityId}`},statementSha256:'b'.repeat(64),issuedAt:'2026-12-30T00:00:00Z',expiresAt:'2099-01-01T00:00:00Z'});
- return activateGovernanceTransition(proposedBytes,delegation('DatBui1826','Private Reviewer'),delegation('chaengnchang','Foundation Owner'),{now:Date.now()});
+ return activateGovernanceTransition(proposedBytes,delegation('DatBui1826','Private Reviewer'),delegation('chaengnchang','Foundation Owner'),{now:Date.now()+2000});
 }
 
 function makeSingleOwnerApproval(stage,manifestBytes,artifactBytes,transitionSha256){
