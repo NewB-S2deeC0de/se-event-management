@@ -1,0 +1,190 @@
+{
+  "format": "wms-portable-foundation-release/v1",
+  "status": "INACTIVE_CANDIDATE",
+  "source": "f9703b251b4a8db8ac46be99207cd1043061f56b",
+  "previousSource": "2668462c4cbda8df17e0c8ff408bfb0c6c87f6d8",
+  "candidateIds": [
+    "20270101151852_roles_acl_candidate",
+    "20270101151853_shared_helpers_candidate",
+    "20270101151854_provisioning_candidate",
+    "20270101151855_issue3_routines_candidate"
+  ],
+  "generatedAt": "2027-01-01T15:18:52.422Z",
+  "activeMigrationPath": false,
+  "releaseAuthorized": false,
+  "executorRequired": true,
+  "phaseOrder": [
+    "bootstrap-roles",
+    "bootstrap-policy",
+    "010",
+    "grant-temp-owner-authority",
+    "020",
+    "030",
+    "040",
+    "revoke-temp-authority",
+    "postcleanup",
+    "independent-final-observation"
+  ],
+  "officialMigrations": [
+    {
+      "id": "20261127212544_init_wms",
+      "sha256": "a4452855629893d29b439ab80372bf9800b2ac9baaf618d80adc2830780a2d61"
+    },
+    {
+      "id": "20261129194644_update_wms_schema",
+      "sha256": "9266c94720d0dcc24ea1101668aeebbd0b5a2730577c127887eb71c1b02bbac0"
+    },
+    {
+      "id": "20261214000000_registration_request_payload",
+      "sha256": "4070a3056b1dd96e8969696634828b843b2045bec3ad47c9bf762b70c52d6ff8"
+    }
+  ],
+  "protectedGuardBinding": {
+    "format": "wms-protected-target-guard-binding/v1",
+    "source": "f9703b251b4a8db8ac46be99207cd1043061f56b",
+    "storage": "protected-external-only",
+    "status": "EXTERNAL_PROTECTED_BINDING_REQUIRED",
+    "rawBytesCommitted": false,
+    "containsProviderDefinitions": false,
+    "containsRawCatalogSnapshots": false,
+    "guards": "EXTERNAL_PROTECTED_HASHES_NOT_COMMITTED",
+    "requiredAt": [
+      "bootstrap-policy",
+      "before-010",
+      "before-020",
+      "before-030",
+      "before-040",
+      "postcleanup",
+      "independent-final-observation"
+    ]
+  },
+  "originalProtectedPhaseHashes": {
+    "010": "2a6a10bc18596db177ebb409d05621fd415dfeab0dd671767937def0423f4886",
+    "020": "a92e91fcf746c28681ae9b6300685c3e2abe8083a93789b50e992d79e7f0e21d",
+    "030": "7b8fb9daf048d94af08cf8421077a761ec1b287b5ed9b7c1d91a2d27c7c6f9de",
+    "040": "5af9fb358ecb5d5caa98418dae18d499a25a07b01328c56304868061d84ad32f"
+  },
+  "phases": {
+    "010": {
+      "phase": "010",
+      "sourcePath": "database/drafts/foundation/010_roles_acl.sql",
+      "sourceSha256": "9527f9f7d770ffd524a004a0d2ca18a6ad59f370b5feb8c6a8d9a1470d1f050e",
+      "originalProtectedE6Sha256": "2a6a10bc18596db177ebb409d05621fd415dfeab0dd671767937def0423f4886",
+      "payloadSha256": "cd597bf68f2413159796f63593b9fa2b3eb3a48d2bafc73ac6c90ca9bb6f4fe0",
+      "retainedStatementGroups": [
+        "roles_acl",
+        "WMS-owned SQL",
+        "explicit ACL/policy assertions"
+      ],
+      "removedStatementGroups": [
+        "payload BEGIN/COMMIT; executor owns transaction boundaries"
+      ],
+      "protectedReplacementGroups": [
+        "H01/H02 target guard binding",
+        "per-phase Realtime deny",
+        "catalog evidence binding",
+        "postcleanup observation"
+      ],
+      "removedAnchors": [
+        "executor_transaction_start",
+        "executor_transaction_end"
+      ],
+      "effectRelation": "STRUCTURED_OUTER_TRANSACTION_EXTRACTION_ONLY"
+    },
+    "020": {
+      "phase": "020",
+      "sourcePath": "database/drafts/foundation/020_shared_helpers.sql",
+      "sourceSha256": "738d1ec39f57523adfe43763044faed1c4b785418046cc04a855b48f9a59a1ee",
+      "originalProtectedE6Sha256": "a92e91fcf746c28681ae9b6300685c3e2abe8083a93789b50e992d79e7f0e21d",
+      "payloadSha256": "f19f6f1766e06b549909c52742304ad920697fbcaf46da1a4d947c2e2f52eb75",
+      "retainedStatementGroups": [
+        "shared_helpers",
+        "WMS-owned SQL",
+        "explicit ACL/policy assertions"
+      ],
+      "removedStatementGroups": [
+        "payload BEGIN/COMMIT; executor owns transaction boundaries"
+      ],
+      "protectedReplacementGroups": [
+        "H01/H02 target guard binding",
+        "per-phase Realtime deny",
+        "catalog evidence binding",
+        "postcleanup observation"
+      ],
+      "removedAnchors": [
+        "executor_transaction_start",
+        "executor_transaction_end"
+      ],
+      "effectRelation": "STRUCTURED_OUTER_TRANSACTION_EXTRACTION_ONLY"
+    },
+    "030": {
+      "phase": "030",
+      "sourcePath": "database/drafts/foundation/030_provisioning.sql",
+      "sourceSha256": "f4a165969ebc845fe88c21f0a6b85233460e2a6673d982c56909d283ed22b351",
+      "originalProtectedE6Sha256": "7b8fb9daf048d94af08cf8421077a761ec1b287b5ed9b7c1d91a2d27c7c6f9de",
+      "payloadSha256": "c50b371af2bc6d3454bf4db26698cb2c392eb0454fcb53bea418cba647d047cd",
+      "retainedStatementGroups": [
+        "provisioning",
+        "WMS-owned SQL",
+        "explicit ACL/policy assertions"
+      ],
+      "removedStatementGroups": [
+        "payload BEGIN/COMMIT; executor owns transaction boundaries",
+        "retired wms.backfill_profiles(boolean) bridge; replaced by bounded operator-only candidate procedure"
+      ],
+      "protectedReplacementGroups": [
+        "H01/H02 target guard binding",
+        "per-phase Realtime deny",
+        "catalog evidence binding",
+        "postcleanup observation"
+      ],
+      "removedAnchors": [
+        "executor_transaction_start",
+        "executor_transaction_end"
+      ],
+      "effectRelation": "STRUCTURED_PHASE_TRANSFORMATION_WITH_REVIEWED_BRIDGE_RETIREMENT"
+    },
+    "040": {
+      "phase": "040",
+      "sourcePath": "database/drafts/issue3/040_routines.sql",
+      "sourceSha256": "ea4ff37cfbe2fe0a5760838bcb318b8866de82fab302e3b383258510b5d14ed1",
+      "originalProtectedE6Sha256": "5af9fb358ecb5d5caa98418dae18d499a25a07b01328c56304868061d84ad32f",
+      "payloadSha256": "97f7ec9c2837e5dc57347c6309dba50ae8132c15f19abfef29706c7f75529d6e",
+      "retainedStatementGroups": [
+        "issue3_routines",
+        "WMS-owned SQL",
+        "explicit ACL/policy assertions"
+      ],
+      "removedStatementGroups": [
+        "payload BEGIN/COMMIT; executor owns transaction boundaries"
+      ],
+      "protectedReplacementGroups": [
+        "H01/H02 target guard binding",
+        "per-phase Realtime deny",
+        "catalog evidence binding",
+        "postcleanup observation"
+      ],
+      "removedAnchors": [
+        "executor_transaction_start",
+        "executor_transaction_end"
+      ],
+      "effectRelation": "STRUCTURED_OUTER_TRANSACTION_EXTRACTION_ONLY"
+    }
+  },
+  "payloadSha256": {
+    "010": "cd597bf68f2413159796f63593b9fa2b3eb3a48d2bafc73ac6c90ca9bb6f4fe0",
+    "020": "f19f6f1766e06b549909c52742304ad920697fbcaf46da1a4d947c2e2f52eb75",
+    "030": "c50b371af2bc6d3454bf4db26698cb2c392eb0454fcb53bea418cba647d047cd",
+    "040": "97f7ec9c2837e5dc57347c6309dba50ae8132c15f19abfef29706c7f75529d6e"
+  },
+  "securityInvariants": [
+    "bootstrap owner/deployer and four WMS roles precede 010",
+    "owner-to-deployer ADMIN FALSE, SET TRUE, INHERIT FALSE",
+    "temporary three-owner-to-postgres edges ADMIN FALSE, SET TRUE, INHERIT TRUE only after 010",
+    "temporary WMS CREATE is bounded and revoked before completion",
+    "deployer CREATEROLE disabled and deployer-to-owner edge removed before completion",
+    "six retained H04-B ADMIN-only edges are verified unchanged",
+    "per-phase Realtime deny and WMS postconditions run before commit",
+    "durable intent, phase ledger, failure/recovery records and independent observation are required"
+  ]
+}

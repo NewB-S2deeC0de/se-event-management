@@ -1,0 +1,291 @@
+// Inactive, fail-closed promotion package for the Issue #3 Foundation.
+// This module never connects to a database and never activates a migration.
+import {createHash} from 'node:crypto';
+import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
+import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {newOnlyProvisioning} from './foundation-policy-candidate.mjs';
+
+export const RELEASE_FORMAT='wms-portable-foundation-release/v1';
+export const BASE_SOURCE='f9703b251b4a8db8ac46be99207cd1043061f56b';
+export const PR34_SOURCE='2668462c4cbda8df17e0c8ff408bfb0c6c87f6d8';
+export const PROTECTED_PHASE_HASHES=Object.freeze({
+  '010':'2a6a10bc18596db177ebb409d05621fd415dfeab0dd671767937def0423f4886',
+  '020':'a92e91fcf746c28681ae9b6300685c3e2abe8083a93789b50e992d79e7f0e21d',
+  '030':'7b8fb9daf048d94af08cf8421077a761ec1b287b5ed9b7c1d91a2d27c7c6f9de',
+  '040':'5af9fb358ecb5d5caa98418dae18d499a25a07b01328c56304868061d84ad32f',
+});
+export const SOURCE_PATHS=Object.freeze({
+  '010':'database/drafts/foundation/010_roles_acl.sql',
+  '020':'database/drafts/foundation/020_shared_helpers.sql',
+  '030':'database/drafts/foundation/030_provisioning.sql',
+  '040':'database/drafts/issue3/040_routines.sql',
+});
+export const BASELINE_HASHES=Object.freeze({
+  '010':'9527f9f7d770ffd524a004a0d2ca18a6ad59f370b5feb8c6a8d9a1470d1f050e',
+  '020':'738d1ec39f57523adfe43763044faed1c4b785418046cc04a855b48f9a59a1ee',
+  '030':'f4a165969ebc845fe88c21f0a6b85233460e2a6673d982c56909d283ed22b351',
+  '040':'ea4ff37cfbe2fe0a5760838bcb318b8866de82fab302e3b383258510b5d14ed1',
+});
+export const OFFICIAL_MIGRATIONS=Object.freeze([
+  {id:'20261127212544_init_wms',sha256:'a4452855629893d29b439ab80372bf9800b2ac9baaf618d80adc2830780a2d61'},
+  {id:'20261129194644_update_wms_schema',sha256:'9266c94720d0dcc24ea1101668aeebbd0b5a2730577c127887eb71c1b02bbac0'},
+  {id:'20261214000000_registration_request_payload',sha256:'4070a3056b1dd96e8969696634828b843b2045bec3ad47c9bf762b70c52d6ff8'},
+]);
+
+const root=fileURLToPath(new URL('../../',import.meta.url));
+const phaseKeys=['010','020','030','040'];
+const phaseNames={
+  '010':'roles_acl',
+  '020':'shared_helpers',
+  '030':'provisioning',
+  '040':'issue3_routines',
+};
+const assertHex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+export const sha256=value=>createHash('sha256').update(value,'utf8').digest('hex');
+const fail=(code,message=code)=>{throw Object.assign(new Error(message),{code})};
+
+function phaseBody(source,phase){
+  if(typeof source!=='string')fail('SOURCE_NOT_TEXT',phase);
+  const start=/^(?:\uFEFF)?BEGIN;\r?\n/.exec(source);
+  if(!start)fail('TRANSACTION_START_ANCHOR',phase);
+  const ending=/(?:\r?\n)COMMIT;\s*$/.exec(source);
+  if(!ending)fail('TRANSACTION_END_ANCHOR',phase);
+  const body=source.slice(start[0].length,ending.index);
+  if(/^\s*BEGIN;\s*$/m.test(body)||/^\s*COMMIT;\s*$/m.test(body))fail('PAYLOAD_TRANSACTION_ESCAPE',phase);
+  return {body,removed:[{kind:'executor_transaction_start',text:start[0]},{kind:'executor_transaction_end',text:source.slice(ending.index)}]};
+}
+
+export function assertPortableLeakageFree(payloads){
+  const forbidden=[
+    ['PROVIDER_FUNCTION_BODY',/\b(?:CREATE|CREATE\s+OR\s+REPLACE)\s+FUNCTION\s+realtime\./i],
+    ['REALTIME_APPLY_RLS_BODY',/\brealtime\.apply_rls\s*\(/i],
+    ['RAW_CATALOG_SNAPSHOT',/\b(?:pg_depend|pg_proc|pg_auth_members|pg_shdepend)\b[^\n]*(?:json|snapshot|definition)/i],
+    ['SECRET_LITERAL',/(?:SUPABASE_SERVICE_ROLE_KEY\s*=|BEGIN\s+(?:RSA|OPENSSH)\s+PRIVATE KEY|(?:password|secret|token)\s*[:=]\s*['"][^'"]{8,})/i],
+  ];
+  for(const [phase,sql] of Object.entries(payloads))for(const [code,re] of forbidden)if(re.test(sql))fail(code,`${phase}:${code}`);
+  return true;
+}
+
+export function renderPortablePayloads(sources){
+  if(!sources||Object.keys(sources).sort().join('|')!==phaseKeys.join('|'))fail('SOURCE_SET');
+  const payloads={};const transformations={};
+  for(const phase of phaseKeys){
+    const sourceHash=sha256(sources[phase]);
+    if(sourceHash!==BASELINE_HASHES[phase])fail(`BASELINE_HASH_${phase}`);
+    const structuredSource=phase==='030'?newOnlyProvisioning(sources[phase]):sources[phase];
+    const transformed=phaseBody(structuredSource,phase);
+    payloads[phase]=transformed.body;
+    transformations[phase]={
+      phase,
+      sourcePath:SOURCE_PATHS[phase],
+      sourceSha256:sourceHash,
+      originalProtectedE6Sha256:PROTECTED_PHASE_HASHES[phase],
+      payloadSha256:sha256(transformed.body),
+      retainedStatementGroups:[phaseNames[phase], 'WMS-owned SQL', 'explicit ACL/policy assertions'],
+      removedStatementGroups:phase==='030'
+        ?['payload BEGIN/COMMIT; executor owns transaction boundaries','retired wms.backfill_profiles(boolean) bridge; replaced by bounded operator-only candidate procedure']
+        :['payload BEGIN/COMMIT; executor owns transaction boundaries'],
+      protectedReplacementGroups:['H01/H02 target guard binding', 'per-phase Realtime deny', 'catalog evidence binding', 'postcleanup observation'],
+      removedAnchors:transformed.removed.map(x=>x.kind),
+      effectRelation:phase==='030'?'STRUCTURED_PHASE_TRANSFORMATION_WITH_REVIEWED_BRIDGE_RETIREMENT':'STRUCTURED_OUTER_TRANSACTION_EXTRACTION_ONLY',
+    };
+  }
+  assertPortableLeakageFree(payloads);
+  return {payloads,transformations};
+}
+
+function validatePayloadBytes(payloads){
+  if(!payloads||Object.keys(payloads).sort().join('|')!==phaseKeys.join('|'))fail('PAYLOAD_SET');
+  for(const phase of phaseKeys){
+    if(typeof payloads[phase]!=='string'||/^\s*BEGIN;\s*$/m.test(payloads[phase])||/^\s*COMMIT;\s*$/m.test(payloads[phase]))fail(`PAYLOAD_TRANSACTION_ESCAPE_${phase}`);
+  }
+  assertPortableLeakageFree(payloads);
+  return true;
+}
+
+export function makeGuardBinding({preflightSha256,postcleanupSha256,policySha256,realtimeSha256,source=BASE_SOURCE,target}={}){
+  for(const value of [preflightSha256,postcleanupSha256,policySha256,realtimeSha256])if(!assertHex(value))fail('GUARD_HASH_REQUIRED');
+  if(source!==BASE_SOURCE)fail('GUARD_SOURCE_MISMATCH');
+  return {
+    format:'wms-protected-target-guard-binding/v1',
+    source,
+    targetBinding:target?{projectRef:target.projectRef,transport:target.transport,tlsPolicy:target.tlsPolicy}:null,
+    storage:'protected-external-only',
+    rawBytesCommitted:false,
+    containsProviderDefinitions:false,
+    containsRawCatalogSnapshots:false,
+    guards:{preflightSha256,postcleanupSha256,policySha256,realtimeSha256},
+    requiredAt:['bootstrap-policy','before-010','before-020','before-030','before-040','postcleanup','independent-final-observation'],
+    failClosedOn:['missing guard','hash mismatch','target mismatch','source mismatch','expired authorization','unknown commit outcome'],
+  };
+}
+
+export function makeTransformationManifest({source=BASE_SOURCE,payloads,transformations,guardBinding,generatedAt=new Date().toISOString(),candidateIds=[]}={}){
+  if(source!==BASE_SOURCE)fail('SOURCE_MISMATCH');
+  if(!payloads||!transformations||!guardBinding)fail('TRANSFORMATION_INPUT_REQUIRED');
+  if(!Array.isArray(candidateIds)||candidateIds.length!==4)fail('CANDIDATE_ID_COUNT');
+  if(candidateIds.some((id,index)=>typeof id!=='string'||!/^\d{14}_[a-z0-9_]+$/.test(id)||index>0&&id<=candidateIds[index-1]))fail('CANDIDATE_ID_ORDER');
+  return {
+    format:RELEASE_FORMAT,
+    status:'INACTIVE_CANDIDATE',
+    source,
+    previousSource:PR34_SOURCE,
+    candidateIds,
+    generatedAt,
+    activeMigrationPath:false,
+    releaseAuthorized:false,
+    executorRequired:true,
+    phaseOrder:['bootstrap-roles','bootstrap-policy','010','grant-temp-owner-authority','020','030','040','revoke-temp-authority','postcleanup','independent-final-observation'],
+    officialMigrations:OFFICIAL_MIGRATIONS,
+    protectedGuardBinding:guardBinding,
+    originalProtectedPhaseHashes:PROTECTED_PHASE_HASHES,
+    phases:transformations,
+    payloadSha256:Object.fromEntries(Object.entries(payloads).map(([phase,sql])=>[phase,sha256(sql)])),
+    securityInvariants:[
+      'bootstrap owner/deployer and four WMS roles precede 010',
+      'owner-to-deployer ADMIN FALSE, SET TRUE, INHERIT FALSE',
+      'temporary three-owner-to-postgres edges ADMIN FALSE, SET TRUE, INHERIT TRUE only after 010',
+      'temporary WMS CREATE is bounded and revoked before completion',
+      'deployer CREATEROLE disabled and deployer-to-owner edge removed before completion',
+      'six retained H04-B ADMIN-only edges are verified unchanged',
+      'per-phase Realtime deny and WMS postconditions run before commit',
+      'durable intent, phase ledger, failure/recovery records and independent observation are required',
+    ],
+  };
+}
+
+export function validateReleasePackage({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,now=new Date()}={}){
+  if(!manifest||manifest.format!==RELEASE_FORMAT||manifest.status!=='INACTIVE_CANDIDATE')fail('PACKAGE_NOT_INACTIVE_CANDIDATE');
+  if(manifest.source!==source||source!==BASE_SOURCE)fail('PACKAGE_SOURCE_MISMATCH');
+  if(manifest.activeMigrationPath||manifest.releaseAuthorized)fail('PACKAGE_ACTIVE_OR_AUTHORIZED');
+  if(!payloads||!guardBinding||JSON.stringify(manifest.protectedGuardBinding)!==JSON.stringify(guardBinding))fail('PACKAGE_GUARD_MISMATCH');
+  validatePayloadBytes(payloads);
+  for(const phase of phaseKeys)if(manifest.payloadSha256?.[phase]!==sha256(payloads[phase]))fail(`PACKAGE_PAYLOAD_HASH_${phase}`);
+  if(!target?.projectRef||target.tlsPolicy!=='verify-full'||target.transport!=='direct')fail('TARGET_BINDING_REQUIRED');
+  if(!guardBinding.targetBinding||guardBinding.targetBinding.projectRef!==target.projectRef||guardBinding.targetBinding.transport!==target.transport||guardBinding.targetBinding.tlsPolicy!==target.tlsPolicy)fail('GUARD_TARGET_MISMATCH');
+  if(!authorization||authorization.kind!=='fixture-only'||authorization.source!==source||authorization.exclusive!==true||authorization.validUntil===undefined)fail('AUTHORIZATION_BINDING_REQUIRED');
+  const validUntil=Date.parse(authorization.validUntil);
+  if(!Number.isFinite(validUntil)||validUntil<=now.getTime())fail('AUTHORIZATION_EXPIRED');
+  if(authorization.advisoryOnly===true)fail('ADVISORY_AUTHORIZATION_NOT_SUFFICIENT');
+  return {status:'PACKAGE_VALID_INACTIVE',source,target:target.projectRef,authorization:authorization.reference??null};
+}
+
+export const EXECUTOR_STEPS=Object.freeze([
+  {name:'bootstrap-roles',transaction:true,action:'create bootstrap owner/deployer and four WMS roles; grant owner to deployer with ADMIN FALSE, SET TRUE, INHERIT FALSE'},
+  {name:'bootstrap-policy',transaction:true,action:'capture and validate bootstrap policy'},
+  {name:'010',transaction:true,payload:'010',action:'apply portable WMS roles/ACL/policies; assert expected role presence'},
+  {name:'grant-temp-owner-authority',transaction:true,action:'grant three WMS owners to postgres with ADMIN FALSE, SET TRUE, INHERIT TRUE; grant bounded WMS CREATE'},
+  {name:'020',transaction:true,payload:'020',action:'apply portable shared helpers and ACL assertions'},
+  {name:'030',transaction:true,payload:'030',action:'apply portable provisioning and ACL assertions'},
+  {name:'040',transaction:true,payload:'040',action:'apply portable Issue #3 routines and ACL assertions'},
+  {name:'revoke-temp-authority',transaction:true,action:'revoke exact grantor-specific temporary edges and CREATE; remove deployer edge; disable CREATEROLE; verify six H04-B edges'},
+  {name:'postcleanup',transaction:true,action:'run exact postcleanup and recovery assertions'},
+  {name:'independent-final-observation',transaction:false,action:'fresh-session catalog and durable evidence observation'},
+]);
+
+const timestamp=()=>new Date().toISOString();
+async function durableRecord(durable,record){
+  if(!durable?.write)fail('DURABLE_LEDGER_REQUIRED');
+  await durable.write(record);
+}
+async function transactionStep(client,step,payload,context){
+  await client.begin(step.name);
+  let commitAttempted=false;
+  try{
+    await client.guardBefore(step.name,context);
+    if(step.name==='bootstrap-roles')await client.bootstrapRoles(context);
+    else if(step.name==='bootstrap-policy')await client.captureBootstrapPolicy(context);
+    else if(step.name==='grant-temp-owner-authority')await client.grantTemporaryAuthority(context);
+    else if(step.name==='revoke-temp-authority')await client.revokeTemporaryAuthority(context);
+    else if(step.name==='postcleanup')await client.postcleanup(context);
+    else await client.applyPayload(step.name,payload,context);
+    await client.assertRealtimeDeny(step.name,context);
+    await client.assertWmsPostconditions(step.name,context);
+    commitAttempted=true;
+    await client.commit(step.name);
+  }catch(error){
+    if(!commitAttempted)await client.rollback(step.name).catch(()=>{});
+    else error=Object.assign(error,{code:error.code??'UNKNOWN_COMMIT_OUTCOME',unknownCommitOutcome:true});
+    throw error;
+  }
+}
+
+export async function executePortableRelease({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,client,durable,now=new Date(),operationId=`portable-${Date.now()}`}={}){
+  validateReleasePackage({manifest,payloads,guardBinding,source,target,authorization,now});
+  if(!client||!durable)fail('EXECUTOR_DEPENDENCIES_REQUIRED');
+  const context={source,target,authorization,operationId,executor:RELEASE_FORMAT};
+  const intent={format:'wms-portable-operation-intent/v1',operationId,status:'STARTED',source,target,authorizationReference:authorization.reference??null,createdAt:timestamp(),executorRequired:true};
+  await durableRecord(durable,intent);
+  const completed=[];
+  try{
+    for(const step of EXECUTOR_STEPS){
+      if(step.name==='independent-final-observation'){
+        await client.finalObservation(context);
+        const record={operationId,phase:step.name,status:'OBSERVED',at:timestamp()};await durableRecord(durable,record);completed.push(record);continue;
+      }
+      if(Date.parse(authorization.validUntil)<=Date.now())fail('AUTHORIZATION_EXPIRED_DURING_EXECUTION');
+      await transactionStep(client,step,step.payload?payloads[step.payload]:null,context);
+      const record={operationId,phase:step.name,status:'COMMITTED',at:timestamp(),payloadSha256:step.payload?sha256(payloads[step.payload]):null};
+      await durableRecord(durable,record);completed.push(record);
+    }
+    const receipt={format:'wms-portable-operation-receipt/v1',operationId,status:'QUALIFIED_LOCAL_ONLY',source,target,completedPhases:completed,releaseAuthorized:false,hostedMutation:false,createdAt:timestamp()};
+    await durableRecord(durable,receipt);
+    return receipt;
+  }catch(error){
+    const failure={format:'wms-portable-failure-ledger/v1',operationId,status:'FAILED_CLOSED',source,target,errorCode:error.code??'EXECUTOR_FAILURE',unknownCommitOutcome:error.unknownCommitOutcome===true,completedPhases:completed.map(x=>x.phase),recovery:'STOP; inspect commit/receipt state from a fresh session before any retry',at:timestamp()};
+    await durableRecord(durable,failure);
+    throw Object.assign(error,{operationId,completedPhases:completed.map(x=>x.phase),failureLedger:failure});
+  }
+}
+
+export function rejectOrdinaryRunnerInvocation({command,mode}={}){
+  if(mode!=='mandatory-executor'||typeof command!=='string'||/\b(?:supabase\s+db\s+push|supabase\s+migration\s+(?:up|repair)|\bpsql\b|\bpg_restore\b)/i.test(command))fail('MANDATORY_EXECUTOR_REQUIRED','portable candidate requires the reviewed lifecycle executor');
+  return {status:'EXECUTOR_MODE_REQUIRED'};
+}
+
+export function classifyState({installed=false,partial=false,drift=false,packageValid=true}={}){
+  if(drift||partial)return 'D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED';
+  if(installed)return 'C_ALREADY_INSTALLED_RECONCILIATION_ONLY';
+  if(!packageValid)return 'D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED';
+  return 'A_OR_B_FIRST_FOUNDATION_LIFECYCLE';
+}
+
+export function schemaProjection(){return {
+  format:'wms-reviewed-schema-projection/v1',
+  providerDefinitionsExcluded:true,
+  rawCatalogSnapshotsExcluded:true,
+  officialMigrations:OFFICIAL_MIGRATIONS.map(x=>x.id),
+  WMSObjects:['wms schema','wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner','four Issue #3 entry points','Foundation helper routines','WMS RLS policies'],
+  externalContracts:['auth.users(id,raw_user_meta_data)','auth.uid()','auth.jwt()','auth.role()','auth.email()','realtime schema deny/reachability guard'],
+  parityMethod:'object identity, owner, ACL, policy, trigger and invariant assertions; provider bodies remain external evidence',
+};}
+
+async function loadSources(){const sources={};for(const [phase,path] of Object.entries(SOURCE_PATHS))sources[phase]=await readFile(join(root,path),'utf8');return sources;}
+function candidateIds(){const base=Date.now();return phaseKeys.map((phase,index)=>`${new Date(base+index*1000).toISOString().replace(/[-:TZ.]/g,'').slice(0,14)}_${phaseNames[phase]}_candidate`);}
+async function writeJson(path,value){await mkdir(dirname(path),{recursive:true});const temp=`${path}.tmp-${process.pid}`;await writeFile(temp,`${JSON.stringify(value,null,2)}\n`,{mode:0o600});await rename(temp,path);}
+export async function renderCandidateDirectory(out){
+  const sources=await loadSources();const rendered=renderPortablePayloads(sources);const guard={
+    format:'wms-protected-target-guard-binding/v1',
+    source:BASE_SOURCE,
+    storage:'protected-external-only',
+    status:'EXTERNAL_PROTECTED_BINDING_REQUIRED',
+    rawBytesCommitted:false,
+    containsProviderDefinitions:false,
+    containsRawCatalogSnapshots:false,
+    guards:'EXTERNAL_PROTECTED_HASHES_NOT_COMMITTED',
+    requiredAt:['bootstrap-policy','before-010','before-020','before-030','before-040','postcleanup','independent-final-observation'],
+  };
+  const manifest=makeTransformationManifest({payloads:rendered.payloads,transformations:rendered.transformations,guardBinding:guard,candidateIds:candidateIds()});
+  await mkdir(out,{recursive:true});
+  for(const [phase,sql] of Object.entries(rendered.payloads))await writeFile(join(out,`${phase}.sql`),sql,{mode:0o644});
+  await writeJson(join(out,'transformation-manifest.json'),manifest);
+  await writeJson(join(out,'guard-binding.example.json'),{...guard,guards:{preflightSha256:'EXTERNAL_PROTECTED_HASH',postcleanupSha256:'EXTERNAL_PROTECTED_HASH',policySha256:'EXTERNAL_PROTECTED_HASH',realtimeSha256:'EXTERNAL_PROTECTED_HASH'}});
+  await writeJson(join(out,'schema-projection.json'),schemaProjection());
+  return manifest;
+}
+
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)&&process.argv[2]==='--render'){
+  const manifest=await renderCandidateDirectory(resolve(process.argv[3]??join(root,'database/promotions/issue3-foundation')));
+  console.log(JSON.stringify({status:'INACTIVE_CANDIDATE_RENDERED',source:manifest.source,candidateIds:manifest.candidateIds,activeMigrationPath:false}));
+}

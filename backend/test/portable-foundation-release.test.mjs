@@ -1,0 +1,72 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {
+  BASE_SOURCE,EXECUTOR_STEPS,SOURCE_PATHS,assertPortableLeakageFree,executePortableRelease,
+  makeGuardBinding,makeTransformationManifest,renderPortablePayloads,rejectOrdinaryRunnerInvocation,
+  sha256,classifyState,validateReleasePackage,
+} from '../tools/portable-foundation-release.mjs';
+
+const root=fileURLToPath(new URL('../../',import.meta.url));
+async function sources(){return Object.fromEntries(await Promise.all(Object.entries(SOURCE_PATHS).map(async([phase,path])=>[phase,await readFile(join(root,path),'utf8')])));}
+function packageFixture(payloads){
+  const target={projectRef:'local-fixture',transport:'direct',tlsPolicy:'verify-full'};
+  const guard=makeGuardBinding({preflightSha256:sha256('pre'),postcleanupSha256:sha256('post'),policySha256:sha256('policy'),realtimeSha256:sha256('realtime'),target});
+  const transformations=Object.fromEntries(Object.keys(payloads).map(phase=>[phase,{phase,payloadSha256:sha256(payloads[phase])}]));
+  const manifest=makeTransformationManifest({source:BASE_SOURCE,payloads,transformations,guardBinding:guard,candidateIds:['20270101150000_roles_acl_candidate','20270101150001_shared_helpers_candidate','20270101150002_provisioning_candidate','20270101150003_issue3_routines_candidate']});
+  return {manifest,payloads,guard,guardBinding:guard,target,authorization:{kind:'fixture-only',source:BASE_SOURCE,reference:'UNIT-AUTH',exclusive:true,validUntil:new Date(Date.now()+60000).toISOString(),advisoryOnly:false}};
+}
+
+test('portable renderer strips only outer transaction anchors and retires the bridge structurally',async()=>{
+  const all=await sources();const rendered=renderPortablePayloads(all);
+  assert.deepEqual(Object.keys(rendered.payloads),['010','020','030','040']);
+  for(const sql of Object.values(rendered.payloads)){assert.doesNotMatch(sql,/^\s*BEGIN;\s*$/m);assert.doesNotMatch(sql,/^\s*COMMIT;\s*$/m);}
+  assert.match(rendered.payloads['030'],/DROP FUNCTION IF EXISTS wms\.backfill_profiles\(boolean\) RESTRICT/);
+  assert.doesNotMatch(rendered.payloads['030'],/CREATE FUNCTION wms\.backfill_profiles/);
+  assertPortableLeakageFree(rendered.payloads);
+  assert.throws(()=>renderPortablePayloads({...all,'020':all['020']+'\n'}),/BASELINE_HASH_020/);
+});
+
+test('ordinary migration runners and executor transaction escapes fail closed',()=>{
+  assert.throws(()=>rejectOrdinaryRunnerInvocation({mode:'ordinary',command:'supabase db push'}),e=>e.code==='MANDATORY_EXECUTOR_REQUIRED');
+  assert.throws(()=>rejectOrdinaryRunnerInvocation({mode:'mandatory-executor',command:'psql target.sql'}),e=>e.code==='MANDATORY_EXECUTOR_REQUIRED');
+  assert.equal(classifyState({installed:true}),'C_ALREADY_INSTALLED_RECONCILIATION_ONLY');
+  assert.equal(classifyState({partial:true}),'D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED');
+});
+
+test('mandatory executor records every phase and owns payload transactions',async()=>{
+  const rendered=renderPortablePayloads(await sources());const fixture=packageFixture(rendered.payloads);const calls=[];const records=[];
+  const client={
+    begin:async phase=>calls.push(`begin:${phase}`),commit:async phase=>calls.push(`commit:${phase}`),rollback:async phase=>calls.push(`rollback:${phase}`),
+    guardBefore:async phase=>calls.push(`guard:${phase}`),bootstrapRoles:async()=>calls.push('bootstrap'),captureBootstrapPolicy:async()=>calls.push('bootstrap-policy'),
+    grantTemporaryAuthority:async()=>calls.push('grant-temp'),applyPayload:async(phase,payload)=>{calls.push(`payload:${phase}`);assert.doesNotMatch(payload,/^\s*BEGIN;\s*$/m);},
+    assertRealtimeDeny:async phase=>calls.push(`realtime:${phase}`),assertWmsPostconditions:async phase=>calls.push(`post:${phase}`),
+    revokeTemporaryAuthority:async()=>calls.push('revoke-temp'),postcleanup:async()=>calls.push('postcleanup'),finalObservation:async()=>calls.push('final-observation'),
+  };
+  const receipt=await executePortableRelease({...fixture,client,durable:{write:async record=>records.push(record)},operationId:'UNIT-EXECUTOR'});
+  assert.equal(receipt.status,'QUALIFIED_LOCAL_ONLY');assert.equal(receipt.completedPhases.length,EXECUTOR_STEPS.length);
+  assert.deepEqual(calls.filter(x=>x.startsWith('begin:')).map(x=>x.slice(6)),EXECUTOR_STEPS.filter(x=>x.transaction).map(x=>x.name));
+  assert.equal(records[0].status,'STARTED');assert.equal(records.at(-1).status,'QUALIFIED_LOCAL_ONLY');
+});
+
+test('executor persists a failure ledger and does not continue after a phase failure',async()=>{
+  const rendered=renderPortablePayloads(await sources());const fixture=packageFixture(rendered.payloads);const records=[];let phase;
+  const client={begin:async p=>{phase=p;},commit:async()=>{},rollback:async()=>{},guardBefore:async()=>{},bootstrapRoles:async()=>{},captureBootstrapPolicy:async()=>{},grantTemporaryAuthority:async()=>{},applyPayload:async current=>{if(current==='020')throw Object.assign(new Error('fixture phase failure'),{code:'FIXTURE_PHASE_FAILURE'});},assertRealtimeDeny:async()=>{},assertWmsPostconditions:async()=>{},revokeTemporaryAuthority:async()=>{},postcleanup:async()=>{},finalObservation:async()=>{}};
+  await assert.rejects(executePortableRelease({...fixture,client,durable:{write:async record=>records.push(record)},operationId:'UNIT-FAIL'}),e=>e.code==='FIXTURE_PHASE_FAILURE');
+  assert.equal(phase,'020');assert.equal(records.at(-1).status,'FAILED_CLOSED');assert.deepEqual(records.at(-1).completedPhases,['bootstrap-roles','bootstrap-policy','010','grant-temp-owner-authority']);
+});
+
+test('commit transport failure is recorded as unknown and is not followed by rollback',async()=>{
+  const rendered=renderPortablePayloads(await sources());const fixture=packageFixture(rendered.payloads);const records=[];const calls=[];
+  const client={begin:async phase=>calls.push(`begin:${phase}`),commit:async phase=>{calls.push(`commit:${phase}`);throw Object.assign(new Error('socket closed after commit request'),{code:'EPIPE'});},rollback:async phase=>calls.push(`rollback:${phase}`),guardBefore:async()=>{},bootstrapRoles:async()=>{},captureBootstrapPolicy:async()=>{},grantTemporaryAuthority:async()=>{},applyPayload:async()=>{},assertRealtimeDeny:async()=>{},assertWmsPostconditions:async()=>{},revokeTemporaryAuthority:async()=>{},postcleanup:async()=>{},finalObservation:async()=>{}};
+  await assert.rejects(executePortableRelease({...fixture,client,durable:{write:async record=>records.push(record)},operationId:'UNIT-UNKNOWN'}),e=>e.code==='EPIPE'&&e.unknownCommitOutcome===true);
+  assert.equal(calls.some(x=>x.startsWith('rollback:')),false);assert.equal(records.at(-1).status,'FAILED_CLOSED');assert.equal(records.at(-1).errorCode,'EPIPE');
+});
+
+test('inactive package cannot be activated by release-package validation',async()=>{
+  const rendered=renderPortablePayloads(await sources());const fixture=packageFixture(rendered.payloads);const valid=validateReleasePackage(fixture);assert.equal(valid.status,'PACKAGE_VALID_INACTIVE');
+  assert.throws(()=>validateReleasePackage({...fixture,manifest:{...fixture.manifest,releaseAuthorized:true}}),e=>e.code==='PACKAGE_ACTIVE_OR_AUTHORIZED');
+  assert.throws(()=>validateReleasePackage({...fixture,source:'a'.repeat(40)}),e=>e.code==='PACKAGE_SOURCE_MISMATCH');
+});
