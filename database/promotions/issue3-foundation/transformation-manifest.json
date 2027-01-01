@@ -9,7 +9,7 @@
     "20270101151854_provisioning_candidate",
     "20270101151855_issue3_routines_candidate"
   ],
-  "generatedAt": "2027-01-01T15:18:52.422Z",
+  "generatedAt": "2027-01-01T15:18:55.000Z",
   "activeMigrationPath": false,
   "releaseAuthorized": false,
   "executorRequired": true,
@@ -70,7 +70,7 @@
       "sourcePath": "database/drafts/foundation/010_roles_acl.sql",
       "sourceSha256": "9527f9f7d770ffd524a004a0d2ca18a6ad59f370b5feb8c6a8d9a1470d1f050e",
       "originalProtectedE6Sha256": "2a6a10bc18596db177ebb409d05621fd415dfeab0dd671767937def0423f4886",
-      "payloadSha256": "cd597bf68f2413159796f63593b9fa2b3eb3a48d2bafc73ac6c90ca9bb6f4fe0",
+      "payloadSha256": "c744f27fc72a9f15915f06ab15b49e6bb3944f9f6021900b4905b68ba21b41fb",
       "retainedStatementGroups": [
         "roles_acl",
         "WMS-owned SQL",
@@ -89,7 +89,7 @@
         "executor_transaction_start",
         "executor_transaction_end"
       ],
-      "effectRelation": "STRUCTURED_OUTER_TRANSACTION_EXTRACTION_ONLY"
+      "effectRelation": "STRUCTURED_ROLE_BOOTSTRAP_ASSERTION_H04B_EFFECTIVE_DENY_WITH_EXTERNAL_GUARDS"
     },
     "020": {
       "phase": "020",
@@ -115,7 +115,7 @@
         "executor_transaction_start",
         "executor_transaction_end"
       ],
-      "effectRelation": "STRUCTURED_OUTER_TRANSACTION_EXTRACTION_ONLY"
+      "effectRelation": "STRUCTURED_OUTER_TRANSACTION_EXTRACTION_WITH_EXTERNAL_GUARDS"
     },
     "030": {
       "phase": "030",
@@ -168,11 +168,11 @@
         "executor_transaction_start",
         "executor_transaction_end"
       ],
-      "effectRelation": "STRUCTURED_OUTER_TRANSACTION_EXTRACTION_ONLY"
+      "effectRelation": "STRUCTURED_OUTER_TRANSACTION_EXTRACTION_WITH_EXTERNAL_GUARDS"
     }
   },
   "payloadSha256": {
-    "010": "cd597bf68f2413159796f63593b9fa2b3eb3a48d2bafc73ac6c90ca9bb6f4fe0",
+    "010": "c744f27fc72a9f15915f06ab15b49e6bb3944f9f6021900b4905b68ba21b41fb",
     "020": "f19f6f1766e06b549909c52742304ad920697fbcaf46da1a4d947c2e2f52eb75",
     "030": "c50b371af2bc6d3454bf4db26698cb2c392eb0454fcb53bea418cba647d047cd",
     "040": "97f7ec9c2837e5dc57347c6309dba50ae8132c15f19abfef29706c7f75529d6e"

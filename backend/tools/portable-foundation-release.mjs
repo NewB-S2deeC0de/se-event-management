@@ -5,6 +5,8 @@ import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {newOnlyProvisioning} from './foundation-policy-candidate.mjs';
+import {portableRolePayload} from './hosted-policy-candidate.mjs';
+import {effectiveDenySql,accessPostconditionsSql} from './materialize-foundation-candidate.mjs';
 
 export const RELEASE_FORMAT='wms-portable-foundation-release/v1';
 export const BASE_SOURCE='f9703b251b4a8db8ac46be99207cd1043061f56b';
@@ -41,6 +43,12 @@ const phaseNames={
   '030':'provisioning',
   '040':'issue3_routines',
 };
+export const CANDIDATE_IDS=Object.freeze([
+  '20270101151852_roles_acl_candidate',
+  '20270101151853_shared_helpers_candidate',
+  '20270101151854_provisioning_candidate',
+  '20270101151855_issue3_routines_candidate',
+]);
 const assertHex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 export const sha256=value=>createHash('sha256').update(value,'utf8').digest('hex');
 const fail=(code,message=code)=>{throw Object.assign(new Error(message),{code})};
@@ -73,7 +81,14 @@ export function renderPortablePayloads(sources){
   for(const phase of phaseKeys){
     const sourceHash=sha256(sources[phase]);
     if(sourceHash!==BASELINE_HASHES[phase])fail(`BASELINE_HASH_${phase}`);
-    const structuredSource=phase==='030'?newOnlyProvisioning(sources[phase]):sources[phase];
+    let structuredSource=phase==='030'?newOnlyProvisioning(sources[phase]):sources[phase];
+    if(phase==='010'){
+      structuredSource=portableRolePayload(sources[phase],{policy:'B'});
+      const denyAnchor='REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM wms_app_runtime;';
+      if(structuredSource.split(denyAnchor).length!==2)fail('EFFECTIVE_DENY_ANCHOR');
+      structuredSource=structuredSource.replace(denyAnchor,effectiveDenySql);
+      structuredSource=structuredSource.replace(/COMMIT;\s*$/,`${accessPostconditionsSql}\nCOMMIT;\n`);
+    }
     const transformed=phaseBody(structuredSource,phase);
     payloads[phase]=transformed.body;
     transformations[phase]={
@@ -88,7 +103,7 @@ export function renderPortablePayloads(sources){
         :['payload BEGIN/COMMIT; executor owns transaction boundaries'],
       protectedReplacementGroups:['H01/H02 target guard binding', 'per-phase Realtime deny', 'catalog evidence binding', 'postcleanup observation'],
       removedAnchors:transformed.removed.map(x=>x.kind),
-      effectRelation:phase==='030'?'STRUCTURED_PHASE_TRANSFORMATION_WITH_REVIEWED_BRIDGE_RETIREMENT':'STRUCTURED_OUTER_TRANSACTION_EXTRACTION_ONLY',
+      effectRelation:phase==='010'?'STRUCTURED_ROLE_BOOTSTRAP_ASSERTION_H04B_EFFECTIVE_DENY_WITH_EXTERNAL_GUARDS':phase==='030'?'STRUCTURED_PHASE_TRANSFORMATION_WITH_REVIEWED_BRIDGE_RETIREMENT':'STRUCTURED_OUTER_TRANSACTION_EXTRACTION_WITH_EXTERNAL_GUARDS',
     };
   }
   assertPortableLeakageFree(payloads);
@@ -121,7 +136,7 @@ export function makeGuardBinding({preflightSha256,postcleanupSha256,policySha256
   };
 }
 
-export function makeTransformationManifest({source=BASE_SOURCE,payloads,transformations,guardBinding,generatedAt=new Date().toISOString(),candidateIds=[]}={}){
+export function makeTransformationManifest({source=BASE_SOURCE,payloads,transformations,guardBinding,generatedAt='2027-01-01T15:18:55.000Z',candidateIds=[]}={}){
   if(source!==BASE_SOURCE)fail('SOURCE_MISMATCH');
   if(!payloads||!transformations||!guardBinding)fail('TRANSFORMATION_INPUT_REQUIRED');
   if(!Array.isArray(candidateIds)||candidateIds.length!==4)fail('CANDIDATE_ID_COUNT');
@@ -136,7 +151,7 @@ export function makeTransformationManifest({source=BASE_SOURCE,payloads,transfor
     activeMigrationPath:false,
     releaseAuthorized:false,
     executorRequired:true,
-    phaseOrder:['bootstrap-roles','bootstrap-policy','010','grant-temp-owner-authority','020','030','040','revoke-temp-authority','postcleanup','independent-final-observation'],
+    phaseOrder:['bootstrap-roles','bootstrap-policy','bootstrap-h04b','010','grant-temp-owner-authority','020','030','040','revoke-temp-authority','postcleanup','independent-final-observation'],
     officialMigrations:OFFICIAL_MIGRATIONS,
     protectedGuardBinding:guardBinding,
     originalProtectedPhaseHashes:PROTECTED_PHASE_HASHES,
@@ -164,7 +179,7 @@ export function validateReleasePackage({manifest,payloads,guardBinding,source=BA
   for(const phase of phaseKeys)if(manifest.payloadSha256?.[phase]!==sha256(payloads[phase]))fail(`PACKAGE_PAYLOAD_HASH_${phase}`);
   if(!target?.projectRef||target.tlsPolicy!=='verify-full'||target.transport!=='direct')fail('TARGET_BINDING_REQUIRED');
   if(!guardBinding.targetBinding||guardBinding.targetBinding.projectRef!==target.projectRef||guardBinding.targetBinding.transport!==target.transport||guardBinding.targetBinding.tlsPolicy!==target.tlsPolicy)fail('GUARD_TARGET_MISMATCH');
-  if(!authorization||authorization.kind!=='fixture-only'||authorization.source!==source||authorization.exclusive!==true||authorization.validUntil===undefined)fail('AUTHORIZATION_BINDING_REQUIRED');
+  if(!authorization||authorization.kind!=='fixture-only'||authorization.source!==source||authorization.exclusive!==true||authorization.validUntil===undefined||!Array.isArray(authorization.scope)||!authorization.scope.includes('PORTABLE_FOUNDATION_QUALIFICATION'))fail('AUTHORIZATION_BINDING_REQUIRED');
   const validUntil=Date.parse(authorization.validUntil);
   if(!Number.isFinite(validUntil)||validUntil<=now.getTime())fail('AUTHORIZATION_EXPIRED');
   if(authorization.advisoryOnly===true)fail('ADVISORY_AUTHORIZATION_NOT_SUFFICIENT');
@@ -174,6 +189,7 @@ export function validateReleasePackage({manifest,payloads,guardBinding,source=BA
 export const EXECUTOR_STEPS=Object.freeze([
   {name:'bootstrap-roles',transaction:true,action:'create bootstrap owner/deployer and four WMS roles; grant owner to deployer with ADMIN FALSE, SET TRUE, INHERIT FALSE'},
   {name:'bootstrap-policy',transaction:true,action:'capture and validate bootstrap policy'},
+  {name:'bootstrap-h04b',transaction:true,action:'establish and verify the six provider-managed H04-B postgres membership edges through the approved grantor'},
   {name:'010',transaction:true,payload:'010',action:'apply portable WMS roles/ACL/policies; assert expected role presence'},
   {name:'grant-temp-owner-authority',transaction:true,action:'grant three WMS owners to postgres with ADMIN FALSE, SET TRUE, INHERIT TRUE; grant bounded WMS CREATE'},
   {name:'020',transaction:true,payload:'020',action:'apply portable shared helpers and ACL assertions'},
@@ -189,6 +205,7 @@ async function durableRecord(durable,record){
   if(!durable?.write)fail('DURABLE_LEDGER_REQUIRED');
   await durable.write(record);
 }
+const recordDigest=record=>sha256(JSON.stringify(record));
 async function transactionStep(client,step,payload,context){
   await client.begin(step.name);
   let commitAttempted=false;
@@ -196,48 +213,80 @@ async function transactionStep(client,step,payload,context){
     await client.guardBefore(step.name,context);
     if(step.name==='bootstrap-roles')await client.bootstrapRoles(context);
     else if(step.name==='bootstrap-policy')await client.captureBootstrapPolicy(context);
+    else if(step.name==='bootstrap-h04b')await client.bootstrapH04B(context);
     else if(step.name==='grant-temp-owner-authority')await client.grantTemporaryAuthority(context);
     else if(step.name==='revoke-temp-authority')await client.revokeTemporaryAuthority(context);
     else if(step.name==='postcleanup')await client.postcleanup(context);
     else await client.applyPayload(step.name,payload,context);
     await client.assertRealtimeDeny(step.name,context);
     await client.assertWmsPostconditions(step.name,context);
+    if(Date.parse(context.authorization.validUntil)<=Date.now())fail('AUTHORIZATION_EXPIRED_BEFORE_COMMIT');
     commitAttempted=true;
     await client.commit(step.name);
+    return {committed:true};
   }catch(error){
     if(!commitAttempted)await client.rollback(step.name).catch(()=>{});
     else error=Object.assign(error,{code:error.code??'UNKNOWN_COMMIT_OUTCOME',unknownCommitOutcome:true});
-    throw error;
+    throw Object.assign(error,{committed:commitAttempted,phase:step.name});
   }
 }
 
-export async function executePortableRelease({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,client,durable,now=new Date(),operationId=`portable-${Date.now()}`}={}){
+export function assertExecutionState({state='A'}={}){
+ if(!['A','B'].includes(state))fail(state==='C'?'STATE_C_RECONCILIATION_ONLY':'STATE_D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED');
+ return state;
+}
+
+async function executePortableReleaseCore({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,client,durable,state='A',now=new Date(),operationId=`portable-${Date.now()}`}={}){
+  assertExecutionState({state});
   validateReleasePackage({manifest,payloads,guardBinding,source,target,authorization,now});
   if(!client||!durable)fail('EXECUTOR_DEPENDENCIES_REQUIRED');
   const context={source,target,authorization,operationId,executor:RELEASE_FORMAT};
   const intent={format:'wms-portable-operation-intent/v1',operationId,status:'STARTED',source,target,authorizationReference:authorization.reference??null,createdAt:timestamp(),executorRequired:true};
   await durableRecord(durable,intent);
   const completed=[];
+  let previousRecordSha256=recordDigest(intent);
   try{
     for(const step of EXECUTOR_STEPS){
       if(step.name==='independent-final-observation'){
+        const phaseIntent={format:'wms-portable-phase-intent/v1',operationId,phase:step.name,status:'STARTED',previousRecordSha256,at:timestamp()};
+        await durableRecord(durable,phaseIntent);previousRecordSha256=recordDigest(phaseIntent);
         await client.finalObservation(context);
-        const record={operationId,phase:step.name,status:'OBSERVED',at:timestamp()};await durableRecord(durable,record);completed.push(record);continue;
+        const record={operationId,phase:step.name,status:'OBSERVED',at:timestamp(),previousRecordSha256};await durableRecord(durable,record);previousRecordSha256=recordDigest(record);completed.push(record);continue;
       }
       if(Date.parse(authorization.validUntil)<=Date.now())fail('AUTHORIZATION_EXPIRED_DURING_EXECUTION');
-      await transactionStep(client,step,step.payload?payloads[step.payload]:null,context);
-      const record={operationId,phase:step.name,status:'COMMITTED',at:timestamp(),payloadSha256:step.payload?sha256(payloads[step.payload]):null};
-      await durableRecord(durable,record);completed.push(record);
+      const phaseIntent={format:'wms-portable-phase-intent/v1',operationId,phase:step.name,status:'STARTED',previousRecordSha256,at:timestamp()};
+      await durableRecord(durable,phaseIntent);previousRecordSha256=recordDigest(phaseIntent);
+      const outcome=await transactionStep(client,step,step.payload?payloads[step.payload]:null,context);
+      const record={operationId,phase:step.name,status:'COMMITTED',at:timestamp(),previousRecordSha256,payloadSha256:step.payload?sha256(payloads[step.payload]):null};
+      // A commit is durable even if the evidence writer fails. Include it in
+      // the in-memory chain before writing so the failure ledger cannot omit a
+      // committed phase.
+      completed.push(record);previousRecordSha256=recordDigest(record);
+      await durableRecord(durable,record);
     }
     const receipt={format:'wms-portable-operation-receipt/v1',operationId,status:'QUALIFIED_LOCAL_ONLY',source,target,completedPhases:completed,releaseAuthorized:false,hostedMutation:false,createdAt:timestamp()};
     await durableRecord(durable,receipt);
     return receipt;
   }catch(error){
-    const failure={format:'wms-portable-failure-ledger/v1',operationId,status:'FAILED_CLOSED',source,target,errorCode:error.code??'EXECUTOR_FAILURE',unknownCommitOutcome:error.unknownCommitOutcome===true,completedPhases:completed.map(x=>x.phase),recovery:'STOP; inspect commit/receipt state from a fresh session before any retry',at:timestamp()};
+    const unknown=error.unknownCommitOutcome===true;
+    let recovery={status:unknown?'DEFERRED_UNKNOWN_COMMIT':'NOT_REQUIRED',attempted:false};
+    if(!unknown&&typeof client.recover==='function'&&completed.length){
+      try{recovery=await client.recover({operationId,completedPhases:completed.map(x=>x.phase),reason:error.code??'EXECUTOR_FAILURE'});}catch(recoveryError){recovery={status:'RECOVERY_FAILED',attempted:true,errorCode:recoveryError.code??'RECOVERY_FAILURE'};}
+    }
+    const failure={format:'wms-portable-failure-ledger/v1',operationId,status:'FAILED_CLOSED',source,target,errorCode:error.code??'EXECUTOR_FAILURE',unknownCommitOutcome:unknown,committedPhase:error.committed===true?error.phase??null:null,completedPhases:completed.map(x=>x.phase),recovery,chainTailSha256:previousRecordSha256,at:timestamp()};
     await durableRecord(durable,failure);
     throw Object.assign(error,{operationId,completedPhases:completed.map(x=>x.phase),failureLedger:failure});
   }
 }
+
+export async function executePortableRelease(args={}){
+  if(args.client?.kind!=='protected-pg-adapter')fail('PROTECTED_ADAPTER_REQUIRED');
+  return executePortableReleaseCore(args);
+}
+
+// Unit tests may exercise the ledger state machine with an in-memory adapter,
+// but that adapter is never accepted by the production entry point.
+export async function executePortableReleaseForTests(args={}){return executePortableReleaseCore(args);}
 
 export function rejectOrdinaryRunnerInvocation({command,mode}={}){
   if(mode!=='mandatory-executor'||typeof command!=='string'||/\b(?:supabase\s+db\s+push|supabase\s+migration\s+(?:up|repair)|\bpsql\b|\bpg_restore\b)/i.test(command))fail('MANDATORY_EXECUTOR_REQUIRED','portable candidate requires the reviewed lifecycle executor');
@@ -262,7 +311,7 @@ export function schemaProjection(){return {
 };}
 
 async function loadSources(){const sources={};for(const [phase,path] of Object.entries(SOURCE_PATHS))sources[phase]=await readFile(join(root,path),'utf8');return sources;}
-function candidateIds(){const base=Date.now();return phaseKeys.map((phase,index)=>`${new Date(base+index*1000).toISOString().replace(/[-:TZ.]/g,'').slice(0,14)}_${phaseNames[phase]}_candidate`);}
+function candidateIds(){return [...CANDIDATE_IDS];}
 async function writeJson(path,value){await mkdir(dirname(path),{recursive:true});const temp=`${path}.tmp-${process.pid}`;await writeFile(temp,`${JSON.stringify(value,null,2)}\n`,{mode:0o600});await rename(temp,path);}
 export async function renderCandidateDirectory(out){
   const sources=await loadSources();const rendered=renderPortablePayloads(sources);const guard={

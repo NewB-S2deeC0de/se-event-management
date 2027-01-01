@@ -12,6 +12,15 @@ on:
       - 'backend/test/strict-json.test.mjs'
       - 'backend/tools/managed-deployment-candidate.mjs'
       - 'backend/tools/local-lock-wait.mjs'
+      - 'backend/tools/local-portable-foundation.mjs'
+      - 'backend/tools/protected-release-adapter.mjs'
+      - 'backend/tools/portable-foundation-release.mjs'
+      - 'backend/tools/hosted-policy-candidate.mjs'
+      - 'backend/tools/readiness-v2.mjs'
+      - 'backend/test/portable-foundation-release.test.mjs'
+      - 'backend/test/readiness-v2.test.mjs'
+      - 'database/promotions/issue3-foundation/**'
+      - 'docs/issue3-portable-migration-reconciliation-runbook.md'
       - 'database/schema.sql'
       - 'supabase/migrations/**'
       - 'backend/src/**'
@@ -38,3 +47,5 @@ jobs:
       - run: npm run build --prefix backend
       - run: node backend/tools/local-foundation.mjs --managed-candidate
       - run: node backend/tools/local-h04-b.mjs
+      - name: Portable inactive-package qualification (A/B/C/D, local only)
+        run: node backend/tools/local-portable-foundation.mjs "$RUNNER_TEMP/issue3-portable-qualification"
