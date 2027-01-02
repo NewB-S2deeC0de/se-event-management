@@ -4,14 +4,17 @@ import {createHash} from 'node:crypto';
 import {
  makeProposedTransition,
  activateGovernanceTransition,
+ activateStandingGovernanceTransition,
  validateGovernanceTransition,
  validateDelegationApproval,
+ validateStandingDelegation,
  validateSingleOwnerAuthorization,
  transitionPlanDigest,
  transitionScope,
  accountableOwner,
  phaseRequirements,
  singleOwnerAuthorizationFormat,
+ standingDelegationFormat,
 } from '../tools/governance-transition.mjs';
 import {checkOperationRecord} from '../tools/test-operation-gates.mjs';
 import {makeE4VerifyAfterCompletion,validateSingleOwnerFreshAfterVerification,historicalE4Format,singleOwnerFreshAfterFormat} from '../tools/e4-recovery.mjs';
@@ -46,6 +49,23 @@ function activeTransition(){
  const planSha=transitionPlanDigest(proposed);
  const active=activateGovernanceTransition(proposedBytes,delegation('DatBui1826','Private Reviewer',planSha),delegation('chaengnchang','Foundation Owner',planSha),{now:NOW});
  return active;
+}
+
+const STANDING_SOURCE='14fd70bc7068da62043f235db468f1dbe8823cf9';
+function standing(authorityId,authorityRole,overrides={}){
+ return bytes({
+  format:standingDelegationFormat,version:1,authorityId,authorityRole,decision:'APPROVED',
+  governance:'END_TO_END_STANDING_DELEGATION / SINGLE_PRE_MERGE_REVIEW',operator:accountableOwner.id,
+  historicalSource:'f9703b251b4a8db8ac46be99207cd1043061f56b',promotionSource:STANDING_SOURCE,
+  scope:transitionScope(),target:{environment:'isolated-test',project:'mvvrejbrsiqihxkgwmtd',database:'postgres',transport:'session-pooler',host:'aws-1-ap-northeast-2.pooler.supabase.com',port:5432,tlsPolicy:'verify-full'},
+  sourceSuccession:{allowed:true,parent:STANDING_SOURCE,requirements:['recorded-parent','full-diff','exact-source-artifact-hashes','automated-validation','exact-head-ci']},
+  startsAt:'2098-12-30T00:00:00Z',expiresAt:'2099-01-01T00:00:00Z',exclusive:true,
+  nonDelegable:['FINAL_ACCEPTANCE','MERGE'],
+  exclusions:['PRODUCTION','UNRELATED_ISSUES','E4_REPLAY','E6_REPLAY','BOOTSTRAP_ON_INSTALLED_C_STATE','RESET','DB_PUSH','MANUAL_HISTORY_DML','UNRESTRICTED_GRANTS','HISTORICAL_EVIDENCE_MODIFICATION'],
+  reference:{provider:'github',type:'github-comment',url:'https://github.com/NewB-S2deeC0de/se-event-management/pull/36#issuecomment-8306954306',externalId:`issuecomment-standing-${authorityId}`},
+  basisReference:{provider:'github',type:'github-comment',url:'https://github.com/NewB-S2deeC0de/se-event-management/pull/36#issuecomment-8306641346',externalId:'issuecomment-standing-request'},
+  statementSha256:'b'.repeat(64),...overrides,
+ });
 }
 
 function authorization(active,overrides={}){
@@ -100,6 +120,20 @@ test('single-owner phase authorization passes without an independent second appr
  const checked=validateSingleOwnerAuthorization(authBytes,{stage:'E5',source:SOURCE,manifestBytes,artifactBytes,transitionBytes:active.bytes,now:NOW});
  assert.equal(checked.status,'SINGLE_OWNER_AUTHORIZED');
  assert.equal(checkOperationRecord(auth,{stage:'E5',source:SOURCE,manifestBytes,artifactBytes,recordBytes:authBytes,transitionBytes:active.bytes,now:NOW}).authority,'DELEGATED_SINGLE_OWNER');
+});
+
+test('standing delegation materializes only with exact scope, succession, target and non-delegable final gates',()=>{
+ const proposed=makeProposedTransition({source:STANDING_SOURCE}),proposedBytes=bytes(proposed);
+ const privateBytes=standing('DatBui1826','Private Reviewer');
+ const foundationBytes=standing('chaengnchang','Foundation Owner',{reference:{provider:'github',type:'github-comment',url:'https://github.com/NewB-S2deeC0de/se-event-management/pull/36#issuecomment-8310532732',externalId:'issuecomment-standing-foundation'}});
+ const active=activateStandingGovernanceTransition(proposedBytes,privateBytes,foundationBytes,{now:NOW});
+ assert.equal(validateGovernanceTransition(active.bytes,{source:STANDING_SOURCE,now:NOW,delegationRecordBytes:[privateBytes,foundationBytes]}).status,'ACTIVE');
+ assert.equal(JSON.parse(active.bytes.toString()).standingDelegations.length,2);
+ for(const change of [
+  {target:{environment:'isolated-test',project:'other',database:'postgres',transport:'session-pooler',host:'aws-1-ap-northeast-2.pooler.supabase.com',port:5432,tlsPolicy:'verify-full'}},
+  {sourceSuccession:{allowed:true,parent:STANDING_SOURCE,requirements:['recorded-parent']}},
+  {nonDelegable:['FINAL_ACCEPTANCE']},
+ ]) assert.throws(()=>activateStandingGovernanceTransition(proposedBytes,standing('DatBui1826','Private Reviewer',change),foundationBytes,{now:NOW}),/STANDING_/);
 });
 
 test('historical E4 remains committed-verified and fresh-after is bound to the single-owner window',()=>{
