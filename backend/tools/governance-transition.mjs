@@ -157,6 +157,7 @@ const standingTarget=Object.freeze({
 const standingGovernance='END_TO_END_STANDING_DELEGATION / SINGLE_PRE_MERGE_REVIEW';
 const standingNonDelegable=Object.freeze(['FINAL_ACCEPTANCE','MERGE']);
 const standingExclusions=Object.freeze(['PRODUCTION','UNRELATED_ISSUES','E4_REPLAY','E6_REPLAY','BOOTSTRAP_ON_INSTALLED_C_STATE','RESET','DB_PUSH','MANUAL_HISTORY_DML','UNRESTRICTED_GRANTS','HISTORICAL_EVIDENCE_MODIFICATION']);
+const standingSuccessorParents=Object.freeze(['14fd70bc7068da62043f235db468f1dbe8823cf9','ddaf554fb0dd1bfd56caa5cf5a5de992b68cdc64']);
 
 // Standing approvals are materialized from independently retrieved reviewer
 // comments. They authorize the execution model and source succession rule;
@@ -173,7 +174,7 @@ export function validateStandingDelegation(bytes,{authorityId,currentSource,now=
  fixedKeys(approval.target,['environment','project','database','transport','host','port','tlsPolicy']);
  need(canonical(approval.target)===canonical(standingTarget),'STANDING_TARGET_MISMATCH');
  fixedKeys(approval.sourceSuccession,['allowed','parent','requirements']);
- need(approval.sourceSuccession.allowed===true&&approval.sourceSuccession.parent==='14fd70bc7068da62043f235db468f1dbe8823cf9'&&Array.isArray(approval.sourceSuccession.requirements)&&canonical(approval.sourceSuccession.requirements)===canonical(['recorded-parent','full-diff','exact-source-artifact-hashes','automated-validation','exact-head-ci']),'STANDING_SUCCESSOR_RULE');
+ need(approval.sourceSuccession.allowed===true&&approval.sourceSuccession.parent!==approval.promotionSource&&standingSuccessorParents.includes(approval.sourceSuccession.parent)&&Array.isArray(approval.sourceSuccession.requirements)&&canonical(approval.sourceSuccession.requirements)===canonical(['recorded-parent','full-diff','exact-source-artifact-hashes','automated-validation','exact-head-ci']),'STANDING_SUCCESSOR_RULE');
  need(instant(approval.startsAt)&&instant(approval.expiresAt)&&Date.parse(approval.expiresAt)>Date.parse(approval.startsAt),'STANDING_WINDOW_SHAPE');
  need(Number.isFinite(now)&&Date.parse(approval.startsAt)<=now&&Date.parse(approval.expiresAt)>now,'STANDING_WINDOW_INACTIVE');
  need(approval.exclusive===true&&Array.isArray(approval.nonDelegable)&&canonical(approval.nonDelegable)===canonical(standingNonDelegable),'STANDING_NONDELEGABLE_GATES');

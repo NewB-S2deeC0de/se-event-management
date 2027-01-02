@@ -45,7 +45,12 @@ async function assertTrustedPath(path,{directory=false}={}){
   const stat=await lstat(cursor).catch(()=>fail('GUARD_PATH_MISSING'));
   if(stat.isSymbolicLink())fail('GUARD_PATH_SYMLINK');
   const trustedRunnerParent=runnerTemp&&stat.isDirectory()&&(cursor===runnerTemp||cursor.startsWith(`${runnerTemp}${sep}`)||runnerTemp.startsWith(`${cursor}${sep}`));
-  if(process.getuid&&stat.uid!==process.getuid()&&!trustedRunnerParent&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0&&(stat.mode&0o002)!==0))fail('GUARD_OWNER_MISMATCH');
+  // Protected artifacts may live below a root-owned, non-writable system
+  // ancestor such as /home. Require ownership for the artifact and protected
+  // directories themselves, while allowing only non-writable shared
+  // ancestors; writable unowned ancestors remain fail-closed.
+  const sharedReadOnlyAncestor=stat.isDirectory()&&(stat.mode&0o022)===0;
+  if(process.getuid&&stat.uid!==process.getuid()&&!trustedRunnerParent&&!sharedReadOnlyAncestor&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0&&(stat.mode&0o002)!==0))fail('GUARD_OWNER_MISMATCH');
   if((stat.mode&0o022)!==0&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0))fail('GUARD_WRITABLE_BY_OTHER');
   const parent=resolve(cursor,'..');if(parent===cursor)break;cursor=parent;
  }

@@ -51,14 +51,14 @@ function activeTransition(){
  return active;
 }
 
-const STANDING_SOURCE='14fd70bc7068da62043f235db468f1dbe8823cf9';
+const STANDING_SOURCE='ddaf554fb0dd1bfd56caa5cf5a5de992b68cdc64';
 function standing(authorityId,authorityRole,overrides={}){
  return bytes({
   format:standingDelegationFormat,version:1,authorityId,authorityRole,decision:'APPROVED',
   governance:'END_TO_END_STANDING_DELEGATION / SINGLE_PRE_MERGE_REVIEW',operator:accountableOwner.id,
   historicalSource:'f9703b251b4a8db8ac46be99207cd1043061f56b',promotionSource:STANDING_SOURCE,
   scope:transitionScope(),target:{environment:'isolated-test',project:'mvvrejbrsiqihxkgwmtd',database:'postgres',transport:'session-pooler',host:'aws-1-ap-northeast-2.pooler.supabase.com',port:5432,tlsPolicy:'verify-full'},
-  sourceSuccession:{allowed:true,parent:STANDING_SOURCE,requirements:['recorded-parent','full-diff','exact-source-artifact-hashes','automated-validation','exact-head-ci']},
+  sourceSuccession:{allowed:true,parent:'14fd70bc7068da62043f235db468f1dbe8823cf9',requirements:['recorded-parent','full-diff','exact-source-artifact-hashes','automated-validation','exact-head-ci']},
   startsAt:'2098-12-30T00:00:00Z',expiresAt:'2099-01-01T00:00:00Z',exclusive:true,
   nonDelegable:['FINAL_ACCEPTANCE','MERGE'],
   exclusions:['PRODUCTION','UNRELATED_ISSUES','E4_REPLAY','E6_REPLAY','BOOTSTRAP_ON_INSTALLED_C_STATE','RESET','DB_PUSH','MANUAL_HISTORY_DML','UNRESTRICTED_GRANTS','HISTORICAL_EVIDENCE_MODIFICATION'],
@@ -131,7 +131,7 @@ test('standing delegation materializes only with exact scope, succession, target
  assert.equal(JSON.parse(active.bytes.toString()).standingDelegations.length,2);
  for(const change of [
   {target:{environment:'isolated-test',project:'other',database:'postgres',transport:'session-pooler',host:'aws-1-ap-northeast-2.pooler.supabase.com',port:5432,tlsPolicy:'verify-full'}},
-  {sourceSuccession:{allowed:true,parent:STANDING_SOURCE,requirements:['recorded-parent']}},
+  {sourceSuccession:{allowed:true,parent:'14fd70bc7068da62043f235db468f1dbe8823cf9',requirements:['recorded-parent']}},
   {nonDelegable:['FINAL_ACCEPTANCE']},
  ]) assert.throws(()=>activateStandingGovernanceTransition(proposedBytes,standing('DatBui1826','Private Reviewer',change),foundationBytes,{now:NOW}),/STANDING_/);
 });
