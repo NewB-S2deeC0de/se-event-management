@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {resolve} from 'node:path';
 import {
  makeProposedTransition,
  activateGovernanceTransition,
@@ -138,7 +139,7 @@ test('standing delegation materializes only with exact scope, succession, target
 });
 
 test('successor lineage is derived from actual Git objects and rejects a substituted parent',()=>{
- const repositoryRoot=process.cwd();
+ const repositoryRoot=resolve(new URL('../..',import.meta.url).pathname);
  const current='fb3df3fc4c6d910f379d92decdb265acb70de675';
  const parent='ddaf554fb0dd1bfd56caa5cf5a5de992b68cdc64';
  const baseline='f9703b251b4a8db8ac46be99207cd1043061f56b';
