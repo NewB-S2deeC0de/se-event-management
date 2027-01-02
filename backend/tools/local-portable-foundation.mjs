@@ -5,14 +5,15 @@
 import {execFile as execFileCallback} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createRequire} from 'node:module';
-import {mkdtemp,readFile,writeFile,mkdir,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,writeFile,mkdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
-import {executePortableRelease,makeGuardBinding,sha256,validateReleasePackage,classifyState,assertExecutionState} from './portable-foundation-release.mjs';
-import {createPostgresReleaseAdapter,loadProtectedGuardPackage} from './protected-release-adapter.mjs';
+import {executePortableQualification,makeGuardBinding,sha256,validateReleasePackage,loadProtectedAuthorization,GUARD_CHECK_NAMES,helperAclPostconditionsSql} from './portable-foundation-release.mjs';
+import {createPostgresReleaseAdapter,establishLocalH04BFixture,loadProtectedGuardPackage} from './protected-release-adapter.mjs';
+import {realtimeDenySql} from './realtime-deny.mjs';
 
 const require=createRequire(new URL('../package.json',import.meta.url));
 const pg=require('pg');
@@ -39,19 +40,20 @@ async function loadPackage(){
   const payloads=Object.fromEntries(await Promise.all(phaseFiles.map(async phase=>[phase,await sqlFile(phasePaths[phase])] )));
   const manifest=JSON.parse(await sqlFile('database/promotions/issue3-foundation/transformation-manifest.json'));
   for(const phase of phaseFiles)assert.equal(sha256(payloads[phase]),manifest.payloadSha256[phase]);
-  const guard=makeGuardBinding({preflightSha256:sha256('local-preflight'),postcleanupSha256:sha256('local-postcleanup'),policySha256:sha256('local-policy'),realtimeSha256:sha256('local-realtime')});
+  const localGuardHashes={bootstrap:sha256('local-preflight'),'010':sha256('local-policy'),'020':sha256('local-realtime'),'030':sha256('local-030'),'040':sha256('local-040'),'post-010':sha256('local-post-010'),'post-020':sha256('local-post-020'),'post-030':sha256('local-post-030'),'post-040':sha256('local-post-040'),postcleanup:sha256('local-postcleanup'),final:sha256('local-final')};
+  const guard=makeGuardBinding({preflightSha256:localGuardHashes.bootstrap,postcleanupSha256:localGuardHashes.postcleanup,policySha256:localGuardHashes['010'],realtimeSha256:localGuardHashes['020'],checkHashes:localGuardHashes});
   manifest.protectedGuardBinding=guard;
   return {manifest,payloads,guard};
 }
 
 async function baseline(client,state){
   await q(client,"CREATE ROLE postgres LOGIN NOSUPERUSER CREATEROLE CREATEDB NOBYPASSRLS; CREATE SCHEMA auth; CREATE SCHEMA realtime; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN; CREATE ROLE dashboard_user NOLOGIN; CREATE ROLE authenticator NOLOGIN; CREATE ROLE supabase_auth_admin NOLOGIN; CREATE ROLE supabase_realtime_admin NOLOGIN; CREATE TABLE auth.users(id uuid PRIMARY KEY,email text,raw_user_meta_data jsonb NOT NULL DEFAULT '{}'::jsonb)");
-  await q(client,"CREATE FUNCTION auth.email() RETURNS text LANGUAGE sql STABLE AS $$ SELECT NULL::text $$; CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$; CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'anon'::text $$; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$; CREATE FUNCTION realtime.apply_rls(wal jsonb,max_record_bytes integer) RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$; CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;");
+  await q(client,"CREATE FUNCTION auth.email() RETURNS text LANGUAGE sql STABLE AS $$ SELECT NULL::text $$; CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$; CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'anon'::text $$; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$; ALTER FUNCTION auth.email() OWNER TO supabase_auth_admin; ALTER FUNCTION auth.jwt() OWNER TO supabase_auth_admin; ALTER FUNCTION auth.role() OWNER TO supabase_auth_admin; ALTER FUNCTION auth.uid() OWNER TO supabase_auth_admin; GRANT USAGE ON SCHEMA auth TO supabase_auth_admin; SET ROLE supabase_auth_admin; REVOKE ALL ON FUNCTION auth.email(),auth.jwt(),auth.role(),auth.uid() FROM PUBLIC,postgres,dashboard_user,supabase_auth_admin; GRANT EXECUTE ON FUNCTION auth.email(),auth.role(),auth.uid() TO PUBLIC,dashboard_user,supabase_auth_admin; GRANT EXECUTE ON FUNCTION auth.jwt() TO PUBLIC,dashboard_user,postgres,supabase_auth_admin; RESET ROLE; CREATE FUNCTION realtime.apply_rls(wal jsonb,max_record_bytes integer) RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$; CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;");
   for(const path of official)await q(client,await sqlFile(path));
   await q(client,"DO $$ DECLARE r record; BEGIN ALTER SCHEMA public OWNER TO postgres; ALTER SCHEMA auth OWNER TO postgres; FOR r IN SELECT schemaname,tablename FROM pg_catalog.pg_tables WHERE schemaname IN ('public','auth') LOOP EXECUTE format('ALTER TABLE %I.%I OWNER TO postgres',r.schemaname,r.tablename); END LOOP; END $$;");
   await q(client,'REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC');
   await q(client,'GRANT ALL ON SCHEMA public,auth,realtime TO postgres; GRANT ALL ON ALL TABLES IN SCHEMA public,auth TO postgres; GRANT ALL ON ALL SEQUENCES IN SCHEMA public,auth TO postgres; ALTER DATABASE portable OWNER TO postgres');
-  await q(client,'CREATE SCHEMA supabase_migrations; CREATE TABLE supabase_migrations.schema_migrations(version text PRIMARY KEY,name text NOT NULL)');
+  await q(client,'CREATE SCHEMA supabase_migrations; CREATE TABLE supabase_migrations.schema_migrations(version text PRIMARY KEY,name text NOT NULL); GRANT USAGE ON SCHEMA supabase_migrations TO postgres; GRANT SELECT ON supabase_migrations.schema_migrations TO postgres');
   const migrationHashes={};for(const path of official)migrationHashes[path]=sha256(await sqlFile(path));
   for(const path of official){const id=path.split('/').at(-1).replace(/\.sql$/,'');await q(client,'INSERT INTO supabase_migrations.schema_migrations(version,name) VALUES($1,$2)',[id,id]);}
   if(state==='B'){
@@ -61,9 +63,18 @@ async function baseline(client,state){
     await q(client,"INSERT INTO public.registrations(user_id,workshop_id,status) SELECT '11111111-1111-4111-8111-111111111111',id,'confirmed' FROM public.workshops");
   }
   const counts=(await q(client,"SELECT (SELECT count(*)::int FROM public.users) AS users,(SELECT count(*)::int FROM public.workshops) AS workshops,(SELECT count(*)::int FROM public.registrations) AS registrations")).rows[0];
-  if(state==='A')assert.deepEqual(counts,{users:0,workshops:0,registrations:0});
+  if(state==='A'||state==='C'||state==='D')assert.deepEqual(counts,{users:0,workshops:0,registrations:0});
   else assert.deepEqual(counts,{users:2,workshops:1,registrations:1});
   return {migrationHashes,counts};
+}
+
+async function prepareCatalogClassification(client,state,candidateIds){
+  if(state==='C'){
+    await q(client,'CREATE SCHEMA wms');
+    for(const id of candidateIds)await q(client,'INSERT INTO supabase_migrations.schema_migrations(version,name) VALUES($1,$1)',[id]);
+  }else if(state==='D'){
+    await q(client,'CREATE SCHEMA wms');
+  }else throw new Error(`UNKNOWN_CATALOG_CLASSIFICATION:${state}`);
 }
 
 async function runCanonicalBackfillQualification(client,output){
@@ -94,16 +105,26 @@ async function runCanonicalBackfillQualification(client,output){
   }
 }
 
-async function writeGuardPackage(output,target,source){
-  const guardDir=join(output,'protected-guards');await mkdir(guardDir,{recursive:true});
-  const sql=`DO $guard$ BEGIN
- IF current_user<>'postgres' THEN RAISE EXCEPTION 'wrong guard identity'; END IF;
- IF NOT EXISTS(SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='auth' AND p.proname IN ('email','jwt','role','uid')) THEN RAISE EXCEPTION 'auth helper inventory'; END IF;
- IF NOT EXISTS(SELECT FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='realtime' AND p.proname='apply_rls') THEN RAISE EXCEPTION 'realtime residual inventory'; END IF;
-END $guard$;`;
-  const checks={};for(const name of ['bootstrap','010','020','030','040','postcleanup','final']){const path=join(guardDir,`${name}.sql`);await writeFile(path,sql,{mode:0o600,flag:'wx'});checks[name]={path:`${name}.sql`,sha256:sha256(sql)};}
-  const guardBinding=makeGuardBinding({preflightSha256:checks.bootstrap.sha256,postcleanupSha256:checks.postcleanup.sha256,policySha256:checks['010'].sha256,realtimeSha256:checks['020'].sha256,source,target});
-  await writeFile(join(guardDir,'guard-package.json'),`${JSON.stringify({format:'wms-protected-guard-package/v1',status:'PROTECTED_EXTERNAL',source,target,guardBinding,checks},null,2)}\n`,{mode:0o600,flag:'wx'});
+async function writeGuardPackage(output,target,source,state){
+  const guardDir=join(output,'protected-guards');await mkdir(guardDir,{recursive:true,mode:0o700});
+  const checksSql={
+    bootstrap:`DO $g$ BEGIN IF current_user<>'postgres' OR current_database()<>'portable' THEN RAISE EXCEPTION 'guard identity'; END IF; END $g$;`,
+    '010':`DO $g$ BEGIN IF (SELECT count(*) FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid JOIN pg_catalog.pg_roles mr ON mr.oid=m.member JOIN pg_catalog.pg_roles gr ON gr.oid=m.grantor WHERE r.rolname=ANY(ARRAY['wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner','wms_test_owner_${state.toLowerCase()}','wms_test_deployer_${state.toLowerCase()}']) AND mr.rolname='postgres' AND gr.rolname='supabase_admin' AND m.admin_option AND NOT m.set_option AND NOT m.inherit_option)<>6 THEN RAISE EXCEPTION 'membership binding'; END IF; END $g$;`,
+    '020':`DO $g$ BEGIN IF (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace JOIN pg_catalog.pg_roles r ON r.oid=p.proowner WHERE n.nspname='auth' AND p.proname IN ('email','jwt','role','uid') AND r.rolname='supabase_auth_admin')<>4 THEN RAISE EXCEPTION 'helper binding'; END IF; END $g$;`,
+    '030':`DO $g$ BEGIN IF to_regclass('auth.users') IS NULL OR NOT EXISTS(SELECT FROM pg_catalog.pg_roles WHERE rolname='wms_provision_owner') THEN RAISE EXCEPTION 'provisioning precondition'; END IF; END $g$;`,
+    '040':`DO $g$ BEGIN IF (SELECT count(*) FROM pg_catalog.pg_class WHERE oid IN ('public.users'::regclass,'public.workshops'::regclass,'public.registrations'::regclass,'public.waiting_list'::regclass) AND relrowsecurity)<>4 THEN RAISE EXCEPTION 'entry precondition'; END IF; END $g$;`,
+    'post-010':`${realtimeDenySql}\nDO $g$ BEGIN IF (SELECT count(*) FROM pg_catalog.pg_class WHERE oid IN ('public.users'::regclass,'public.workshops'::regclass,'public.registrations'::regclass,'public.waiting_list'::regclass) AND relrowsecurity)<>4 THEN RAISE EXCEPTION 'rls binding'; END IF; END $g$;`,
+    'post-020':`${helperAclPostconditionsSql}\nDO $g$ BEGIN IF (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='wms' AND p.proname IN ('trim_input','lock_actor','project_workshop'))<>3 THEN RAISE EXCEPTION 'helper binding'; END IF; END $g$;`,
+    'post-030':`DO $g$ BEGIN IF (SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid WHERE c.oid='auth.users'::regclass AND t.tgname='on_auth_user_created')<>1 THEN RAISE EXCEPTION 'provisioning binding'; END IF; END $g$;`,
+    'post-040':`DO $g$ BEGIN IF (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='wms' AND p.proname IN ('get_my_profile','assert_workshop_owner','create_workshop','set_workshop_banner'))<>4 THEN RAISE EXCEPTION 'entry binding'; END IF; END $g$;`,
+    postcleanup:`DO $g$ BEGIN IF EXISTS(SELECT FROM pg_catalog.pg_roles r WHERE r.rolname=ANY(ARRAY['wms_read_owner','wms_mutation_owner','wms_provision_owner']) AND pg_catalog.has_schema_privilege(r.oid,'wms','CREATE')) THEN RAISE EXCEPTION 'residual authority'; END IF; END $g$;`,
+    final:`DO $g$ BEGIN IF (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))<>4 OR EXISTS(SELECT FROM pg_catalog.pg_namespace WHERE nspname='realtime' AND has_schema_privilege('wms_app_runtime',oid,'USAGE')) THEN RAISE EXCEPTION 'final policy'; END IF; END $g$;`,
+  };
+  const checks={};for(const name of GUARD_CHECK_NAMES){const sql=checksSql[name];const path=join(guardDir,`${name}.sql`);await writeFile(path,sql,{mode:0o600,flag:'wx'});checks[name]={path:`${name}.sql`,sha256:sha256(sql)};}
+  const guardBinding=makeGuardBinding({preflightSha256:checks.bootstrap.sha256,postcleanupSha256:checks.postcleanup.sha256,policySha256:checks['010'].sha256,realtimeSha256:checks['020'].sha256,checkHashes:Object.fromEntries(GUARD_CHECK_NAMES.map(name=>[name,checks[name].sha256])),source,target});
+  const guardManifest={format:'wms-protected-guard-package/v1',status:'PROTECTED_EXTERNAL',source,target,guardBinding,checks};
+  const manifestBytes=`${JSON.stringify(guardManifest,null,2)}\n`;await writeFile(join(guardDir,'guard-package.json'),manifestBytes,{mode:0o600,flag:'wx'});
+  await writeFile(join(guardDir,'trust-anchor.json'),`${JSON.stringify({format:'wms-protected-guard-trust/v1',source,target,manifestSha256:sha256(manifestBytes),requiredChecks:[...GUARD_CHECK_NAMES]},null,2)}\n`,{mode:0o600,flag:'wx'});
   return {guardPackage:await loadProtectedGuardPackage({directory:guardDir,source,target}),guardBinding};
 }
 
@@ -115,18 +136,37 @@ async function runState(state,packageData,rootOutput){
     const url=`postgresql://supabase_admin@${port}/postgres`;for(let i=0;i<100;i++){try{admin=new pg.Client({connectionString:url});await admin.connect();break}catch{await admin?.end().catch(()=>{});admin=undefined;await new Promise(r=>setTimeout(r,100));}}assert.ok(admin);
     await q(admin,'CREATE DATABASE portable');await admin.end();admin=new pg.Client({connectionString:`postgresql://supabase_admin@${port}/portable`});await admin.connect();
     const baselineResult=await baseline(admin,state);
+    const classificationOnly=state==='C'||state==='D';
+    if(classificationOnly)await prepareCatalogClassification(admin,state,packageData.manifest.candidateIds);
     await admin.end();admin=new pg.Client({connectionString:`postgresql://postgres@${port}/portable`});await admin.connect();
-    const output=join(rootOutput,state);await mkdir(output,{recursive:true});let sequence=0;
+    const output=join(rootOutput,state);await mkdir(output,{recursive:true,mode:0o700});let sequence=0;
     const durable={write:async record=>writeFile(join(output,`${String(sequence++).padStart(2,'0')}-${record.phase??record.status}.json`),`${JSON.stringify(record,null,2)}\n`,{mode:0o600,flag:'wx'})};
-    const target={projectRef:`local-${state.toLowerCase()}-fixture`,transport:'direct',tlsPolicy:'verify-full'};
-    const guardPackageData=await writeGuardPackage(join(rootOutput,state),target,packageData.manifest.source);
+    const target={projectRef:`local-${state.toLowerCase()}-fixture`,transport:'direct',tlsPolicy:'fixture-no-tls',database:'portable'};
+    const guardPackageData=await writeGuardPackage(join(rootOutput,state),target,packageData.manifest.source,state);
     const guard=guardPackageData.guardBinding;
     const manifest={...packageData.manifest,protectedGuardBinding:guard};
-    const authorization={kind:'fixture-only',source:packageData.manifest.source,reference:`LOCAL-${state}-QUALIFICATION`,exclusive:true,advisoryOnly:false,scope:['PORTABLE_FOUNDATION_QUALIFICATION'],validUntil:new Date(Date.now()+300000).toISOString()};
-    validateReleasePackage({manifest,payloads:packageData.payloads,guardBinding:guard,target,authorization});
-    const plan={owner:`wms_test_owner_${state.toLowerCase()}`,deployer:`wms_test_deployer_${state.toLowerCase()}`,wmsRoles:['wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'],ownerRoles:['wms_read_owner','wms_mutation_owner','wms_provision_owner'],adminClient:async()=>{const adminClient=new pg.Client({connectionString:`postgresql://supabase_admin@${port}/portable`});await adminClient.connect();return adminClient;},grantorClient:async()=>{const grantor=new pg.Client({connectionString:`postgresql://supabase_admin@${port}/portable`});await grantor.connect();return grantor;}};
-    const adapter=createPostgresReleaseAdapter({client:admin,freshClient:async()=>{const observer=new pg.Client({connectionString:`postgresql://postgres@${port}/portable`});await observer.connect();return observer;},guardPackage:guardPackageData.guardPackage,guardBinding:guard,target,source:packageData.manifest.source,plan});
-    const receipt=await executePortableRelease({manifest,payloads:packageData.payloads,guardBinding:guard,target,authorization,client:adapter,durable,state,operationId:`LOCAL-${state}-${randomUUID()}`});
+    const currentCheckoutCommit=(await exec('git',['rev-parse','HEAD'])).stdout.trim();
+    const authorizationRecord={format:'wms-portable-qualification-authorization/v1',status:'ACTIVE',kind:'fixture-only',source:packageData.manifest.source,checkoutCommit:currentCheckoutCommit,reference:`LOCAL-${state}-QUALIFICATION`,exclusive:true,advisoryOnly:false,scope:['PORTABLE_FOUNDATION_QUALIFICATION'],target,validUntil:new Date(Date.now()+300000).toISOString()};
+    const authPath=join(output,'authorization.json');const authBytes=`${JSON.stringify(authorizationRecord,null,2)}\n`;await writeFile(authPath,authBytes,{mode:0o600,flag:'wx'});
+    const authorization=await loadProtectedAuthorization({file:authPath,expectedSha256:sha256(authBytes),source:packageData.manifest.source,target,currentCheckoutCommit});
+    validateReleasePackage({manifest,payloads:packageData.payloads,guardBinding:guard,target,authorization,currentCheckoutCommit,requireProtectedAuthorization:true});
+    const plan={owner:`wms_test_owner_${state.toLowerCase()}`,deployer:`wms_test_deployer_${state.toLowerCase()}`,executorRole:'postgres',candidateIds:packageData.manifest.candidateIds,wmsRoles:['wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'],ownerRoles:['wms_read_owner','wms_mutation_owner','wms_provision_owner'],adminClient:async()=>{const adminClient=new pg.Client({connectionString:`postgresql://supabase_admin@${port}/portable`});await adminClient.connect();return adminClient;},grantorClient:async()=>{const grantor=new pg.Client({connectionString:`postgresql://supabase_admin@${port}/portable`});await grantor.connect();return grantor;}};
+    plan.establishH04B=async()=>establishLocalH04BFixture({grantorClient:plan.grantorClient,plan});
+    const adapter=createPostgresReleaseAdapter({client:admin,freshClient:async()=>{const observer=new pg.Client({connectionString:`postgresql://postgres@${port}/portable`});await observer.connect();return observer;},guardPackage:guardPackageData.guardPackage,guardBinding:guard,target,source:packageData.manifest.source,plan,localQualification:true});
+    if(classificationOnly){
+      const detected=await adapter.inspectState({candidateIds:packageData.manifest.candidateIds});
+      assert.equal(detected.state,state);
+      let denial;
+      try{await executePortableQualification({manifest,payloads:packageData.payloads,guardBinding:guard,target,authorization,currentCheckoutCommit,client:adapter,durable,operationId:`LOCAL-${state}-${randomUUID()}`});assert.fail('classification unexpectedly executed');}
+      catch(error){denial={code:error.code,classification:detected.classification};assert.equal(error.code,state==='C'?'STATE_C_RECONCILIATION_ONLY':'STATE_D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED');}
+      const files=await readdir(output);
+      const durableFiles=files.filter(file=>/^\d{2}-/.test(file));
+      assert.equal(durableFiles.length,0);
+      const result={state,status:'FAIL_CLOSED_LOCAL_ONLY',classification:detected.classification,catalog:detected.catalog,executorDenied:true,mutationAttempted:false,durableIntentWritten:false,denial,evidenceRoot:output};
+      await writeFile(join(output,'classification-result.json'),`${JSON.stringify(result,null,2)}\n`,{mode:0o600,flag:'wx'});
+      return result;
+    }
+    const receipt=await executePortableQualification({manifest,payloads:packageData.payloads,guardBinding:guard,target,authorization,currentCheckoutCommit,client:adapter,durable,operationId:`LOCAL-${state}-${randomUUID()}`});
     const backfill=await runCanonicalBackfillQualification(admin,output);
     const preserved=(await q(admin,"SELECT count(*)::int AS users,(SELECT count(*)::int FROM public.workshops) AS workshops,(SELECT count(*)::int FROM public.registrations) AS registrations FROM public.users")).rows[0];
     assert.deepEqual(preserved,baselineResult.counts);
@@ -135,12 +175,10 @@ async function runState(state,packageData,rootOutput){
 }
 
 export async function runPortableQualification({outputRoot}={}){
-  const packageData=await loadPackage();const out=outputRoot??await mkdtemp(join(tmpdir(),'wms-portable-qualification-'));await mkdir(out,{recursive:true});
-  const results=[await runState('A',packageData,out),await runState('B',packageData,out)];
-  const stateC={classification:classifyState({installed:true}),executorDenied:false};try{assertExecutionState({state:'C'});}catch(error){stateC.executorDenied=error.code==='STATE_C_RECONCILIATION_ONLY';}
-  const stateD={classification:classifyState({partial:true}),executorDenied:false};try{assertExecutionState({state:'D'});}catch(error){stateD.executorDenied=error.code==='STATE_D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED';}
-  assert.equal(stateC.executorDenied,true);assert.equal(stateD.executorDenied,true);
-  const report={format:'wms-portable-qualification/v1',status:'PASS_LOCAL_ONLY',source:packageData.manifest.source,hostedMutation:false,states:results,ordinaryRunner:'tested_by_unit_negative_cases',stateC,stateD,officialMigrationsByteIdentical:true};
+  const packageData=await loadPackage();const out=outputRoot??await mkdtemp(join(tmpdir(),'wms-portable-qualification-'));await mkdir(out,{recursive:true,mode:0o700});
+  const results=[await runState('A',packageData,out),await runState('B',packageData,out),await runState('C',packageData,out),await runState('D',packageData,out)];
+  const stateC=results.find(result=>result.state==='C');const stateD=results.find(result=>result.state==='D');
+  const report={format:'wms-portable-qualification/v1',status:'PASS_LOCAL_ONLY',source:packageData.manifest.source,hostedMutation:false,states:results,ordinaryRunner:'tested_by_unit_negative_cases',stateC,stateD,actualCatalogDerivedStates:true,officialMigrationsByteIdentical:true};
   await writeFile(join(out,'qualification-report.json'),`${JSON.stringify(report,null,2)}\n`,{mode:0o600,flag:'wx'});
   return report;
 }

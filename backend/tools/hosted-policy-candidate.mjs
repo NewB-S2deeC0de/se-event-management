@@ -38,11 +38,6 @@ export function transformCandidateRolesSql(source,{policy='A'}={}){
  const names="('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner')";
  const exact=`r.oid=m.roleid AND member_role.rolname='postgres' AND grantor_role.rolname='supabase_admin' AND m.admin_option AND NOT m.set_option AND NOT m.inherit_option`;
  sql=once(sql,edge,`OR EXISTS(SELECT FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.member OR r.oid=m.roleid JOIN pg_catalog.pg_roles member_role ON member_role.oid=m.member JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid=m.grantor WHERE r.rolname IN ${names} AND NOT (${exact}))\n OR 4<>(SELECT count(*) FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid JOIN pg_catalog.pg_roles member_role ON member_role.oid=m.member JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid=m.grantor WHERE r.rolname IN ${names} AND ${exact})`);
-  const dependencyClause=`AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))`;
-  const dependencyReplacement=`AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner')\n     AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members hm JOIN pg_catalog.pg_roles hmember ON hmember.oid=hm.member JOIN pg_catalog.pg_roles hgrantor ON hgrantor.oid=hm.grantor WHERE hm.roleid=r.oid AND hmember.rolname='postgres' AND hgrantor.rolname='supabase_admin' AND hm.admin_option AND NOT hm.set_option AND NOT hm.inherit_option))`;
-  const dependencyAnchor=`AND d.deptype IN ('o','a','i') AND d.dbid IN (0,(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))\n     ${dependencyClause}`;
-  if(sql.split(dependencyAnchor).length!==2)throw Error('H04B_DEPENDENCY_ANCHOR');
-  sql=sql.replace(dependencyAnchor,`AND d.deptype IN ('o','a','i') AND d.dbid IN (0,(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))\n     ${dependencyReplacement}`);
  }
  return sql;
 }
@@ -60,6 +55,20 @@ export function portableRolePayload(source,{policy='B'}={}){
 }
 
 export function candidateRolesSql(source,{policy='A',reviewedHelpers}={}){
- const sql=transformCandidateRolesSql(source,{policy});
- return sql.replace('BEGIN;','BEGIN;\n-- LOCAL_CANDIDATE_PENDING_REVIEW: exact helper bindings before role assertions\n'+helperBindingSql(reviewedHelpers));
+ if(!['A','B'].includes(policy))throw Error('POLICY');
+ const once=(text,anchor,replacement)=>{if(text.split(anchor).length!==2)throw Error('BASELINE_ANCHOR');return text.replace(anchor,replacement);};
+ // Historical materializer path. Keep this transformation byte/behavior
+ // compatible with the reviewed generator. Portable transformations are
+ // deliberately isolated in portableRolePayload above.
+ let sql=once(source,'BEGIN;','BEGIN;\n-- LOCAL_CANDIDATE_PENDING_REVIEW: exact helper bindings before role creation\n'+helperBindingSql(reviewedHelpers));
+ sql=once(sql,'-- Existing role drift must fail closed, never silently preserve elevated owners.',`DO $namespace_binding$ BEGIN IF EXISTS(SELECT FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_namespace n WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner') AND n.nspname IN ('auth','public') AND (n.nspowner=r.oid OR pg_catalog.has_schema_privilege(r.oid,n.oid,'CREATE') OR n.nspname='auth' AND pg_catalog.has_schema_privilege(r.oid,n.oid,'USAGE'))) THEN RAISE EXCEPTION 'Unsafe namespace authority'; END IF; END $namespace_binding$;\n-- Existing role drift must fail closed, never silently preserve elevated owners.`);
+ const anchor="WHERE n.nspname IN ('public','auth') AND EXISTS(";
+ sql=once(sql,anchor,"WHERE n.nspname IN ('public','auth') AND p.oid NOT IN ("+signatures.map(s=>`pg_catalog.to_regprocedure('${s}')`).join(',')+") AND EXISTS(");
+ if(policy==='B'){
+  const edge="OR EXISTS(SELECT FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.member OR r.oid=m.roleid\n   WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))";
+  const names="('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner')";
+  const exact=`r.oid=m.roleid AND member_role.rolname='postgres' AND grantor_role.rolname='supabase_admin' AND m.admin_option AND NOT m.set_option AND NOT m.inherit_option`;
+  sql=once(sql,edge,`OR EXISTS(SELECT FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.member OR r.oid=m.roleid JOIN pg_catalog.pg_roles member_role ON member_role.oid=m.member JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid=m.grantor WHERE r.rolname IN ${names} AND NOT (${exact}))\n OR 4<>(SELECT count(*) FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid JOIN pg_catalog.pg_roles member_role ON member_role.oid=m.member JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid=m.grantor WHERE r.rolname IN ${names} AND ${exact})`);
+ }
+ return sql;
 }

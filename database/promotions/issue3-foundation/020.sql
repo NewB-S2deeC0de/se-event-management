@@ -1,3 +1,15 @@
+SET LOCAL search_path=pg_catalog;
+DO $helper_acl$ DECLARE actual pg_catalog.jsonb; expected pg_catalog.jsonb; BEGIN
+ expected:=pg_catalog.jsonb_build_object(
+  'auth.email()',pg_catalog.jsonb_build_array('PUBLIC','dashboard_user','supabase_auth_admin'),
+  'auth.jwt()',pg_catalog.jsonb_build_array('PUBLIC','dashboard_user','postgres','supabase_auth_admin'),
+  'auth.role()',pg_catalog.jsonb_build_array('PUBLIC','dashboard_user','supabase_auth_admin'),
+  'auth.uid()',pg_catalog.jsonb_build_array('PUBLIC','dashboard_user','supabase_auth_admin'));
+ FOR actual IN SELECT pg_catalog.jsonb_build_object('signature',p.oid::regprocedure::text,'owner',pg_catalog.pg_get_userbyid(p.proowner),'acl',COALESCE((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('grantee',CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END,'grantor',pg_catalog.pg_get_userbyid(a.grantor),'privilege',a.privilege_type,'grantable',a.is_grantable) ORDER BY CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END,pg_catalog.pg_get_userbyid(a.grantor),a.privilege_type,a.is_grantable) FROM pg_catalog.aclexplode(COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))) a),'[]'::jsonb)) FROM pg_catalog.pg_proc p WHERE p.oid IN (pg_catalog.to_regprocedure('auth.email()'),pg_catalog.to_regprocedure('auth.jwt()'),pg_catalog.to_regprocedure('auth.role()'),pg_catalog.to_regprocedure('auth.uid()')) LOOP
+  IF (actual->>'owner') IS DISTINCT FROM 'supabase_auth_admin' OR EXISTS(SELECT FROM pg_catalog.jsonb_array_elements(actual->'acl') a WHERE a->>'grantee' NOT IN (SELECT value FROM pg_catalog.jsonb_array_elements_text(expected->(actual->>'signature'))) OR (a->>'grantor') IS DISTINCT FROM 'supabase_auth_admin' OR (a->>'privilege') IS DISTINCT FROM 'EXECUTE' OR (a->>'grantable') IS DISTINCT FROM 'false') OR pg_catalog.jsonb_array_length(actual->'acl')<>pg_catalog.jsonb_array_length(expected->(actual->>'signature')) THEN RAISE EXCEPTION 'Auth helper ACL binding mismatch'; END IF;
+ END LOOP;
+ IF (SELECT count(*) FROM pg_catalog.pg_proc WHERE oid IN (pg_catalog.to_regprocedure('auth.email()'),pg_catalog.to_regprocedure('auth.jwt()'),pg_catalog.to_regprocedure('auth.role()'),pg_catalog.to_regprocedure('auth.uid()')))<>4 THEN RAISE EXCEPTION 'Auth helper inventory mismatch'; END IF;
+END $helper_acl$;
 -- Private draft: exactly ECMAScript String.trim, not locale-dependent whitespace.
 CREATE FUNCTION wms.trim_input(value text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT SET search_path='' AS $body$

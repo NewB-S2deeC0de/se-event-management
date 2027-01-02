@@ -19,6 +19,7 @@ on:
       - 'backend/tools/readiness-v2.mjs'
       - 'backend/test/portable-foundation-release.test.mjs'
       - 'backend/test/readiness-v2.test.mjs'
+      - 'backend/test/e6-equivalence.test.mjs'
       - 'database/promotions/issue3-foundation/**'
       - 'docs/issue3-portable-migration-reconciliation-runbook.md'
       - 'database/schema.sql'
@@ -49,3 +50,5 @@ jobs:
       - run: node backend/tools/local-h04-b.mjs
       - name: Portable inactive-package qualification (A/B/C/D, local only)
         run: node backend/tools/local-portable-foundation.mjs "$RUNNER_TEMP/issue3-portable-qualification"
+      - name: Portable guard/readiness/equivalence negative tests
+        run: npm run test:portable --prefix backend

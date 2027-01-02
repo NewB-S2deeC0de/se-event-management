@@ -1,7 +1,8 @@
 {
-  "format": "wms-e6-equivalence/v1",
-  "status": "OFFLINE_STRUCTURAL_RELATION_REQUIRES_REVIEW",
+  "format": "wms-e6-equivalence/v2",
+  "status": "BLOCKED_PROTECTED_BYTES_MISSING",
   "source": "f9703b251b4a8db8ac46be99207cd1043061f56b",
+  "protectedBytesAvailable": false,
   "protectedReceipt": {
     "materializationReceiptSha256": "795a137fd6592c2a3eba2b3fad59622aa77f87ccd76dea3a10025f5ceb8217b4",
     "phaseRawSha256": {
@@ -12,45 +13,52 @@
     }
   },
   "candidatePayloadSha256": {
-    "010": "c744f27fc72a9f15915f06ab15b49e6bb3944f9f6021900b4905b68ba21b41fb",
-    "020": "f19f6f1766e06b549909c52742304ad920697fbcaf46da1a4d947c2e2f52eb75",
-    "030": "c50b371af2bc6d3454bf4db26698cb2c392eb0454fcb53bea418cba647d047cd",
-    "040": "97f7ec9c2837e5dc57347c6309dba50ae8132c15f19abfef29706c7f75529d6e"
+    "010": "a015be8f2bddcbe9659f86f0cb6b550f2197a0d0b0871b5078d991e3bab936d8",
+    "020": "4ee7d7d36dd9aa9b656946fe1eff2de90e90fa05552cdff83ea84b699bcdfdfe",
+    "030": "8f2005800821e6604caaf2f7f9d697dc98d0040cd4e6f6e682ab8ee44e7793f4",
+    "040": "8070c2e325debb0b27c6d3cdb1e6b8e2e78c334feb9af2cae166ed58c4c4d131"
   },
-  "phaseRelations": {
+  "candidateStatementGroups": {
     "010": {
-      "statementGroups": ["executor-owned bootstrap role creation", "H04-B policy-B membership assertion", "namespace and helper exception", "effective EXECUTE denial", "WMS ACL/RLS/access postconditions"],
-      "transactionBoundary": "executor-owned",
-      "guardGroups": ["H01/H02 catalog binding", "Realtime residual/reachability", "fresh policy observation"],
-      "h04b": "exact six retained role-to-postgres edges; grantor supabase_admin; ADMIN true; SET false; INHERIT false",
-      "relation": "candidate is assertion-only for roles; protected E6 role creation remains executor-owned",
-      "byteEqual": false
+      "coverage": {"requiredGroupCount": 4, "matchedGroupCount": 4, "complete": true},
+      "groups": {
+        "role-bootstrap": "6332db8de3baaaafca6132918abd6a15ab04b1f89740ffbf595c28379e605ee6",
+        "h04b-membership": "cb0fa2023f62ff7025dd12722c2e3c002b1ff7f829071c9d3e0cf17eba5c0592",
+        "effective-deny": "ebb094140765f269b2d168671bddc33c6081133d6ab8989731add642daa34a22",
+        "rls-access": "2351242c41a6dd9dfe434e057fb668fdb9fb048994fd312a65326262e3a34304"
+      }
     },
     "020": {
-      "statementGroups": ["shared helper definitions", "private ACL assertions"],
-      "transactionBoundary": "executor-owned",
-      "guardGroups": ["H01 helper definitions/ACL", "H02 dependencies", "Realtime residual/reachability"],
-      "relation": "portable WMS helper statements retained; provider guard bytes external",
-      "byteEqual": false
+      "coverage": {"requiredGroupCount": 3, "matchedGroupCount": 3, "complete": true},
+      "groups": {
+        "helper-definitions": "015592a7f37c834a88e403a1236197bc0e4c0cd29f2fa0ae1bcd21fa9fb6d4c4",
+        "helper-acl": "fdb5aad53f568162c54b14b937187b8c01e5b485f97af5d02ce6e32417e6d6f9",
+        "helper-search-path": "d0c30f05f9fe88ae31ecbbebe986ba4d9379ff1b66a560f7a8605fb92369420a"
+      }
     },
     "030": {
-      "statementGroups": ["new-only Auth provisioning", "trigger and ACL assertions", "retired privileged bridge"],
-      "transactionBoundary": "executor-owned",
-      "guardGroups": ["H01/H02", "Realtime residual/reachability", "post-trigger observation"],
-      "relation": "newOnlyProvisioning is applied; bounded operator backfill remains separate and is not restored as a bridge",
-      "byteEqual": false
+      "coverage": {"requiredGroupCount": 3, "matchedGroupCount": 3, "complete": true},
+      "groups": {
+        "provisioning-trigger": "dc91c18237775cddf39a290ee1667d98e0631dd773571dccd8c1cb870ebc89",
+        "new-only-provisioning": "c896ec6156fde5429f7a05d6ef0a43f2888872a77520f13918f12cc203a081e3",
+        "provisioning-acl": "623f8be89033216a5be8055c898b2acaee117a5eec0e674189fbf37949a9247d"
+      }
     },
     "040": {
-      "statementGroups": ["Issue #3 routines", "entry-point ACL assertions"],
-      "transactionBoundary": "executor-owned",
-      "guardGroups": ["H01/H02", "Realtime residual/reachability", "entry-point exposure"],
-      "relation": "portable WMS routines retained; target-specific evidence remains external",
-      "byteEqual": false
+      "coverage": {"requiredGroupCount": 3, "matchedGroupCount": 3, "complete": true},
+      "groups": {
+        "issue3-routines": "e8379b38b4e9f0864f4b78d35d9802c94d53c24591026e89ead9d3b9c45546a8",
+        "issue3-security": "2e195145dcdae25022e15283b9bcaba196306d815d486f85f39dc4b8d742f92e",
+        "issue3-acl": "5a22541a43457d3e5b7b11360147db0c8e1e2a7974de149ee1bd114658d68318"
+      }
     }
   },
+  "blockingInvariant": "Exact protected E6 phase bytes are required before statement/effect equivalence can be asserted.",
+  "errorCode": "E6_PROTECTED_PHASE_BYTES_MISSING",
   "unresolved": [
-    "Protected raw E6 bytes are preserved by hash only; no candidate payload is claimed byte-equal.",
-    "A release reviewer must accept the statement/effect/security/lifecycle relation against the original target catalog and receipt before any history reconciliation.",
+    "The protected receipt supplies phase hashes but the corresponding raw phase files are not available in the protected external directory inspected by this offline run.",
+    "No candidate payload, group hash, fixture result or current-source transformation is treated as a protected E6 byte/effect equivalence decision.",
+    "A release reviewer must provide the exact protected phase bytes and approve the effect relation against the original target catalog and receipt.",
     "This record does not authorize migration repair, Hosted execution, release, or activation."
   ]
 }

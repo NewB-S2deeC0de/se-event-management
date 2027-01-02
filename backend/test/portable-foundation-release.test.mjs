@@ -14,10 +14,13 @@ const root=fileURLToPath(new URL('../../',import.meta.url));
 async function sources(){return Object.fromEntries(await Promise.all(Object.entries(SOURCE_PATHS).map(async([phase,path])=>[phase,await readFile(join(root,path),'utf8')])));}
 function packageFixture(payloads){
   const target={projectRef:'local-fixture',transport:'direct',tlsPolicy:'verify-full'};
-  const guard=makeGuardBinding({preflightSha256:sha256('pre'),postcleanupSha256:sha256('post'),policySha256:sha256('policy'),realtimeSha256:sha256('realtime'),target});
-  const transformations=Object.fromEntries(Object.keys(payloads).map(phase=>[phase,{phase,payloadSha256:sha256(payloads[phase])}]));
+  const checkHashes={bootstrap:sha256('pre'),'010':sha256('policy'),'020':sha256('realtime'),'030':sha256('030'),'040':sha256('040'),'post-010':sha256('post-010'),'post-020':sha256('post-020'),'post-030':sha256('post-030'),'post-040':sha256('post-040'),postcleanup:sha256('post'),final:sha256('final')};
+  const guard=makeGuardBinding({preflightSha256:checkHashes.bootstrap,postcleanupSha256:checkHashes.postcleanup,policySha256:checkHashes['010'],realtimeSha256:checkHashes['020'],checkHashes,target});
+  const protectedHashes={ '010':'2a6a10bc18596db177ebb409d05621fd415dfeab0dd671767937def0423f4886','020':'a92e91fcf746c28681ae9b6300685c3e2abe8083a93789b50e992d79e7f0e21d','030':'7b8fb9daf048d94af08cf8421077a761ec1b287b5ed9b7c1d91a2d27c7c6f9de','040':'5af9fb358ecb5d5caa98418dae18d499a25a07b01328c56304868061d84ad32f'};
+  const baselines={ '010':'9527f9f7d770ffd524a004a0d2ca18a6ad59f370b5feb8c6a8d9a1470d1f050e','020':'738d1ec39f57523adfe43763044faed1c4b785418046cc04a855b48f9a59a1ee','030':'f4a165969ebc845fe88c21f0a6b85233460e2a6673d982c56909d283ed22b351','040':'ea4ff37cfbe2fe0a5760838bcb318b8866de82fab302e3b383258510b5d14ed1'};
+  const transformations=Object.fromEntries(Object.keys(payloads).map(phase=>[phase,{phase,payloadSha256:sha256(payloads[phase]),sourceSha256:baselines[phase],originalProtectedE6Sha256:protectedHashes[phase]}]));
   const manifest=makeTransformationManifest({source:BASE_SOURCE,payloads,transformations,guardBinding:guard,candidateIds:['20270101150000_roles_acl_candidate','20270101150001_shared_helpers_candidate','20270101150002_provisioning_candidate','20270101150003_issue3_routines_candidate']});
-  return {manifest,payloads,guard,guardBinding:guard,target,authorization:{kind:'fixture-only',source:BASE_SOURCE,reference:'UNIT-AUTH',exclusive:true,scope:['PORTABLE_FOUNDATION_QUALIFICATION'],validUntil:new Date(Date.now()+60000).toISOString(),advisoryOnly:false}};
+  return {manifest,payloads,guard,guardBinding:guard,target,authorization:{kind:'fixture-only',source:BASE_SOURCE,checkoutCommit:'c'.repeat(40),reference:'UNIT-AUTH',exclusive:true,scope:['PORTABLE_FOUNDATION_QUALIFICATION'],validUntil:new Date(Date.now()+60000).toISOString(),advisoryOnly:false}};
 }
 
 test('portable renderer strips only outer transaction anchors and retires the bridge structurally',async()=>{
@@ -80,7 +83,7 @@ test('production executor rejects callback-only adapters',async()=>{
 });
 
 test('inactive package cannot be activated by release-package validation',async()=>{
-  const rendered=renderPortablePayloads(await sources());const fixture=packageFixture(rendered.payloads);const valid=validateReleasePackage(fixture);assert.equal(valid.status,'PACKAGE_VALID_INACTIVE');
-  assert.throws(()=>validateReleasePackage({...fixture,manifest:{...fixture.manifest,releaseAuthorized:true}}),e=>e.code==='PACKAGE_ACTIVE_OR_AUTHORIZED');
-  assert.throws(()=>validateReleasePackage({...fixture,source:'a'.repeat(40)}),e=>e.code==='PACKAGE_SOURCE_MISMATCH');
+  const rendered=renderPortablePayloads(await sources());const fixture=packageFixture(rendered.payloads);const valid=validateReleasePackage({...fixture,currentCheckoutCommit:'c'.repeat(40)});assert.equal(valid.status,'PACKAGE_VALID_INACTIVE');
+  assert.throws(()=>validateReleasePackage({...fixture,currentCheckoutCommit:'c'.repeat(40),manifest:{...fixture.manifest,releaseAuthorized:true}}),e=>e.code==='PACKAGE_ACTIVE_OR_AUTHORIZED');
+  assert.throws(()=>validateReleasePackage({...fixture,currentCheckoutCommit:'c'.repeat(40),source:'a'.repeat(40)}),e=>e.code==='PACKAGE_SOURCE_MISMATCH');
 });

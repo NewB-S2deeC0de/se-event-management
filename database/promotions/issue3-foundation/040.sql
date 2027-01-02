@@ -1,3 +1,4 @@
+SET LOCAL search_path=pg_catalog;
 -- REVIEW DRAFT. Frozen entry signatures; helper/ACL/order depends on Foundation review.
 CREATE FUNCTION wms.get_my_profile(actor uuid) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $body$

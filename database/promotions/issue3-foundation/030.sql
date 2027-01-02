@@ -1,3 +1,4 @@
+SET LOCAL search_path=pg_catalog;
 -- REVIEW ITEM: dedicated provisioning owner + safe fallback requires team agreement.
 REVOKE USAGE ON SCHEMA auth FROM wms_provision_owner;
 REVOKE SELECT (id,raw_user_meta_data) ON auth.users FROM wms_provision_owner;

@@ -16,6 +16,7 @@
   "phaseOrder": [
     "bootstrap-roles",
     "bootstrap-policy",
+    "bootstrap-h04b",
     "010",
     "grant-temp-owner-authority",
     "020",
@@ -70,7 +71,7 @@
       "sourcePath": "database/drafts/foundation/010_roles_acl.sql",
       "sourceSha256": "9527f9f7d770ffd524a004a0d2ca18a6ad59f370b5feb8c6a8d9a1470d1f050e",
       "originalProtectedE6Sha256": "2a6a10bc18596db177ebb409d05621fd415dfeab0dd671767937def0423f4886",
-      "payloadSha256": "c744f27fc72a9f15915f06ab15b49e6bb3944f9f6021900b4905b68ba21b41fb",
+      "payloadSha256": "a015be8f2bddcbe9659f86f0cb6b550f2197a0d0b0871b5078d991e3bab936d8",
       "retainedStatementGroups": [
         "roles_acl",
         "WMS-owned SQL",
@@ -89,14 +90,14 @@
         "executor_transaction_start",
         "executor_transaction_end"
       ],
-      "effectRelation": "STRUCTURED_ROLE_BOOTSTRAP_ASSERTION_H04B_EFFECTIVE_DENY_WITH_EXTERNAL_GUARDS"
+      "effectRelation": "STRUCTURED_ROLE_BOOTSTRAP_ASSERTION_H04B_EFFECTIVE_DENY_RLS_ACCESS_WITH_EXTERNAL_GUARDS"
     },
     "020": {
       "phase": "020",
       "sourcePath": "database/drafts/foundation/020_shared_helpers.sql",
       "sourceSha256": "738d1ec39f57523adfe43763044faed1c4b785418046cc04a855b48f9a59a1ee",
       "originalProtectedE6Sha256": "a92e91fcf746c28681ae9b6300685c3e2abe8083a93789b50e992d79e7f0e21d",
-      "payloadSha256": "f19f6f1766e06b549909c52742304ad920697fbcaf46da1a4d947c2e2f52eb75",
+      "payloadSha256": "4ee7d7d36dd9aa9b656946fe1eff2de90e90fa05552cdff83ea84b699bcdfdfe",
       "retainedStatementGroups": [
         "shared_helpers",
         "WMS-owned SQL",
@@ -115,14 +116,14 @@
         "executor_transaction_start",
         "executor_transaction_end"
       ],
-      "effectRelation": "STRUCTURED_OUTER_TRANSACTION_EXTRACTION_WITH_EXTERNAL_GUARDS"
+      "effectRelation": "STRUCTURED_HELPER_ACL_BINDING_WITH_EXTERNAL_GUARDS"
     },
     "030": {
       "phase": "030",
       "sourcePath": "database/drafts/foundation/030_provisioning.sql",
       "sourceSha256": "f4a165969ebc845fe88c21f0a6b85233460e2a6673d982c56909d283ed22b351",
       "originalProtectedE6Sha256": "7b8fb9daf048d94af08cf8421077a761ec1b287b5ed9b7c1d91a2d27c7c6f9de",
-      "payloadSha256": "c50b371af2bc6d3454bf4db26698cb2c392eb0454fcb53bea418cba647d047cd",
+      "payloadSha256": "8f2005800821e6604caaf2f7f9d697dc98d0040cd4e6f6e682ab8ee44e7793f4",
       "retainedStatementGroups": [
         "provisioning",
         "WMS-owned SQL",
@@ -149,7 +150,7 @@
       "sourcePath": "database/drafts/issue3/040_routines.sql",
       "sourceSha256": "ea4ff37cfbe2fe0a5760838bcb318b8866de82fab302e3b383258510b5d14ed1",
       "originalProtectedE6Sha256": "5af9fb358ecb5d5caa98418dae18d499a25a07b01328c56304868061d84ad32f",
-      "payloadSha256": "97f7ec9c2837e5dc57347c6309dba50ae8132c15f19abfef29706c7f75529d6e",
+      "payloadSha256": "8070c2e325debb0b27c6d3cdb1e6b8e2e78c334feb9af2cae166ed58c4c4d131",
       "retainedStatementGroups": [
         "issue3_routines",
         "WMS-owned SQL",
@@ -172,10 +173,10 @@
     }
   },
   "payloadSha256": {
-    "010": "c744f27fc72a9f15915f06ab15b49e6bb3944f9f6021900b4905b68ba21b41fb",
-    "020": "f19f6f1766e06b549909c52742304ad920697fbcaf46da1a4d947c2e2f52eb75",
-    "030": "c50b371af2bc6d3454bf4db26698cb2c392eb0454fcb53bea418cba647d047cd",
-    "040": "97f7ec9c2837e5dc57347c6309dba50ae8132c15f19abfef29706c7f75529d6e"
+    "010": "a015be8f2bddcbe9659f86f0cb6b550f2197a0d0b0871b5078d991e3bab936d8",
+    "020": "4ee7d7d36dd9aa9b656946fe1eff2de90e90fa05552cdff83ea84b699bcdfdfe",
+    "030": "8f2005800821e6604caaf2f7f9d697dc98d0040cd4e6f6e682ab8ee44e7793f4",
+    "040": "8070c2e325debb0b27c6d3cdb1e6b8e2e78c334feb9af2cae166ed58c4c4d131"
   },
   "securityInvariants": [
     "bootstrap owner/deployer and four WMS roles precede 010",

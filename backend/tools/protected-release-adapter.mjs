@@ -5,66 +5,153 @@
 import {createHash} from 'node:crypto';
 import {lstat,readFile,realpath} from 'node:fs/promises';
 import {resolve,sep} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {cleanupPostconditionsSql} from './materialize-foundation-candidate.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fail=code=>{throw Object.assign(new Error(code),{code})};
 const qi=value=>`"${String(value).replaceAll('"','""')}"`;
-const guardName=step=>step==='bootstrap-roles'||step==='bootstrap-policy'||step==='bootstrap-h04b'?'bootstrap':step==='postcleanup'?'postcleanup':step==='independent-final-observation'?'final':step;
+const guardName=(step,stage='pre')=>{if(step==='bootstrap-roles'||step==='bootstrap-policy'||step==='bootstrap-h04b')return 'bootstrap';if(step==='postcleanup')return 'postcleanup';if(step==='independent-final-observation')return 'final';return stage==='post'?`post-${step}`:step;};
+const requiredChecks=Object.freeze(['bootstrap','010','020','030','040','post-010','post-020','post-030','post-040','postcleanup','final']);
+const repoRoot=resolve(fileURLToPath(new URL('../../',import.meta.url)));
+const loadedGuard=Symbol('loaded-protected-guard');
+const assertHex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value);
+
+async function assertTrustedPath(path,{directory=false}={}){
+ const requested=resolve(path);
+ const initial=await lstat(requested).catch(()=>fail('GUARD_PATH_MISSING'));
+ if(initial.isSymbolicLink()||(!directory&&!initial.isFile())||(directory&&!initial.isDirectory()))fail('GUARD_PATH_NOT_REGULAR');
+ const actual=await realpath(requested).catch(()=>fail('GUARD_PATH_MISSING'));
+ if(actual===repoRoot||actual.startsWith(`${repoRoot}${sep}`))fail('GUARD_MUST_BE_EXTERNAL');
+ let cursor=requested;
+ while(cursor&&cursor!==sep){
+  const stat=await lstat(cursor).catch(()=>fail('GUARD_PATH_MISSING'));
+  if(stat.isSymbolicLink())fail('GUARD_PATH_SYMLINK');
+  if(process.getuid&&stat.uid!==process.getuid()&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0&&(stat.mode&0o002)!==0))fail('GUARD_OWNER_MISMATCH');
+  if((stat.mode&0o022)!==0&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0))fail('GUARD_WRITABLE_BY_OTHER');
+  const parent=resolve(cursor,'..');if(parent===cursor)break;cursor=parent;
+ }
+ return actual;
+}
+
+function assertGuardSql(name,sql){
+ if(typeof sql!=='string'||!sql.trim())fail(`GUARD_EMPTY_${name}`);
+ // Guard SQL is read-only and must not alter the executor's transaction.
+ if(/(?:^|;)\s*(?:BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\s*;/imu.test(sql))fail(`GUARD_TRANSACTION_ESCAPE_${name}`);
+ if(/\b(?:CREATE\s+(?:ROLE|SCHEMA|TABLE|FUNCTION|TRIGGER|POLICY)|ALTER\s+(?:ROLE|TABLE|SCHEMA|FUNCTION)|DROP\s+(?:ROLE|TABLE|SCHEMA|FUNCTION)|GRANT\s+|REVOKE\s+|INSERT\s+|UPDATE\s+|DELETE\s+|TRUNCATE\s+|VACUUM\s+|COPY\s+)/iu.test(sql))fail(`GUARD_MUTATION_${name}`);
+ return sql;
+}
 
 export async function loadProtectedGuardPackage({directory,source,target}={}){
  if(typeof directory!=='string'||!directory.startsWith('/')||directory.includes(`${sep}.git${sep}`))fail('GUARD_DIRECTORY_REQUIRED');
- const base=await realpath(directory).catch(()=>fail('GUARD_DIRECTORY_MISSING'));
+ const base=await assertTrustedPath(directory,{directory:true});
  const manifestPath=resolve(base,'guard-package.json');
- const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+ await assertTrustedPath(manifestPath);
+ const manifestBytes=await readFile(manifestPath);const manifest=JSON.parse(manifestBytes.toString('utf8'));
  if(manifest.format!=='wms-protected-guard-package/v1'||manifest.source!==source||manifest.status!=='PROTECTED_EXTERNAL'||!manifest.guardBinding)fail('GUARD_PACKAGE_BINDING');
  if(!manifest.target||manifest.target.projectRef!==target.projectRef||manifest.target.transport!==target.transport||manifest.target.tlsPolicy!==target.tlsPolicy)fail('GUARD_TARGET_MISMATCH');
+ const trustPath=resolve(base,'trust-anchor.json');await assertTrustedPath(trustPath);const trust=JSON.parse(await readFile(trustPath,'utf8'));
+ if(trust.format!=='wms-protected-guard-trust/v1'||trust.source!==source||JSON.stringify(trust.target)!==JSON.stringify(manifest.target)||trust.manifestSha256!==sha(manifestBytes))fail('GUARD_TRUST_ANCHOR_MISMATCH');
+ if(!Array.isArray(trust.requiredChecks)||JSON.stringify(trust.requiredChecks)!==JSON.stringify(requiredChecks))fail('GUARD_CHECK_SET_MISMATCH');
  const checks={};
- for(const [name,entry] of Object.entries(manifest.checks??{})){
+ if(JSON.stringify(Object.keys(manifest.checks??{}).sort())!==JSON.stringify([...requiredChecks].sort()))fail('GUARD_CHECK_SET_MISMATCH');
+ for(const name of requiredChecks){const entry=manifest.checks[name];
   if(!entry||typeof entry.path!=='string'||!/^[a-f0-9]{64}$/.test(entry.sha256))fail('GUARD_HASH_REQUIRED');
   const path=resolve(base,entry.path);if(!path.startsWith(base+sep))fail('GUARD_PATH_INVALID');
-  const stat=await lstat(path).catch(()=>fail('GUARD_FILE_MISSING'));if(stat.isSymbolicLink()||!stat.isFile())fail('GUARD_FILE_NOT_REGULAR');
-  const bytes=await readFile(path);if(sha(bytes)!==entry.sha256)fail('GUARD_HASH_MISMATCH');checks[name]=bytes.toString('utf8');
+  await assertTrustedPath(path);const bytes=await readFile(path);if(sha(bytes)!==entry.sha256)fail('GUARD_HASH_MISMATCH');checks[name]=bytes.toString('utf8');assertGuardSql(name,checks[name]);
  }
- for(const key of ['preflightSha256','postcleanupSha256','policySha256','realtimeSha256'])if(!/^[a-f0-9]{64}$/.test(manifest.guardBinding.guards?.[key]??'')||!Object.values(manifest.checks).some(entry=>entry.sha256===manifest.guardBinding.guards[key]))fail('GUARD_BINDING_HASH_MISMATCH');
- return Object.freeze({manifest,checks,base});
+ const mapping=manifest.guardBinding.checkHashes;if(!mapping||JSON.stringify(Object.keys(mapping).sort())!==JSON.stringify([...requiredChecks].sort()))fail('GUARD_BINDING_HASH_MISMATCH');
+ for(const name of requiredChecks)if(mapping[name]!==manifest.checks[name].sha256)fail('GUARD_BINDING_HASH_MISMATCH');
+ for(const key of ['preflightSha256','postcleanupSha256','policySha256','realtimeSha256'])if(!assertHex(manifest.guardBinding.guards?.[key])||!requiredChecks.some(name=>manifest.checks[name].sha256===manifest.guardBinding.guards[key]))fail('GUARD_BINDING_HASH_MISMATCH');
+ return Object.freeze({manifest,checks,base,loadedFromDisk:true,[loadedGuard]:true});
 }
 
 export function assertGuardIdentity({guardPackage,source,target,guardBinding}){
- if(!guardPackage?.manifest||guardPackage.manifest.source!==source)fail('GUARD_SOURCE_MISMATCH');
+ if(!guardPackage?.manifest||guardPackage[loadedGuard]!==true||guardPackage.loadedFromDisk!==true)fail('GUARD_PACKAGE_NOT_LOADED');
+ if(guardPackage.manifest.source!==source)fail('GUARD_SOURCE_MISMATCH');
  const actual=guardPackage.manifest.target;
  if(!actual||actual.projectRef!==target.projectRef||actual.transport!==target.transport||actual.tlsPolicy!==target.tlsPolicy)fail('GUARD_TARGET_MISMATCH');
  if(guardBinding&&JSON.stringify(guardPackage.manifest.guardBinding)!==JSON.stringify(guardBinding))fail('GUARD_BINDING_MISMATCH');
- for(const required of ['bootstrap','010','020','030','040','postcleanup','final'])if(typeof guardPackage.checks?.[required]!=='string')fail(`GUARD_MISSING_${required}`);
+ for(const required of requiredChecks){if(typeof guardPackage.checks?.[required]!=='string')fail(`GUARD_MISSING_${required}`);assertGuardSql(required,guardPackage.checks[required]);}
  return true;
 }
 
-export function createPostgresReleaseAdapter({client,freshClient,guardPackage,guardBinding,source,target,plan}){
+async function membershipRows(db,roles){
+ const result=await db.query(`SELECT r.rolname AS role,mr.rolname AS member,gr.rolname AS grantor,m.admin_option AS admin,m.set_option AS set,m.inherit_option AS inherit
+   FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid JOIN pg_catalog.pg_roles mr ON mr.oid=m.member JOIN pg_catalog.pg_roles gr ON gr.oid=m.grantor
+   WHERE r.rolname=ANY($1::text[]) AND mr.rolname='postgres' ORDER BY 1,2,3`,[roles]);
+ return result.rows;
+}
+
+export async function establishLocalH04BFixture({grantorClient,plan}={}){
+ if(typeof grantorClient!=='function')fail('LOCAL_H04B_GRANTOR_REQUIRED');
+ const grantor=await grantorClient();try{
+  const identity=(await grantor.query('SELECT current_user AS user')).rows[0]?.user;if(identity!=='supabase_admin')fail(`LOCAL_H04B_GRANTOR_IDENTITY:${identity}`);
+  for(const role of [...plan.wmsRoles,plan.owner,plan.deployer])await grantor.query(`GRANT ${qi(role)} TO postgres WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`);
+ }finally{await grantor.end().catch(()=>{});}
+ return {status:'LOCAL_FIXTURE_H04B_ESTABLISHED',grantor:'supabase_admin',roles:[...plan.wmsRoles,plan.owner,plan.deployer]};
+}
+
+export function createPostgresReleaseAdapter({client,freshClient,guardPackage,guardBinding,source,target,plan,localQualification=false}){
  if(!client?.query||typeof freshClient!=='function')fail('PG_ADAPTER_DEPENDENCIES_REQUIRED');
  assertGuardIdentity({guardPackage,guardBinding,source,target});
  const query=(text,values)=>client.query(text,values);
  const ownerRoles=plan.ownerRoles;
  const wmsRoles=plan.wmsRoles;
+ if(!Array.isArray(ownerRoles)||ownerRoles.length!==3||!Array.isArray(wmsRoles)||wmsRoles.length!==4)fail('ROLE_PLAN_REQUIRED');
  const expectedH04B=new Set([...wmsRoles,plan.owner,plan.deployer].map(role=>`${role}|postgres|supabase_admin|true|false|false`));
- const exactMemberships=async()=>{
-  const result=await query(`SELECT r.rolname AS role,mr.rolname AS member,gr.rolname AS grantor,m.admin_option AS admin,m.set_option AS set,m.inherit_option AS inherit
-    FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid JOIN pg_catalog.pg_roles mr ON mr.oid=m.member JOIN pg_catalog.pg_roles gr ON gr.oid=m.grantor
-    WHERE r.rolname=ANY($1::text[]) AND mr.rolname='postgres' ORDER BY 1,2,3`,[[...expectedH04B].map(x=>x.split('|')[0])]);
-  const actual=new Set(result.rows.map(row=>`${row.role}|${row.member}|${row.grantor}|${row.admin}|${row.set}|${row.inherit}`));
+ const expectedRoles=[...expectedH04B].map(x=>x.split('|')[0]);
+ const exactMemberships=async(db=client)=>{
+  const rows=await membershipRows(db,expectedRoles);
+  const actual=new Set(rows.map(row=>`${row.role}|${row.member}|${row.grantor}|${row.admin}|${row.set}|${row.inherit}`));
   if(actual.size!==expectedH04B.size||[...expectedH04B].some(x=>!actual.has(x)))fail('H04B_MEMBERSHIP_MISMATCH');
+  return rows;
  };
- const runGuard=async step=>{const sql=guardPackage.checks[guardName(step)]??guardPackage.checks[step];if(sql?.trim())await query(sql);};
+ let sessionUser=null;
+ const runGuard=async(db,step,stage='pre')=>{const sql=guardPackage.checks[guardName(step,stage)]??guardPackage.checks[step];if(sql?.trim())await db.query(sql);};
+ const assertNoTemporaryAuthority=async(db)=>{
+  const temp=ownerRoles.length===0?[]:await membershipRows(db,ownerRoles);
+  const retained=new Set(ownerRoles.map(role=>`${role}|postgres|supabase_admin|true|false|false`));
+  if(temp.some(row=>!retained.has(`${row.role}|${row.member}|${row.grantor}|${row.admin}|${row.set}|${row.inherit}`)))fail('TEMPORARY_MEMBERSHIP_RESIDUAL');
+  const create=(await db.query("SELECT EXISTS(SELECT FROM pg_catalog.pg_roles r WHERE r.rolname=$1 AND r.rolcreaterole) AS create_role",[plan.deployer])).rows[0]?.create_role;
+  if(create)fail('DEPLOYER_CREATEROLE_RESIDUAL');
+  const ownerEdge=(await db.query("SELECT EXISTS(SELECT FROM pg_catalog.pg_auth_members m WHERE m.roleid=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$1) AND m.member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname=$2)) AS present",[plan.owner,plan.deployer])).rows[0]?.present;
+  if(ownerEdge)fail('DEPLOYER_OWNER_EDGE_RESIDUAL');
+ };
  const roleFlags=async()=>{
   const result=await query("SELECT rolname,rolcanlogin,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolinherit FROM pg_catalog.pg_roles WHERE rolname=ANY($1::text[])",[wmsRoles]);
   if(result.rows.length!==wmsRoles.length||result.rows.some(row=>row.rolsuper||row.rolbypassrls||row.rolcreatedb||row.rolcreaterole||row.rolinherit||row.rolcanlogin!==(row.rolname==='wms_app_runtime')))fail('WMS_ROLE_FLAGS');
  };
  return {
-  kind:'protected-pg-adapter',
+  kind:localQualification?'protected-pg-qualification-adapter':'protected-pg-adapter',
+  preflight:async()=>{
+   const stream=client.connection?.stream;
+   const encrypted=Boolean(stream?.encrypted);const authorized=stream?.authorized===true&&stream?.authorizationError==null;
+   if(localQualification){if(target.tlsPolicy!=='fixture-no-tls'||!target.projectRef.startsWith('local-')||encrypted)fail('LOCAL_FIXTURE_TRANSPORT_MISMATCH');}
+   else if(target.tlsPolicy!=='verify-full'||!encrypted||!authorized)fail('TLS_VERIFY_FULL_REQUIRED');
+   const identity=(await query("SELECT current_user AS current_user,session_user AS session_user,current_database() AS database,pg_catalog.current_setting('transaction_read_only') AS read_only")).rows[0];
+   sessionUser=identity?.current_user;
+   if(!sessionUser||sessionUser!== (plan.executorRole??'postgres')||identity.session_user!==sessionUser||identity.database!==(target.database??'portable')||identity.read_only!=='off')fail('EXECUTOR_SESSION_BINDING');
+   if(target.tlsPolicy==='verify-full'&&target.databaseHost&&client.connectionParameters?.host!==target.databaseHost)fail('TARGET_HOST_MISMATCH');
+   return {status:'SESSION_BOUND',identity,transport:localQualification?'LOCAL_PLAIN_FIXTURE':'TLS_VERIFY_FULL'};
+  },
+  inspectState:async({candidateIds=[]}={})=>{
+   const row=(await query(`SELECT
+    (SELECT count(*)::int FROM pg_catalog.pg_namespace WHERE nspname='wms') AS wms_schema,
+    (SELECT count(*)::int FROM pg_catalog.pg_roles WHERE rolname=ANY($1::text[])) AS wms_roles,
+    (SELECT count(*)::int FROM supabase_migrations.schema_migrations WHERE version=ANY($2::text[])) AS candidate_migrations,
+    (SELECT count(*)::int FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('users','workshops','registrations')) AS business_tables`,[wmsRoles,candidateIds])).rows[0];
+   const candidateMigrations=Number(row?.candidate_migrations??0),wmsSchema=Number(row?.wms_schema??0),wmsRoleCount=Number(row?.wms_roles??0);
+   if(candidateMigrations===candidateIds.length&&candidateIds.length>0&&wmsSchema) return {state:'C',classification:'C_ALREADY_INSTALLED_RECONCILIATION_ONLY',catalog:row};
+   if(candidateMigrations>0||wmsSchema>0||wmsRoleCount>0) return {state:'D',classification:'D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED',catalog:row};
+   const data=(await query("SELECT (SELECT count(*)::int FROM public.users) AS users,(SELECT count(*)::int FROM public.workshops) AS workshops,(SELECT count(*)::int FROM public.registrations) AS registrations")).rows[0];
+   return {state:Number(data.users)+Number(data.workshops)+Number(data.registrations)>0?'B':'A',classification:'FIRST_FOUNDATION_LIFECYCLE',catalog:{...row,data}};
+  },
   begin:async step=>query(`BEGIN ISOLATION LEVEL REPEATABLE READ`),
   commit:async()=>query('COMMIT'),
   rollback:async()=>query('ROLLBACK'),
   guardBefore:async step=>{
-   await runGuard(step);
+   await runGuard(client,step);
    if(step==='010'){
     const rows=(await query("SELECT r.rolname AS role,mr.rolname AS member,gr.rolname AS grantor,m.admin_option AS admin,m.set_option AS set,m.inherit_option AS inherit FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles mr ON mr.oid=m.member JOIN pg_roles gr ON gr.oid=m.grantor WHERE r.rolname=ANY($1::text[]) AND mr.rolname='postgres' ORDER BY 1",[[...wmsRoles,plan.owner,plan.deployer]])).rows;
     const actual=new Set(rows.map(row=>`${row.role}|${row.member}|${row.grantor}|${row.admin}|${row.set}|${row.inherit}`));
@@ -84,17 +171,17 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
    if(!row||row.admin_option||row.inherit_option||!row.set_option)fail('BOOTSTRAP_EDGE_MISMATCH');
   },
   bootstrapH04B:async()=>{
-   if(typeof plan.grantorClient!=='function')fail('H04B_GRANTOR_SESSION_REQUIRED');
-   const grantor=await plan.grantorClient();try{
-    const identity=(await grantor.query('SELECT current_user AS user')).rows[0]?.user;if(identity!=='supabase_admin')fail(`H04B_GRANTOR_IDENTITY:${identity}`);
-    for(const role of [...wmsRoles,plan.owner,plan.deployer])await grantor.query(`GRANT ${qi(role)} TO postgres WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`);
-   }finally{await grantor.end().catch(()=>{});}
+   // Provider-managed H04-B membership is an external prerequisite on the
+   // real path. Only the disposable qualification runner may create it.
+   if(localQualification&&typeof plan.establishH04B==='function')await plan.establishH04B();
+   await exactMemberships();
   },
   grantTemporaryAuthority:async()=>{
+   if(!sessionUser)fail('EXECUTOR_SESSION_NOT_BOUND');
    for(const role of ownerRoles){await query(`GRANT ${qi(role)} TO postgres WITH ADMIN FALSE, INHERIT TRUE, SET TRUE`);await query(`GRANT CREATE ON SCHEMA wms TO ${qi(role)}`);}
   },
   applyPayload:async(_step,payload)=>{if(typeof payload!=='string'||/^\s*BEGIN;|\bCOMMIT;\s*$/m.test(payload))fail('PAYLOAD_TRANSACTION_ESCAPE');await query(payload);},
-  assertRealtimeDeny:async step=>{await runGuard(step);},
+  assertRealtimeDeny:async step=>{await runGuard(client,step,step.match(/^(010|020|030|040)$/u)?'post':'pre');},
   assertWmsPostconditions:async step=>{await roleFlags();if(step==='020'){
     const row=(await query("SELECT count(*)::int AS n FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='wms' AND p.proname IN ('trim_input','lock_actor','project_workshop')")).rows[0];if(row.n!==3)fail('HELPER_POSTCONDITION');
    }if(step==='030'){
@@ -103,15 +190,16 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
     const row=(await query("SELECT count(*)::int AS n FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='wms' AND p.proname IN ('get_my_profile','assert_workshop_owner','create_workshop','set_workshop_banner')")).rows[0];if(row.n!==4)fail('ISSUE3_POSTCONDITION');
    }},
   revokeTemporaryAuthority:async()=>{
-   for(const role of ownerRoles){await query(`REVOKE CREATE ON SCHEMA wms FROM ${qi(role)}`);await query(`REVOKE ${qi(role)} FROM postgres GRANTED BY postgres`);}
-   await query(`REVOKE ${qi(plan.owner)} FROM ${qi(plan.deployer)}`);await query(`ALTER ROLE ${qi(plan.deployer)} NOCREATEROLE`);await exactMemberships();
+   if(!sessionUser)fail('EXECUTOR_SESSION_NOT_BOUND');
+   for(const role of ownerRoles){await query(`REVOKE CREATE ON SCHEMA wms FROM ${qi(role)}`);await query(`REVOKE ${qi(role)} FROM postgres GRANTED BY ${qi(sessionUser)}`);}
+   await query(`REVOKE ${qi(plan.owner)} FROM ${qi(plan.deployer)}`);await query(`ALTER ROLE ${qi(plan.deployer)} NOCREATEROLE`);await exactMemberships();await assertNoTemporaryAuthority(client);
   },
   recover:async()=>{
    const revoked=[];const failed=[];
-   for(const role of ownerRoles){for(const sql of [`REVOKE CREATE ON SCHEMA wms FROM ${qi(role)}`,`REVOKE ${qi(role)} FROM postgres GRANTED BY postgres`]){try{await query(sql);revoked.push(sql);}catch(error){failed.push({sql,code:error.code??'RECOVERY_ERROR'});}}}
+   for(const role of ownerRoles){for(const sql of [`REVOKE CREATE ON SCHEMA wms FROM ${qi(role)}`,`REVOKE ${qi(role)} FROM postgres GRANTED BY ${qi(sessionUser??'postgres')}`]){try{await query(sql);revoked.push(sql);}catch(error){failed.push({sql,code:error.code??'RECOVERY_ERROR'});}}}
    for(const sql of [`REVOKE ${qi(plan.owner)} FROM ${qi(plan.deployer)}`,`ALTER ROLE ${qi(plan.deployer)} NOCREATEROLE`]){try{await query(sql);revoked.push(sql);}catch(error){failed.push({sql,code:error.code??'RECOVERY_ERROR'});}}
-   const observer=await freshClient();let residual=null;try{residual=(await observer.query("SELECT EXISTS(SELECT FROM pg_roles r WHERE r.rolname=ANY($1::text[]) AND has_schema_privilege(r.oid,'wms','CREATE')) AS create_residual",[ownerRoles])).rows[0];}finally{await observer.end().catch(()=>{});}
-   if(failed.length||residual?.create_residual)fail('RECOVERY_NOT_VERIFIED');
+   const observer=await freshClient();try{await assertNoTemporaryAuthority(observer);await exactMemberships(observer);}finally{await observer.end().catch(()=>{});}
+   if(failed.length)fail('RECOVERY_NOT_VERIFIED');
    return {status:'RECOVERY_VERIFIED',attempted:true,revoked};
   },
   postcleanup:async()=>{await query(cleanupPostconditionsSql);},
@@ -119,7 +207,7 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
    const observer=await freshClient();try{
     const row=(await observer.query("SELECT count(*)::int AS n FROM pg_roles WHERE rolname=ANY($1::text[])",[wmsRoles])).rows[0];if(row.n!==4)fail('FINAL_ROLE_OBSERVATION');
     const memberships=(await observer.query("SELECT count(*)::int AS n FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles mr ON mr.oid=m.member WHERE r.rolname=ANY($1::text[]) AND mr.rolname='postgres'",[[...wmsRoles,plan.owner,plan.deployer]])).rows[0];if(memberships.n!==6)fail('FINAL_H04B_OBSERVATION');
-    await observer.query(guardPackage.checks.final);
+    await assertNoTemporaryAuthority(observer);await exactMemberships(observer);await runGuard(observer,'independent-final-observation');
    }finally{await observer.end().catch(()=>{});}
   },
  };

@@ -1,3 +1,4 @@
+SET LOCAL search_path=pg_catalog;
 -- REVIEW DRAFT ONLY. Not a Supabase migration. Named owner/order/IC approvals pending.
 -- No passwords. LOGIN credentials are provisioned out of source by the operator.
 DO $bootstrap_roles$
@@ -19,8 +20,7 @@ BEGIN
  OR 4<>(SELECT count(*) FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid JOIN pg_catalog.pg_roles member_role ON member_role.oid=m.member JOIN pg_catalog.pg_roles grantor_role ON grantor_role.oid=m.grantor WHERE r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner') AND r.oid=m.roleid AND member_role.rolname='postgres' AND grantor_role.rolname='supabase_admin' AND m.admin_option AND NOT m.set_option AND NOT m.inherit_option)
  OR EXISTS(SELECT FROM pg_catalog.pg_shdepend d JOIN pg_catalog.pg_roles r ON r.oid=d.refobjid
    WHERE d.refclassid='pg_catalog.pg_authid'::regclass AND d.deptype IN ('o','a','i') AND d.dbid IN (0,(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()))
-     AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner')
-     AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members hm JOIN pg_catalog.pg_roles hmember ON hmember.oid=hm.member JOIN pg_catalog.pg_roles hgrantor ON hgrantor.oid=hm.grantor WHERE hm.roleid=r.oid AND hmember.rolname='postgres' AND hgrantor.rolname='supabase_admin' AND hm.admin_option AND NOT hm.set_option AND NOT hm.inherit_option))
+     AND r.rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))
  -- Named roles must arrive with no ownership/ACL dependencies in this database (or shared objects).
  -- Membership edges touching these roles are forbidden in either direction: this also
  -- rejects every transitive path, regardless of INHERIT/SET/ADMIN option.
@@ -81,6 +81,8 @@ CREATE POLICY wms_provision_insert ON public.users FOR INSERT TO wms_provision_o
 -- CREATE + explicit REVOKE from PUBLIC/browser/runtime + exact GRANT atomically,
 -- then assert effective ACL. OWNER transfer does not change creation-time defaults.
 -- A dedicated creator's global REVOKE is a separate owner-approved rollout choice.
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY; ALTER TABLE public.workshops ENABLE ROW LEVEL SECURITY; ALTER TABLE public.registrations ENABLE ROW LEVEL SECURITY; ALTER TABLE public.waiting_list ENABLE ROW LEVEL SECURITY;
+DO $rls$ BEGIN IF EXISTS(SELECT FROM pg_catalog.pg_class WHERE oid IN ('public.users'::regclass,'public.workshops'::regclass,'public.registrations'::regclass,'public.waiting_list'::regclass) AND NOT relrowsecurity) THEN RAISE EXCEPTION 'RLS postcondition'; END IF; END $rls$;
 DO $access$ BEGIN
  IF (SELECT count(*) FROM pg_policy WHERE polname IN ('wms_profile_read','wms_profile_lock','wms_workshop_read','wms_workshop_insert','wms_workshop_banner','wms_registration_read','wms_queue_read','wms_provision_read','wms_provision_insert') AND polrelid IN ('public.users'::regclass,'public.workshops'::regclass,'public.registrations'::regclass,'public.waiting_list'::regclass))<>9 THEN RAISE EXCEPTION 'Policy postcondition'; END IF;
  IF EXISTS(SELECT FROM pg_roles r CROSS JOIN pg_class c WHERE r.rolname IN ('anon','authenticated','wms_app_runtime') AND c.oid IN ('public.users'::regclass,'public.workshops'::regclass,'public.registrations'::regclass,'public.waiting_list'::regclass) AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) THEN RAISE EXCEPTION 'Unexpected direct business exposure'; END IF;

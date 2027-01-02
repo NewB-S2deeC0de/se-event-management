@@ -15,7 +15,7 @@
     "test:runtime:preflight": "node --env-file-if-exists=../.env.supabase-test.local test/runtime-preflight.mjs",
     "test:runtime": "npm run build && node --env-file-if-exists=../.env.supabase-test.local test/runtime-issue3.mjs",
     "build:verified": "npm run build && node tools/build-provenance.mjs --record",
-    "test:portable": "node --test test/portable-foundation-release.test.mjs test/readiness-v2.test.mjs",
+    "test:portable": "node --test test/portable-foundation-release.test.mjs test/readiness-v2.test.mjs test/e6-equivalence.test.mjs",
     "qualify:portable": "node tools/local-portable-foundation.mjs"
   },
   "keywords": [],

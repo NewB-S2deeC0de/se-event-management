@@ -1,12 +1,12 @@
 // Inactive, fail-closed promotion package for the Issue #3 Foundation.
 // This module never connects to a database and never activates a migration.
 import {createHash} from 'node:crypto';
-import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
-import {dirname, join, resolve} from 'node:path';
+import {lstat, mkdir, readFile, realpath, rename, writeFile} from 'node:fs/promises';
+import {dirname, join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {newOnlyProvisioning} from './foundation-policy-candidate.mjs';
 import {portableRolePayload} from './hosted-policy-candidate.mjs';
-import {effectiveDenySql,accessPostconditionsSql} from './materialize-foundation-candidate.mjs';
+import {effectiveDenySql,accessPostconditionsSql,rlsEnableAndPostconditionsSql} from './materialize-foundation-candidate.mjs';
 
 export const RELEASE_FORMAT='wms-portable-foundation-release/v1';
 export const BASE_SOURCE='f9703b251b4a8db8ac46be99207cd1043061f56b';
@@ -36,6 +36,7 @@ export const OFFICIAL_MIGRATIONS=Object.freeze([
 ]);
 
 const root=fileURLToPath(new URL('../../',import.meta.url));
+const loadedAuthorization=Symbol('loaded-protected-authorization');
 const phaseKeys=['010','020','030','040'];
 const phaseNames={
   '010':'roles_acl',
@@ -43,6 +44,7 @@ const phaseNames={
   '030':'provisioning',
   '040':'issue3_routines',
 };
+export const GUARD_CHECK_NAMES=Object.freeze(['bootstrap','010','020','030','040','post-010','post-020','post-030','post-040','postcleanup','final']);
 export const CANDIDATE_IDS=Object.freeze([
   '20270101151852_roles_acl_candidate',
   '20270101151853_shared_helpers_candidate',
@@ -52,6 +54,20 @@ export const CANDIDATE_IDS=Object.freeze([
 const assertHex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 export const sha256=value=>createHash('sha256').update(value,'utf8').digest('hex');
 const fail=(code,message=code)=>{throw Object.assign(new Error(message),{code})};
+
+// These are ACL/effective-owner bindings only. Provider function bodies and
+// raw catalog snapshots remain external protected guard material.
+export const helperAclPostconditionsSql=`DO $helper_acl$ DECLARE actual pg_catalog.jsonb; expected pg_catalog.jsonb; BEGIN
+ expected:=pg_catalog.jsonb_build_object(
+  'auth.email()',pg_catalog.jsonb_build_array('PUBLIC','dashboard_user','supabase_auth_admin'),
+  'auth.jwt()',pg_catalog.jsonb_build_array('PUBLIC','dashboard_user','postgres','supabase_auth_admin'),
+  'auth.role()',pg_catalog.jsonb_build_array('PUBLIC','dashboard_user','supabase_auth_admin'),
+  'auth.uid()',pg_catalog.jsonb_build_array('PUBLIC','dashboard_user','supabase_auth_admin'));
+ FOR actual IN SELECT pg_catalog.jsonb_build_object('signature',p.oid::regprocedure::text,'owner',pg_catalog.pg_get_userbyid(p.proowner),'acl',COALESCE((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('grantee',CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END,'grantor',pg_catalog.pg_get_userbyid(a.grantor),'privilege',a.privilege_type,'grantable',a.is_grantable) ORDER BY CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(a.grantee) END,pg_catalog.pg_get_userbyid(a.grantor),a.privilege_type,a.is_grantable) FROM pg_catalog.aclexplode(COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))) a),'[]'::jsonb)) FROM pg_catalog.pg_proc p WHERE p.oid IN (pg_catalog.to_regprocedure('auth.email()'),pg_catalog.to_regprocedure('auth.jwt()'),pg_catalog.to_regprocedure('auth.role()'),pg_catalog.to_regprocedure('auth.uid()')) LOOP
+  IF (actual->>'owner') IS DISTINCT FROM 'supabase_auth_admin' OR EXISTS(SELECT FROM pg_catalog.jsonb_array_elements(actual->'acl') a WHERE a->>'grantee' NOT IN (SELECT value FROM pg_catalog.jsonb_array_elements_text(expected->(actual->>'signature'))) OR (a->>'grantor') IS DISTINCT FROM 'supabase_auth_admin' OR (a->>'privilege') IS DISTINCT FROM 'EXECUTE' OR (a->>'grantable') IS DISTINCT FROM 'false') OR pg_catalog.jsonb_array_length(actual->'acl')<>pg_catalog.jsonb_array_length(expected->(actual->>'signature')) THEN RAISE EXCEPTION 'Auth helper ACL binding mismatch'; END IF;
+ END LOOP;
+ IF (SELECT count(*) FROM pg_catalog.pg_proc WHERE oid IN (pg_catalog.to_regprocedure('auth.email()'),pg_catalog.to_regprocedure('auth.jwt()'),pg_catalog.to_regprocedure('auth.role()'),pg_catalog.to_regprocedure('auth.uid()')))<>4 THEN RAISE EXCEPTION 'Auth helper inventory mismatch'; END IF;
+END $helper_acl$;`;
 
 function phaseBody(source,phase){
   if(typeof source!=='string')fail('SOURCE_NOT_TEXT',phase);
@@ -87,23 +103,23 @@ export function renderPortablePayloads(sources){
       const denyAnchor='REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM wms_app_runtime;';
       if(structuredSource.split(denyAnchor).length!==2)fail('EFFECTIVE_DENY_ANCHOR');
       structuredSource=structuredSource.replace(denyAnchor,effectiveDenySql);
-      structuredSource=structuredSource.replace(/COMMIT;\s*$/,`${accessPostconditionsSql}\nCOMMIT;\n`);
+      structuredSource=structuredSource.replace(/COMMIT;\s*$/,`${rlsEnableAndPostconditionsSql}\n${accessPostconditionsSql}\nCOMMIT;\n`);
     }
     const transformed=phaseBody(structuredSource,phase);
-    payloads[phase]=transformed.body;
+    payloads[phase]=`SET LOCAL search_path=pg_catalog;\n${phase==='020'?`${helperAclPostconditionsSql}\n`:''}${transformed.body}`;
     transformations[phase]={
       phase,
       sourcePath:SOURCE_PATHS[phase],
       sourceSha256:sourceHash,
       originalProtectedE6Sha256:PROTECTED_PHASE_HASHES[phase],
-      payloadSha256:sha256(transformed.body),
+      payloadSha256:sha256(payloads[phase]),
       retainedStatementGroups:[phaseNames[phase], 'WMS-owned SQL', 'explicit ACL/policy assertions'],
       removedStatementGroups:phase==='030'
         ?['payload BEGIN/COMMIT; executor owns transaction boundaries','retired wms.backfill_profiles(boolean) bridge; replaced by bounded operator-only candidate procedure']
         :['payload BEGIN/COMMIT; executor owns transaction boundaries'],
       protectedReplacementGroups:['H01/H02 target guard binding', 'per-phase Realtime deny', 'catalog evidence binding', 'postcleanup observation'],
       removedAnchors:transformed.removed.map(x=>x.kind),
-      effectRelation:phase==='010'?'STRUCTURED_ROLE_BOOTSTRAP_ASSERTION_H04B_EFFECTIVE_DENY_WITH_EXTERNAL_GUARDS':phase==='030'?'STRUCTURED_PHASE_TRANSFORMATION_WITH_REVIEWED_BRIDGE_RETIREMENT':'STRUCTURED_OUTER_TRANSACTION_EXTRACTION_WITH_EXTERNAL_GUARDS',
+      effectRelation:phase==='010'?'STRUCTURED_ROLE_BOOTSTRAP_ASSERTION_H04B_EFFECTIVE_DENY_RLS_ACCESS_WITH_EXTERNAL_GUARDS':phase==='020'?'STRUCTURED_HELPER_ACL_BINDING_WITH_EXTERNAL_GUARDS':phase==='030'?'STRUCTURED_PHASE_TRANSFORMATION_WITH_REVIEWED_BRIDGE_RETIREMENT':'STRUCTURED_OUTER_TRANSACTION_EXTRACTION_WITH_EXTERNAL_GUARDS',
     };
   }
   assertPortableLeakageFree(payloads);
@@ -119,8 +135,25 @@ function validatePayloadBytes(payloads){
   return true;
 }
 
-export function makeGuardBinding({preflightSha256,postcleanupSha256,policySha256,realtimeSha256,source=BASE_SOURCE,target}={}){
+export async function loadProtectedAuthorization({file,expectedSha256,source,target,currentCheckoutCommit}={}){
+  if(typeof file!=='string'||!file.startsWith('/')||file.includes(`${sep}.git${sep}`)||!assertHex(expectedSha256))fail('AUTHORIZATION_FILE_REQUIRED');
+  const requested=resolve(file);const stat=await lstat(requested).catch(()=>fail('AUTHORIZATION_FILE_MISSING'));
+  if(stat.isSymbolicLink()||!stat.isFile()||(stat.mode&0o077)!==0)fail('AUTHORIZATION_FILE_UNTRUSTED');
+  if(process.getuid&&stat.uid!==process.getuid())fail('AUTHORIZATION_FILE_OWNER');
+  const actual=await realpath(requested).catch(()=>fail('AUTHORIZATION_FILE_MISSING'));
+  if(actual===root||actual.startsWith(`${root}${sep}`))fail('AUTHORIZATION_FILE_MUST_BE_EXTERNAL');
+  const bytes=await readFile(actual);if(sha256(bytes.toString('utf8'))!==expectedSha256)fail('AUTHORIZATION_FILE_HASH_MISMATCH');
+  let authorization;try{authorization=JSON.parse(bytes.toString('utf8'));}catch{fail('AUTHORIZATION_RECORD_INVALID');}
+  if(!authorization||!['wms-portable-qualification-authorization/v1','wms-single-owner-authorization/v1'].includes(authorization.format)||authorization.status!=='ACTIVE'||authorization.source!==source||authorization.checkoutCommit!==currentCheckoutCommit)fail('AUTHORIZATION_BINDING_REQUIRED');
+  if(JSON.stringify(authorization.target)!==JSON.stringify(target)||authorization.exclusive!==true||!Array.isArray(authorization.scope)||authorization.scope.length===0)fail('AUTHORIZATION_BINDING_REQUIRED');
+  if(!Number.isFinite(Date.parse(authorization.validUntil))||Date.parse(authorization.validUntil)<=Date.now())fail('AUTHORIZATION_EXPIRED');
+  return Object.freeze({...authorization,[loadedAuthorization]:true,loadedFromProtectedFile:true,recordPath:actual,recordSha256:expectedSha256});
+}
+
+export function makeGuardBinding({preflightSha256,postcleanupSha256,policySha256,realtimeSha256,checkHashes,source=BASE_SOURCE,target}={}){
   for(const value of [preflightSha256,postcleanupSha256,policySha256,realtimeSha256])if(!assertHex(value))fail('GUARD_HASH_REQUIRED');
+  if(!checkHashes||JSON.stringify(Object.keys(checkHashes).sort())!==JSON.stringify([...GUARD_CHECK_NAMES].sort())||Object.values(checkHashes).some(value=>!assertHex(value)))fail('GUARD_CHECK_MAPPING_REQUIRED');
+  if(checkHashes.bootstrap!==preflightSha256||checkHashes.postcleanup!==postcleanupSha256||checkHashes['010']!==policySha256||checkHashes['020']!==realtimeSha256)fail('GUARD_CHECK_MAPPING_REQUIRED');
   if(source!==BASE_SOURCE)fail('GUARD_SOURCE_MISMATCH');
   return {
     format:'wms-protected-target-guard-binding/v1',
@@ -131,6 +164,7 @@ export function makeGuardBinding({preflightSha256,postcleanupSha256,policySha256
     containsProviderDefinitions:false,
     containsRawCatalogSnapshots:false,
     guards:{preflightSha256,postcleanupSha256,policySha256,realtimeSha256},
+    checkHashes:{...checkHashes},
     requiredAt:['bootstrap-policy','before-010','before-020','before-030','before-040','postcleanup','independent-final-observation'],
     failClosedOn:['missing guard','hash mismatch','target mismatch','source mismatch','expired authorization','unknown commit outcome'],
   };
@@ -170,16 +204,25 @@ export function makeTransformationManifest({source=BASE_SOURCE,payloads,transfor
   };
 }
 
-export function validateReleasePackage({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,now=new Date()}={}){
+export function validateReleasePackage({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,currentCheckoutCommit,now=new Date(),requireProtectedAuthorization=false}={}){
   if(!manifest||manifest.format!==RELEASE_FORMAT||manifest.status!=='INACTIVE_CANDIDATE')fail('PACKAGE_NOT_INACTIVE_CANDIDATE');
   if(manifest.source!==source||source!==BASE_SOURCE)fail('PACKAGE_SOURCE_MISMATCH');
   if(manifest.activeMigrationPath||manifest.releaseAuthorized)fail('PACKAGE_ACTIVE_OR_AUTHORIZED');
   if(!payloads||!guardBinding||JSON.stringify(manifest.protectedGuardBinding)!==JSON.stringify(guardBinding))fail('PACKAGE_GUARD_MISMATCH');
+  if(manifest.previousSource===source||manifest.previousSource===undefined)fail('PREVIOUS_SOURCE_BINDING_REQUIRED');
+  if(!currentCheckoutCommit||!/^[a-f0-9]{40}$/u.test(currentCheckoutCommit))fail('CURRENT_CHECKOUT_REQUIRED');
   validatePayloadBytes(payloads);
-  for(const phase of phaseKeys)if(manifest.payloadSha256?.[phase]!==sha256(payloads[phase]))fail(`PACKAGE_PAYLOAD_HASH_${phase}`);
-  if(!target?.projectRef||target.tlsPolicy!=='verify-full'||target.transport!=='direct')fail('TARGET_BINDING_REQUIRED');
+  for(const phase of phaseKeys){
+    if(manifest.payloadSha256?.[phase]!==sha256(payloads[phase]))fail(`PACKAGE_PAYLOAD_HASH_${phase}`);
+    if(manifest.phases?.[phase]?.payloadSha256!==sha256(payloads[phase])||manifest.phases?.[phase]?.sourceSha256!==BASELINE_HASHES[phase]||manifest.phases?.[phase]?.originalProtectedE6Sha256!==PROTECTED_PHASE_HASHES[phase])fail(`PACKAGE_PHASE_BINDING_${phase}`);
+  }
+  const localTarget=target?.tlsPolicy==='fixture-no-tls'&&typeof target.projectRef==='string'&&target.projectRef.startsWith('local-');
+  if(!target?.projectRef||target.transport!=='direct'||(target.tlsPolicy!=='verify-full'&&!localTarget))fail('TARGET_BINDING_REQUIRED');
+  if(localTarget&&(!authorization||authorization.kind!=='fixture-only'))fail('FIXTURE_AUTHORIZATION_REQUIRED');
   if(!guardBinding.targetBinding||guardBinding.targetBinding.projectRef!==target.projectRef||guardBinding.targetBinding.transport!==target.transport||guardBinding.targetBinding.tlsPolicy!==target.tlsPolicy)fail('GUARD_TARGET_MISMATCH');
-  if(!authorization||authorization.kind!=='fixture-only'||authorization.source!==source||authorization.exclusive!==true||authorization.validUntil===undefined||!Array.isArray(authorization.scope)||!authorization.scope.includes('PORTABLE_FOUNDATION_QUALIFICATION'))fail('AUTHORIZATION_BINDING_REQUIRED');
+  if(!authorization||authorization.source!==source||authorization.checkoutCommit!==currentCheckoutCommit||authorization.exclusive!==true||authorization.validUntil===undefined||!Array.isArray(authorization.scope)||!authorization.scope.includes('PORTABLE_FOUNDATION_QUALIFICATION'))fail('AUTHORIZATION_BINDING_REQUIRED');
+  if(requireProtectedAuthorization&&authorization[loadedAuthorization]!==true)fail('PROTECTED_AUTHORIZATION_REQUIRED');
+  if(authorization.target&&JSON.stringify(authorization.target)!==JSON.stringify(target))fail('AUTHORIZATION_TARGET_MISMATCH');
   const validUntil=Date.parse(authorization.validUntil);
   if(!Number.isFinite(validUntil)||validUntil<=now.getTime())fail('AUTHORIZATION_EXPIRED');
   if(authorization.advisoryOnly===true)fail('ADVISORY_AUTHORIZATION_NOT_SUFFICIENT');
@@ -231,15 +274,20 @@ async function transactionStep(client,step,payload,context){
   }
 }
 
-export function assertExecutionState({state='A'}={}){
+export function assertExecutionState({state}={}){
+ if(!state)fail('STATE_CLASSIFICATION_REQUIRED');
  if(!['A','B'].includes(state))fail(state==='C'?'STATE_C_RECONCILIATION_ONLY':'STATE_D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED');
  return state;
 }
 
-async function executePortableReleaseCore({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,client,durable,state='A',now=new Date(),operationId=`portable-${Date.now()}`}={}){
-  assertExecutionState({state});
-  validateReleasePackage({manifest,payloads,guardBinding,source,target,authorization,now});
+async function executePortableReleaseCore({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,client,durable,state,currentCheckoutCommit,requireProtectedAuthorization=false,now=new Date(),operationId=`portable-${Date.now()}`}={}){
+  validateReleasePackage({manifest,payloads,guardBinding,source,target,authorization,currentCheckoutCommit,now,requireProtectedAuthorization});
   if(!client||!durable)fail('EXECUTOR_DEPENDENCIES_REQUIRED');
+  if(typeof client.preflight!=='function'||typeof client.inspectState!=='function')fail('PROTECTED_STATE_ADAPTER_REQUIRED');
+  await client.preflight({source,target,authorization,currentCheckoutCommit});
+  const detected=await client.inspectState({candidateIds:manifest.candidateIds,source,target});
+  const effectiveState=detected?.state??state;assertExecutionState({state:effectiveState});
+  if(state!==undefined&&state!==effectiveState)fail('STATE_CLASSIFICATION_MISMATCH');
   const context={source,target,authorization,operationId,executor:RELEASE_FORMAT};
   const intent={format:'wms-portable-operation-intent/v1',operationId,status:'STARTED',source,target,authorizationReference:authorization.reference??null,createdAt:timestamp(),executorRequired:true};
   await durableRecord(durable,intent);
@@ -264,7 +312,7 @@ async function executePortableReleaseCore({manifest,payloads,guardBinding,source
       completed.push(record);previousRecordSha256=recordDigest(record);
       await durableRecord(durable,record);
     }
-    const receipt={format:'wms-portable-operation-receipt/v1',operationId,status:'QUALIFIED_LOCAL_ONLY',source,target,completedPhases:completed,releaseAuthorized:false,hostedMutation:false,createdAt:timestamp()};
+    const receipt={format:'wms-portable-operation-receipt/v1',operationId,status:requireProtectedAuthorization?'EXECUTED_INACTIVE_PROTECTED_PATH':'QUALIFIED_LOCAL_ONLY',state:effectiveState,source,target,completedPhases:completed,releaseAuthorized:false,hostedMutation:false,createdAt:timestamp()};
     await durableRecord(durable,receipt);
     return receipt;
   }catch(error){
@@ -281,12 +329,23 @@ async function executePortableReleaseCore({manifest,payloads,guardBinding,source
 
 export async function executePortableRelease(args={}){
   if(args.client?.kind!=='protected-pg-adapter')fail('PROTECTED_ADAPTER_REQUIRED');
-  return executePortableReleaseCore(args);
+  return executePortableReleaseCore({...args,requireProtectedAuthorization:true});
+}
+
+// Disposable PG17 A/B qualification only. This adapter is explicitly not a
+// release path and rejects real target transport by construction.
+export async function executePortableQualification(args={}){
+  if(args.client?.kind!=='protected-pg-qualification-adapter')fail('QUALIFICATION_ADAPTER_REQUIRED');
+  return executePortableReleaseCore({...args,requireProtectedAuthorization:true});
 }
 
 // Unit tests may exercise the ledger state machine with an in-memory adapter,
 // but that adapter is never accepted by the production entry point.
-export async function executePortableReleaseForTests(args={}){return executePortableReleaseCore(args);}
+export async function executePortableReleaseForTests(args={}){
+ const client=args.client;
+ const testClient=client?.preflight&&client?.inspectState?client:{...client,preflight:async()=>{},inspectState:async()=>({state:args.state??'A'})};
+ return executePortableReleaseCore({...args,client:testClient,state:args.state??'A',currentCheckoutCommit:args.currentCheckoutCommit??'c'.repeat(40),requireProtectedAuthorization:false});
+}
 
 export function rejectOrdinaryRunnerInvocation({command,mode}={}){
   if(mode!=='mandatory-executor'||typeof command!=='string'||/\b(?:supabase\s+db\s+push|supabase\s+migration\s+(?:up|repair)|\bpsql\b|\bpg_restore\b)/i.test(command))fail('MANDATORY_EXECUTOR_REQUIRED','portable candidate requires the reviewed lifecycle executor');
