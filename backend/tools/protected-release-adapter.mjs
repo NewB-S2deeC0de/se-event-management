@@ -28,7 +28,7 @@ async function assertTrustedPath(path,{directory=false}={}){
  while(cursor&&cursor!==sep){
   const stat=await lstat(cursor).catch(()=>fail('GUARD_PATH_MISSING'));
   if(stat.isSymbolicLink())fail('GUARD_PATH_SYMLINK');
-  const trustedRunnerParent=runnerTemp&&stat.isDirectory()&&(cursor===runnerTemp||cursor.startsWith(`${runnerTemp}${sep}`));
+  const trustedRunnerParent=runnerTemp&&stat.isDirectory()&&(cursor===runnerTemp||cursor.startsWith(`${runnerTemp}${sep}`)||runnerTemp.startsWith(`${cursor}${sep}`));
   if(process.getuid&&stat.uid!==process.getuid()&&!trustedRunnerParent&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0&&(stat.mode&0o002)!==0))fail('GUARD_OWNER_MISMATCH');
   if((stat.mode&0o022)!==0&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0))fail('GUARD_WRITABLE_BY_OTHER');
   const parent=resolve(cursor,'..');if(parent===cursor)break;cursor=parent;
