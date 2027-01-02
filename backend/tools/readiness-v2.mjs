@@ -5,7 +5,7 @@ import {lstat,readFile,realpath} from 'node:fs/promises';
 import {resolve,dirname,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {REQUIRED_EVIDENCE,REQUIRED_ROUTINES} from './readiness.mjs';
-import {BASELINE_HASHES} from './portable-foundation-release.mjs';
+import {BASE_SOURCE,BASELINE_HASHES} from './portable-foundation-release.mjs';
 import {reviewedTestTarget,matchesReviewedTarget} from '../test/support/targets.mjs';
 
 export const READINESS_V2_FORMAT='wms-readiness/v2';
@@ -100,10 +100,10 @@ function validateInventory(inventory,env){
 }
 
 async function validateSourceBinding(base,binding,{expectedCommit,target}={}){
- if(!binding||binding.currentCommit!==expectedCommit||binding.relation!=='EXACT_CURRENT_SOURCE'||!checkHex(binding.candidatePackageSha256)||!binding.candidatePackagePath||!binding.phaseSourceHashes)fail('SOURCE_BINDING_REQUIRED');
+ if(!binding||binding.currentCommit!==expectedCommit||binding.historicalSource!==BASE_SOURCE||binding.relation!=='EXACT_CURRENT_SOURCE'||!checkHex(binding.candidatePackageSha256)||!binding.candidatePackagePath||!binding.phaseSourceHashes)fail('SOURCE_BINDING_REQUIRED');
  const packagePath=trustedRelative(base,binding.candidatePackagePath);const {actual:packageActual,bytes:packageBytes}=await trustedFile(packagePath,'PACKAGE_ARTIFACT_MISSING');if(!packageActual.startsWith(`${base}${sep}`))fail('PACKAGE_ARTIFACT_PATH_INVALID');
  if(sha(packageBytes)!==binding.candidatePackageSha256)fail('PACKAGE_ARTIFACT_DRIFT');let pkg;try{pkg=JSON.parse(packageBytes.toString('utf8'));}catch{fail('PACKAGE_ARTIFACT_INVALID');}
- if(pkg.format!=='wms-portable-foundation-release/v1'||pkg.status!=='INACTIVE_CANDIDATE'||pkg.source!==expectedCommit||pkg.activeMigrationPath===true||pkg.releaseAuthorized===true)fail('PACKAGE_ARTIFACT_BINDING');
+ if(pkg.format!=='wms-portable-foundation-release/v1'||pkg.status!=='INACTIVE_CANDIDATE'||pkg.source!==BASE_SOURCE||pkg.promotionSource!==expectedCommit||pkg.activeMigrationPath===true||pkg.releaseAuthorized===true)fail('PACKAGE_ARTIFACT_BINDING');
  for(const phase of ['010','020','030','040']){if(!checkHex(binding.phaseSourceHashes[phase])||!binding.phaseSourcePaths?.[phase]||pkg.phases?.[phase]?.sourceSha256!==BASELINE_HASHES[phase]||binding.phaseSourceHashes[phase]!==BASELINE_HASHES[phase])fail('PHASE_SOURCE_BINDING_REQUIRED');const phasePath=trustedRelative(base,binding.phaseSourcePaths[phase]);const {actual:phaseActual,bytes:phaseBytes}=await trustedFile(phasePath,'PHASE_ARTIFACT_MISSING');if(!phaseActual.startsWith(`${base}${sep}`)||sha(phaseBytes)!==binding.phaseSourceHashes[phase])fail('PHASE_ARTIFACT_DRIFT');}
  if(binding.target&&!matchesReviewedTarget(binding.target,target))fail('SOURCE_TARGET_MISMATCH');
 }
@@ -113,7 +113,7 @@ export async function inspectReadinessV2({file,expectedCommit,env=process.env}={
  let base,evidence;try{const evidencePath=resolve(file);const evidenceFile=await trustedFile(evidencePath,'EVIDENCE_INVALID');base=await realpath(dirname(evidencePath));evidence=JSON.parse(evidenceFile.bytes.toString('utf8'));}catch(error){if(error?.code&&error.code!=='EVIDENCE_INVALID')throw error;fail('EVIDENCE_INVALID');}
  if(evidence.format!==READINESS_V2_FORMAT||evidence.version!==2||evidence.environment!=='isolated-test'||evidence.commit!==expectedCommit)fail('APPROVAL_OR_REVISION_MISMATCH');
  if(evidence.runtimeRole!=='wms_app_runtime'||!Array.isArray(evidence.routines)||evidence.routines.length!==REQUIRED_ROUTINES.length||REQUIRED_ROUTINES.some(x=>!evidence.routines.includes(x)))fail('FROZEN_ROUTINE_INVENTORY_REQUIRED');
- if(!evidence.target||evidence.target.transport!=='direct'||evidence.target.tlsPolicy!=='verify-full')fail('TARGET_CONFIGURATION_REQUIRED');
+ if(!evidence.target||!['direct','session-pooler'].includes(evidence.target.transport)||evidence.target.tlsPolicy!=='verify-full')fail('TARGET_CONFIGURATION_REQUIRED');
  if(!env.WMS_TEST_RUNTIME_DB_URL||!env.WMS_TEST_PROJECT_REF||!env.WMS_TEST_SUPABASE_URL||!env.WMS_TEST_BANNER_BUCKET)fail('TARGET_CONFIGURATION_REQUIRED');
  const target=reviewedTestTarget({project:env.WMS_TEST_PROJECT_REF,databaseUrl:env.WMS_TEST_RUNTIME_DB_URL,authUrl:env.WMS_TEST_SUPABASE_URL});if(!matchesReviewedTarget(evidence.target,target))fail('EVIDENCE_TARGET_MISMATCH');
  if(!evidence.provenancePolicy||evidence.provenancePolicy.automaticInheritance===true||evidence.provenancePolicy.effectRelationRequired!==true||evidence.provenancePolicy.hostedCannotBeSatisfiedByLocal!==true||evidence.provenancePolicy.fixedCriteria!==true||evidence.provenancePolicy.artifactContentRequired!==true)fail('PROVENANCE_POLICY_REQUIRED');

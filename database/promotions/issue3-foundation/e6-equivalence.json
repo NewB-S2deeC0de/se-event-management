@@ -1,15 +1,16 @@
 {
   "format": "wms-e6-equivalence/v2",
-  "status": "BLOCKED_PROTECTED_BYTES_MISSING",
+  "status": "EFFECT_EQUIVALENCE_REVIEW_REQUIRED",
   "source": "f9703b251b4a8db8ac46be99207cd1043061f56b",
-  "protectedBytesAvailable": false,
+  "protectedBytesAvailable": true,
   "protectedReceipt": {
     "materializationReceiptSha256": "795a137fd6592c2a3eba2b3fad59622aa77f87ccd76dea3a10025f5ceb8217b4",
     "phaseRawSha256": {
       "010": "2a6a10bc18596db177ebb409d05621fd415dfeab0dd671767937def0423f4886",
       "020": "a92e91fcf746c28681ae9b6300685c3e2abe8083a93789b50e992d79e7f0e21d",
       "030": "7b8fb9daf048d94af08cf8421077a761ec1b287b5ed9b7c1d91a2d27c7c6f9de",
-      "040": "5af9fb358ecb5d5caa98418dae18d499a25a07b01328c56304868061d84ad32f"
+      "040": "5af9fb358ecb5d5caa98418dae18d499a25a07b01328c56304868061d84ad32f",
+      "postcleanup": "c74d8b4326d18dec68bcf9dcab40670a285b92ca8a442fc1dd50198601f11590"
     }
   },
   "candidatePayloadSha256": {
@@ -18,47 +19,21 @@
     "030": "8f2005800821e6604caaf2f7f9d697dc98d0040cd4e6f6e682ab8ee44e7793f4",
     "040": "8070c2e325debb0b27c6d3cdb1e6b8e2e78c334feb9af2cae166ed58c4c4d131"
   },
-  "candidateStatementGroups": {
-    "010": {
-      "coverage": {"requiredGroupCount": 4, "matchedGroupCount": 4, "complete": true},
-      "groups": {
-        "role-bootstrap": "6332db8de3baaaafca6132918abd6a15ab04b1f89740ffbf595c28379e605ee6",
-        "h04b-membership": "cb0fa2023f62ff7025dd12722c2e3c002b1ff7f829071c9d3e0cf17eba5c0592",
-        "effective-deny": "ebb094140765f269b2d168671bddc33c6081133d6ab8989731add642daa34a22",
-        "rls-access": "2351242c41a6dd9dfe434e057fb668fdb9fb048994fd312a65326262e3a34304"
-      }
-    },
-    "020": {
-      "coverage": {"requiredGroupCount": 3, "matchedGroupCount": 3, "complete": true},
-      "groups": {
-        "helper-definitions": "015592a7f37c834a88e403a1236197bc0e4c0cd29f2fa0ae1bcd21fa9fb6d4c4",
-        "helper-acl": "fdb5aad53f568162c54b14b937187b8c01e5b485f97af5d02ce6e32417e6d6f9",
-        "helper-search-path": "d0c30f05f9fe88ae31ecbbebe986ba4d9379ff1b66a560f7a8605fb92369420a"
-      }
-    },
-    "030": {
-      "coverage": {"requiredGroupCount": 3, "matchedGroupCount": 3, "complete": true},
-      "groups": {
-        "provisioning-trigger": "dc91c18237775cddf39a290ee1667d98e0631dd773571dccd8c1cb870ebc89",
-        "new-only-provisioning": "c896ec6156fde5429f7a05d6ef0a43f2888872a77520f13918f12cc203a081e3",
-        "provisioning-acl": "623f8be89033216a5be8055c898b2acaee117a5eec0e674189fbf37949a9247d"
-      }
-    },
-    "040": {
-      "coverage": {"requiredGroupCount": 3, "matchedGroupCount": 3, "complete": true},
-      "groups": {
-        "issue3-routines": "e8379b38b4e9f0864f4b78d35d9802c94d53c24591026e89ead9d3b9c45546a8",
-        "issue3-security": "2e195145dcdae25022e15283b9bcaba196306d815d486f85f39dc4b8d742f92e",
-        "issue3-acl": "5a22541a43457d3e5b7b11360147db0c8e1e2a7974de149ee1bd114658d68318"
-      }
-    }
+  "statementMapping": {
+    "format": "wms-e6-statement-group-mapping/v1",
+    "status": "EFFECT_EQUIVALENCE_REVIEW_REQUIRED",
+    "path": "/tmp/issue3-e6-statement-map-r10f/statement-group-mapping.json",
+    "sha256": "2a882f1a7ecd3c86ef44c96a17cdf140380cc433602be7840f8068dbdfbefd52",
+    "completeStatementCoverage": true,
+    "byteEqualityNotSemantic": true
   },
-  "blockingInvariant": "Exact protected E6 phase bytes are required before statement/effect equivalence can be asserted.",
-  "errorCode": "E6_PROTECTED_PHASE_BYTES_MISSING",
+  "blockingInvariant": "All protected statements are byte-inventoried, but transformed groups and external guard checkpoint effects still require independent semantic approval.",
+  "errorCode": "E6_EFFECT_EQUIVALENCE_REVIEW_REQUIRED",
   "unresolved": [
-    "The protected receipt supplies phase hashes but the corresponding raw phase files are not available in the protected external directory inspected by this offline run.",
-    "No candidate payload, group hash, fixture result or current-source transformation is treated as a protected E6 byte/effect equivalence decision.",
-    "A release reviewer must provide the exact protected phase bytes and approve the effect relation against the original target catalog and receipt.",
+    "The recovered protected phase bytes match the recorded phase hashes and are retained outside Git.",
+    "The complete statement inventory accounts for every original/current statement, but transformed groups remain review-required and are not semantic PASS results.",
+    "The external guard package is loader-compatible and unapproved; it carries no historical authorization or release trust.",
+    "A release reviewer must approve the effect relation against the original target catalog, receipt and current promotion source.",
     "This record does not authorize migration repair, Hosted execution, release, or activation."
   ]
 }

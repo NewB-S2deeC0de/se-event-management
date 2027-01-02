@@ -52,6 +52,7 @@ export const CANDIDATE_IDS=Object.freeze([
   '20270101151855_issue3_routines_candidate',
 ]);
 const assertHex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+const assertCommit=value=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value);
 export const sha256=value=>createHash('sha256').update(value,'utf8').digest('hex');
 const fail=(code,message=code)=>{throw Object.assign(new Error(message),{code})};
 
@@ -76,8 +77,27 @@ function phaseBody(source,phase){
   const ending=/(?:\r?\n)COMMIT;\s*$/.exec(source);
   if(!ending)fail('TRANSACTION_END_ANCHOR',phase);
   const body=source.slice(start[0].length,ending.index);
-  if(/^\s*BEGIN;\s*$/m.test(body)||/^\s*COMMIT;\s*$/m.test(body))fail('PAYLOAD_TRANSACTION_ESCAPE',phase);
+  assertNoTopLevelTransactionEscape(body,phase);
   return {body,removed:[{kind:'executor_transaction_start',text:start[0]},{kind:'executor_transaction_end',text:source.slice(ending.index)}]};
+}
+
+// Transaction keywords inside a dollar-quoted function/DO body are payload
+// text, not executor transaction escapes. Inspect top-level lines instead of
+// using a regex over the whole payload, while still rejecting every payload-
+// owned transaction boundary.
+function assertNoTopLevelTransactionEscape(sql,phase='payload'){
+  let dollar=null;
+  for(const line of String(sql).split(/(?<=\n)/u)){
+    const trimmed=line.trim();
+    if(dollar===null){
+      const opener=trimmed.match(/^\$[A-Za-z_][A-Za-z0-9_]*\$/u)||trimmed.match(/^\$\$/u);
+      if(opener&&trimmed.startsWith(opener[0])){dollar=opener[0];continue;}
+      if(/^(?:BEGIN|COMMIT|ROLLBACK)\s*;$/iu.test(trimmed)||/^START\s+TRANSACTION\s*;$/iu.test(trimmed))fail('PAYLOAD_TRANSACTION_ESCAPE',phase);
+    }else if(line.includes(dollar)){
+      dollar=null;
+    }
+  }
+  return true;
 }
 
 export function assertPortableLeakageFree(payloads){
@@ -129,13 +149,14 @@ export function renderPortablePayloads(sources){
 function validatePayloadBytes(payloads){
   if(!payloads||Object.keys(payloads).sort().join('|')!==phaseKeys.join('|'))fail('PAYLOAD_SET');
   for(const phase of phaseKeys){
-    if(typeof payloads[phase]!=='string'||/^\s*BEGIN;\s*$/m.test(payloads[phase])||/^\s*COMMIT;\s*$/m.test(payloads[phase]))fail(`PAYLOAD_TRANSACTION_ESCAPE_${phase}`);
+    if(typeof payloads[phase]!=='string')fail(`PAYLOAD_TRANSACTION_ESCAPE_${phase}`);
+    assertNoTopLevelTransactionEscape(payloads[phase],phase);
   }
   assertPortableLeakageFree(payloads);
   return true;
 }
 
-export async function loadProtectedAuthorization({file,expectedSha256,source,target,currentCheckoutCommit}={}){
+export async function loadProtectedAuthorization({file,expectedSha256,source,historicalSource=BASE_SOURCE,target,currentCheckoutCommit}={}){
   if(typeof file!=='string'||!file.startsWith('/')||file.includes(`${sep}.git${sep}`)||!assertHex(expectedSha256))fail('AUTHORIZATION_FILE_REQUIRED');
   const requested=resolve(file);const stat=await lstat(requested).catch(()=>fail('AUTHORIZATION_FILE_MISSING'));
   if(stat.isSymbolicLink()||!stat.isFile()||(stat.mode&0o077)!==0)fail('AUTHORIZATION_FILE_UNTRUSTED');
@@ -144,21 +165,21 @@ export async function loadProtectedAuthorization({file,expectedSha256,source,tar
   if(actual===root||actual.startsWith(`${root}${sep}`))fail('AUTHORIZATION_FILE_MUST_BE_EXTERNAL');
   const bytes=await readFile(actual);if(sha256(bytes.toString('utf8'))!==expectedSha256)fail('AUTHORIZATION_FILE_HASH_MISMATCH');
   let authorization;try{authorization=JSON.parse(bytes.toString('utf8'));}catch{fail('AUTHORIZATION_RECORD_INVALID');}
-  if(!authorization||!['wms-portable-qualification-authorization/v1','wms-single-owner-authorization/v1'].includes(authorization.format)||authorization.status!=='ACTIVE'||authorization.source!==source||authorization.checkoutCommit!==currentCheckoutCommit)fail('AUTHORIZATION_BINDING_REQUIRED');
+  if(!authorization||!['wms-portable-qualification-authorization/v1','wms-single-owner-authorization/v1'].includes(authorization.format)||authorization.status!=='ACTIVE'||authorization.source!==currentCheckoutCommit||authorization.historicalSource!==historicalSource||authorization.checkoutCommit!==currentCheckoutCommit)fail('AUTHORIZATION_BINDING_REQUIRED');
   if(JSON.stringify(authorization.target)!==JSON.stringify(target)||authorization.exclusive!==true||!Array.isArray(authorization.scope)||authorization.scope.length===0)fail('AUTHORIZATION_BINDING_REQUIRED');
   if(!Number.isFinite(Date.parse(authorization.validUntil))||Date.parse(authorization.validUntil)<=Date.now())fail('AUTHORIZATION_EXPIRED');
   return Object.freeze({...authorization,[loadedAuthorization]:true,loadedFromProtectedFile:true,recordPath:actual,recordSha256:expectedSha256});
 }
 
-export function makeGuardBinding({preflightSha256,postcleanupSha256,policySha256,realtimeSha256,checkHashes,source=BASE_SOURCE,target}={}){
+export function makeGuardBinding({preflightSha256,postcleanupSha256,policySha256,realtimeSha256,checkHashes,source=BASE_SOURCE,promotionSource=source,target}={}){
   for(const value of [preflightSha256,postcleanupSha256,policySha256,realtimeSha256])if(!assertHex(value))fail('GUARD_HASH_REQUIRED');
   if(!checkHashes||JSON.stringify(Object.keys(checkHashes).sort())!==JSON.stringify([...GUARD_CHECK_NAMES].sort())||Object.values(checkHashes).some(value=>!assertHex(value)))fail('GUARD_CHECK_MAPPING_REQUIRED');
   if(checkHashes.bootstrap!==preflightSha256||checkHashes.postcleanup!==postcleanupSha256||checkHashes['010']!==policySha256||checkHashes['020']!==realtimeSha256)fail('GUARD_CHECK_MAPPING_REQUIRED');
-  if(source!==BASE_SOURCE)fail('GUARD_SOURCE_MISMATCH');
+  if(!assertCommit(source)||!assertCommit(promotionSource))fail('GUARD_SOURCE_REQUIRED');
   return {
     format:'wms-protected-target-guard-binding/v1',
-    source,
-    targetBinding:target?{projectRef:target.projectRef,transport:target.transport,tlsPolicy:target.tlsPolicy}:null,
+    source,historicalSource:source,promotionSource,
+    targetBinding:target?{projectRef:target.projectRef,transport:target.transport,tlsPolicy:target.tlsPolicy,database:target.database,databaseHost:target.databaseHost,databasePort:target.databasePort}:null,
     storage:'protected-external-only',
     rawBytesCommitted:false,
     containsProviderDefinitions:false,
@@ -179,6 +200,7 @@ export function makeTransformationManifest({source=BASE_SOURCE,payloads,transfor
     format:RELEASE_FORMAT,
     status:'INACTIVE_CANDIDATE',
     source,
+    promotionSource:null,
     previousSource:PR34_SOURCE,
     candidateIds,
     generatedAt,
@@ -211,16 +233,19 @@ export function validateReleasePackage({manifest,payloads,guardBinding,source=BA
   if(!payloads||!guardBinding||JSON.stringify(manifest.protectedGuardBinding)!==JSON.stringify(guardBinding))fail('PACKAGE_GUARD_MISMATCH');
   if(manifest.previousSource===source||manifest.previousSource===undefined)fail('PREVIOUS_SOURCE_BINDING_REQUIRED');
   if(!currentCheckoutCommit||!/^[a-f0-9]{40}$/u.test(currentCheckoutCommit))fail('CURRENT_CHECKOUT_REQUIRED');
+  if(manifest.promotionSource!==currentCheckoutCommit)fail('PROMOTION_SOURCE_BINDING_REQUIRED');
   validatePayloadBytes(payloads);
   for(const phase of phaseKeys){
     if(manifest.payloadSha256?.[phase]!==sha256(payloads[phase]))fail(`PACKAGE_PAYLOAD_HASH_${phase}`);
     if(manifest.phases?.[phase]?.payloadSha256!==sha256(payloads[phase])||manifest.phases?.[phase]?.sourceSha256!==BASELINE_HASHES[phase]||manifest.phases?.[phase]?.originalProtectedE6Sha256!==PROTECTED_PHASE_HASHES[phase])fail(`PACKAGE_PHASE_BINDING_${phase}`);
   }
   const localTarget=target?.tlsPolicy==='fixture-no-tls'&&typeof target.projectRef==='string'&&target.projectRef.startsWith('local-');
-  if(!target?.projectRef||target.transport!=='direct'||(target.tlsPolicy!=='verify-full'&&!localTarget))fail('TARGET_BINDING_REQUIRED');
+  const reviewedRemoteTarget=target?.transport==='session-pooler'&&target.tlsPolicy==='verify-full'&&target.database==='postgres'&&target.databaseHost&&String(target.databasePort)==='5432';
+  if(!target?.projectRef||(!localTarget&&!reviewedRemoteTarget))fail('TARGET_BINDING_REQUIRED');
   if(localTarget&&(!authorization||authorization.kind!=='fixture-only'))fail('FIXTURE_AUTHORIZATION_REQUIRED');
-  if(!guardBinding.targetBinding||guardBinding.targetBinding.projectRef!==target.projectRef||guardBinding.targetBinding.transport!==target.transport||guardBinding.targetBinding.tlsPolicy!==target.tlsPolicy)fail('GUARD_TARGET_MISMATCH');
-  if(!authorization||authorization.source!==source||authorization.checkoutCommit!==currentCheckoutCommit||authorization.exclusive!==true||authorization.validUntil===undefined||!Array.isArray(authorization.scope)||!authorization.scope.includes('PORTABLE_FOUNDATION_QUALIFICATION'))fail('AUTHORIZATION_BINDING_REQUIRED');
+  if(!guardBinding.targetBinding||['projectRef','transport','tlsPolicy','database','databaseHost','databasePort'].some(key=>(guardBinding.targetBinding[key]??null)!==(target[key]??null)))fail('GUARD_TARGET_MISMATCH');
+  if(guardBinding.historicalSource!==source||guardBinding.promotionSource!==currentCheckoutCommit)fail('GUARD_SOURCE_MISMATCH');
+  if(!authorization||authorization.source!==currentCheckoutCommit||authorization.historicalSource!==source||authorization.checkoutCommit!==currentCheckoutCommit||authorization.exclusive!==true||authorization.validUntil===undefined||!Array.isArray(authorization.scope)||!authorization.scope.includes('PORTABLE_FOUNDATION_QUALIFICATION'))fail('AUTHORIZATION_BINDING_REQUIRED');
   if(requireProtectedAuthorization&&authorization[loadedAuthorization]!==true)fail('PROTECTED_AUTHORIZATION_REQUIRED');
   if(authorization.target&&JSON.stringify(authorization.target)!==JSON.stringify(target))fail('AUTHORIZATION_TARGET_MISMATCH');
   const validUntil=Date.parse(authorization.validUntil);

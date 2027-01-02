@@ -105,7 +105,7 @@ async function runCanonicalBackfillQualification(client,output){
   }
 }
 
-async function writeGuardPackage(output,target,source,state){
+async function writeGuardPackage(output,target,source,promotionSource,state){
   const guardDir=join(output,'protected-guards');await mkdir(guardDir,{recursive:true,mode:0o700});
   const checksSql={
     bootstrap:`DO $g$ BEGIN IF current_user<>'postgres' OR current_database()<>'portable' THEN RAISE EXCEPTION 'guard identity'; END IF; END $g$;`,
@@ -120,12 +120,15 @@ async function writeGuardPackage(output,target,source,state){
     postcleanup:`DO $g$ BEGIN IF EXISTS(SELECT FROM pg_catalog.pg_roles r WHERE r.rolname=ANY(ARRAY['wms_read_owner','wms_mutation_owner','wms_provision_owner']) AND pg_catalog.has_schema_privilege(r.oid,'wms','CREATE')) THEN RAISE EXCEPTION 'residual authority'; END IF; END $g$;`,
     final:`DO $g$ BEGIN IF (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN ('wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'))<>4 OR EXISTS(SELECT FROM pg_catalog.pg_namespace WHERE nspname='realtime' AND has_schema_privilege('wms_app_runtime',oid,'USAGE')) THEN RAISE EXCEPTION 'final policy'; END IF; END $g$;`,
   };
-  const checks={};for(const name of GUARD_CHECK_NAMES){const sql=checksSql[name];const path=join(guardDir,`${name}.sql`);await writeFile(path,sql,{mode:0o600,flag:'wx'});checks[name]={path:`${name}.sql`,sha256:sha256(sql)};}
-  const guardBinding=makeGuardBinding({preflightSha256:checks.bootstrap.sha256,postcleanupSha256:checks.postcleanup.sha256,policySha256:checks['010'].sha256,realtimeSha256:checks['020'].sha256,checkHashes:Object.fromEntries(GUARD_CHECK_NAMES.map(name=>[name,checks[name].sha256])),source,target});
-  const guardManifest={format:'wms-protected-guard-package/v1',status:'PROTECTED_EXTERNAL',source,target,guardBinding,checks};
+  const sourcePhase={bootstrap:'010','010':'010','020':'020','030':'030','040':'040','post-010':'010','post-020':'020','post-030':'030','post-040':'040',postcleanup:'postcleanup',final:'postcleanup'};
+  const checkpoint={bootstrap:'bootstrap-policy','010':'before-010','020':'before-020','030':'before-030','040':'before-040','post-010':'after-010','post-020':'after-020','post-030':'after-030','post-040':'after-040',postcleanup:'postcleanup',final:'independent-final-observation'};
+  const checks={};for(const name of GUARD_CHECK_NAMES){const sql=checksSql[name];const path=join(guardDir,`${name}.sql`);await writeFile(path,sql,{mode:0o600,flag:'wx'});checks[name]={checkName:name,sourcePhase:sourcePhase[name],checkpoint:checkpoint[name],path:`${name}.sql`,sha256:sha256(sql)};}
+  const guardBinding=makeGuardBinding({preflightSha256:checks.bootstrap.sha256,postcleanupSha256:checks.postcleanup.sha256,policySha256:checks['010'].sha256,realtimeSha256:checks['020'].sha256,checkHashes:Object.fromEntries(GUARD_CHECK_NAMES.map(name=>[name,checks[name].sha256])),source,promotionSource,target});
+  const checkpoints=Object.fromEntries(GUARD_CHECK_NAMES.map(name=>[name,{checkName:name,sourcePhase:sourcePhase[name],checkpoint:checkpoint[name],hash:checks[name].sha256}]));
+  const guardManifest={format:'wms-protected-guard-package/v1',status:'PROTECTED_EXTERNAL',approvalStatus:'UNAPPROVED',releaseAuthorized:false,source,promotionSource,target,guardBinding,checks,checkpoints};
   const manifestBytes=`${JSON.stringify(guardManifest,null,2)}\n`;await writeFile(join(guardDir,'guard-package.json'),manifestBytes,{mode:0o600,flag:'wx'});
-  await writeFile(join(guardDir,'trust-anchor.json'),`${JSON.stringify({format:'wms-protected-guard-trust/v1',source,target,manifestSha256:sha256(manifestBytes),requiredChecks:[...GUARD_CHECK_NAMES]},null,2)}\n`,{mode:0o600,flag:'wx'});
-  return {guardPackage:await loadProtectedGuardPackage({directory:guardDir,source,target}),guardBinding};
+  await writeFile(join(guardDir,'trust-anchor.json'),`${JSON.stringify({format:'wms-protected-guard-trust/v1',source,promotionSource,approvalStatus:'UNAPPROVED',target,manifestSha256:sha256(manifestBytes),requiredChecks:[...GUARD_CHECK_NAMES]},null,2)}\n`,{mode:0o600,flag:'wx'});
+  return {guardPackage:await loadProtectedGuardPackage({directory:guardDir,source,promotionSource,target}),guardBinding};
 }
 
 async function runState(state,packageData,rootOutput){
@@ -142,13 +145,13 @@ async function runState(state,packageData,rootOutput){
     const output=join(rootOutput,state);await mkdir(output,{recursive:true,mode:0o700});let sequence=0;
     const durable={write:async record=>writeFile(join(output,`${String(sequence++).padStart(2,'0')}-${record.phase??record.status}.json`),`${JSON.stringify(record,null,2)}\n`,{mode:0o600,flag:'wx'})};
     const target={projectRef:`local-${state.toLowerCase()}-fixture`,transport:'direct',tlsPolicy:'fixture-no-tls',database:'portable'};
-    const guardPackageData=await writeGuardPackage(join(rootOutput,state),target,packageData.manifest.source,state);
-    const guard=guardPackageData.guardBinding;
-    const manifest={...packageData.manifest,protectedGuardBinding:guard};
     const currentCheckoutCommit=(await exec('git',['rev-parse','HEAD'])).stdout.trim();
-    const authorizationRecord={format:'wms-portable-qualification-authorization/v1',status:'ACTIVE',kind:'fixture-only',source:packageData.manifest.source,checkoutCommit:currentCheckoutCommit,reference:`LOCAL-${state}-QUALIFICATION`,exclusive:true,advisoryOnly:false,scope:['PORTABLE_FOUNDATION_QUALIFICATION'],target,validUntil:new Date(Date.now()+300000).toISOString()};
+    const guardPackageData=await writeGuardPackage(join(rootOutput,state),target,packageData.manifest.source,currentCheckoutCommit,state);
+    const guard=guardPackageData.guardBinding;
+    const manifest={...packageData.manifest,protectedGuardBinding:guard,promotionSource:currentCheckoutCommit};
+    const authorizationRecord={format:'wms-portable-qualification-authorization/v1',status:'ACTIVE',kind:'fixture-only',source:currentCheckoutCommit,historicalSource:packageData.manifest.source,checkoutCommit:currentCheckoutCommit,reference:`LOCAL-${state}-QUALIFICATION`,exclusive:true,advisoryOnly:false,scope:['PORTABLE_FOUNDATION_QUALIFICATION'],target,validUntil:new Date(Date.now()+300000).toISOString()};
     const authPath=join(output,'authorization.json');const authBytes=`${JSON.stringify(authorizationRecord,null,2)}\n`;await writeFile(authPath,authBytes,{mode:0o600,flag:'wx'});
-    const authorization=await loadProtectedAuthorization({file:authPath,expectedSha256:sha256(authBytes),source:packageData.manifest.source,target,currentCheckoutCommit});
+    const authorization=await loadProtectedAuthorization({file:authPath,expectedSha256:sha256(authBytes),source:currentCheckoutCommit,target,currentCheckoutCommit});
     validateReleasePackage({manifest,payloads:packageData.payloads,guardBinding:guard,target,authorization,currentCheckoutCommit,requireProtectedAuthorization:true});
     const plan={owner:`wms_test_owner_${state.toLowerCase()}`,deployer:`wms_test_deployer_${state.toLowerCase()}`,executorRole:'postgres',candidateIds:packageData.manifest.candidateIds,wmsRoles:['wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'],ownerRoles:['wms_read_owner','wms_mutation_owner','wms_provision_owner'],adminClient:async()=>{const adminClient=new pg.Client({connectionString:`postgresql://supabase_admin@${port}/portable`});await adminClient.connect();return adminClient;},grantorClient:async()=>{const grantor=new pg.Client({connectionString:`postgresql://supabase_admin@${port}/portable`});await grantor.connect();return grantor;}};
     plan.establishH04B=async()=>establishLocalH04BFixture({grantorClient:plan.grantorClient,plan});

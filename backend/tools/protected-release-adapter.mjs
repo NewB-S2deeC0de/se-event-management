@@ -7,6 +7,7 @@ import {lstat,readFile,realpath} from 'node:fs/promises';
 import {resolve,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {cleanupPostconditionsSql} from './materialize-foundation-candidate.mjs';
+import {splitSqlStatements} from './sql-statement-groups.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fail=code=>{throw Object.assign(new Error(code),{code})};
@@ -16,6 +17,7 @@ const requiredChecks=Object.freeze(['bootstrap','010','020','030','040','post-01
 const repoRoot=resolve(fileURLToPath(new URL('../../',import.meta.url)));
 const loadedGuard=Symbol('loaded-protected-guard');
 const assertHex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value);
+const sameTarget=(a,b)=>['projectRef','transport','tlsPolicy','database','databaseHost','databasePort'].every(key=>(a?.[key]??null)===(b?.[key]??null));
 
 async function assertTrustedPath(path,{directory=false}={}){
  const requested=resolve(path);
@@ -38,33 +40,40 @@ async function assertTrustedPath(path,{directory=false}={}){
 
 function assertGuardSql(name,sql){
  if(typeof sql!=='string'||!sql.trim())fail(`GUARD_EMPTY_${name}`);
- // Guard SQL is read-only and must not alter the executor's transaction.
- if(/(?:^|;)\s*(?:BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\s*;/imu.test(sql))fail(`GUARD_TRANSACTION_ESCAPE_${name}`);
- if(/\b(?:CREATE\s+(?:ROLE|SCHEMA|TABLE|FUNCTION|TRIGGER|POLICY)|ALTER\s+(?:ROLE|TABLE|SCHEMA|FUNCTION)|DROP\s+(?:ROLE|TABLE|SCHEMA|FUNCTION)|GRANT\s+|REVOKE\s+|INSERT\s+|UPDATE\s+|DELETE\s+|TRUNCATE\s+|VACUUM\s+|COPY\s+)/iu.test(sql))fail(`GUARD_MUTATION_${name}`);
+ // Check statement heads, not arbitrary words in catalog JSON/string literals.
+ // DO bodies remain read-only only when they contain no dynamic EXECUTE.
+ for(const statement of splitSqlStatements(sql)){
+  const clean=statement.text.replace(/--[^\n]*(?:\n|$)/gu,' ').replace(/\/\*[\s\S]*?\*\//gu,' ').trim();
+  if(/^(?:BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\s*;/iu.test(clean))fail(`GUARD_TRANSACTION_ESCAPE_${name}`);
+  if(/^DO\b/iu.test(clean)){if(/\bEXECUTE\s+(?:format\s*\(\s*)?['"]\s*(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE)\b/iu.test(clean))fail(`GUARD_DYNAMIC_MUTATION_${name}`);continue;}
+  if(/^(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE|VACUUM|COPY)\b/iu.test(clean))fail(`GUARD_MUTATION_${name}`);
+ }
  return sql;
 }
 
-export async function loadProtectedGuardPackage({directory,source,target}={}){
+export async function loadProtectedGuardPackage({directory,source,promotionSource,target}={}){
  if(typeof directory!=='string'||!directory.startsWith('/')||directory.includes(`${sep}.git${sep}`))fail('GUARD_DIRECTORY_REQUIRED');
  const base=await assertTrustedPath(directory,{directory:true});
  const manifestPath=resolve(base,'guard-package.json');
  await assertTrustedPath(manifestPath);
  const manifestBytes=await readFile(manifestPath);const manifest=JSON.parse(manifestBytes.toString('utf8'));
- if(manifest.format!=='wms-protected-guard-package/v1'||manifest.source!==source||manifest.status!=='PROTECTED_EXTERNAL'||!manifest.guardBinding)fail('GUARD_PACKAGE_BINDING');
- if(!manifest.target||manifest.target.projectRef!==target.projectRef||manifest.target.transport!==target.transport||manifest.target.tlsPolicy!==target.tlsPolicy)fail('GUARD_TARGET_MISMATCH');
+ if(manifest.format!=='wms-protected-guard-package/v1'||manifest.source!==source||manifest.promotionSource!==promotionSource||manifest.status!=='PROTECTED_EXTERNAL'||manifest.approvalStatus!=='UNAPPROVED'||manifest.releaseAuthorized!==false||!manifest.guardBinding)fail('GUARD_PACKAGE_BINDING');
+ if(!manifest.target||!sameTarget(manifest.target,target))fail('GUARD_TARGET_MISMATCH');
  const trustPath=resolve(base,'trust-anchor.json');await assertTrustedPath(trustPath);const trust=JSON.parse(await readFile(trustPath,'utf8'));
- if(trust.format!=='wms-protected-guard-trust/v1'||trust.source!==source||JSON.stringify(trust.target)!==JSON.stringify(manifest.target)||trust.manifestSha256!==sha(manifestBytes))fail('GUARD_TRUST_ANCHOR_MISMATCH');
+ if(trust.format!=='wms-protected-guard-trust/v1'||trust.source!==source||trust.promotionSource!==promotionSource||trust.approvalStatus!=='UNAPPROVED'||JSON.stringify(trust.target)!==JSON.stringify(manifest.target)||trust.manifestSha256!==sha(manifestBytes))fail('GUARD_TRUST_ANCHOR_MISMATCH');
  if(!Array.isArray(trust.requiredChecks)||JSON.stringify(trust.requiredChecks)!==JSON.stringify(requiredChecks))fail('GUARD_CHECK_SET_MISMATCH');
  const checks={};
  if(JSON.stringify(Object.keys(manifest.checks??{}).sort())!==JSON.stringify([...requiredChecks].sort()))fail('GUARD_CHECK_SET_MISMATCH');
  for(const name of requiredChecks){const entry=manifest.checks[name];
-  if(!entry||typeof entry.path!=='string'||!/^[a-f0-9]{64}$/.test(entry.sha256))fail('GUARD_HASH_REQUIRED');
+  if(!entry||entry.checkName!==name||typeof entry.path!=='string'||!/^[a-f0-9]{64}$/.test(entry.sha256)||typeof entry.sourcePhase!=='string'||typeof entry.checkpoint!=='string'||!Array.isArray(entry.statementHashes)||entry.statementCount!==entry.statementHashes.length||entry.statementCount<1||entry.statementHashes.some(hash=>!assertHex(hash)))fail('GUARD_HASH_REQUIRED');
   const path=resolve(base,entry.path);if(!path.startsWith(base+sep))fail('GUARD_PATH_INVALID');
   await assertTrustedPath(path);const bytes=await readFile(path);if(sha(bytes)!==entry.sha256)fail('GUARD_HASH_MISMATCH');checks[name]=bytes.toString('utf8');assertGuardSql(name,checks[name]);
  }
  const mapping=manifest.guardBinding.checkHashes;if(!mapping||JSON.stringify(Object.keys(mapping).sort())!==JSON.stringify([...requiredChecks].sort()))fail('GUARD_BINDING_HASH_MISMATCH');
  for(const name of requiredChecks)if(mapping[name]!==manifest.checks[name].sha256)fail('GUARD_BINDING_HASH_MISMATCH');
  for(const key of ['preflightSha256','postcleanupSha256','policySha256','realtimeSha256'])if(!assertHex(manifest.guardBinding.guards?.[key])||!requiredChecks.some(name=>manifest.checks[name].sha256===manifest.guardBinding.guards[key]))fail('GUARD_BINDING_HASH_MISMATCH');
+ if(JSON.stringify(Object.keys(manifest.checkpoints??{}).sort())!==JSON.stringify([...requiredChecks].sort()))fail('GUARD_CHECKPOINT_MAPPING_REQUIRED');
+ for(const name of requiredChecks){const checkpoint=manifest.checkpoints[name];const entry=manifest.checks[name];if(!checkpoint||checkpoint.checkName!==name||checkpoint.sourcePhase!==entry.sourcePhase||checkpoint.checkpoint!==entry.checkpoint||checkpoint.hash!==entry.sha256)fail('GUARD_CHECKPOINT_MAPPING_REQUIRED');}
  return Object.freeze({manifest,checks,base,loadedFromDisk:true,[loadedGuard]:true});
 }
 
@@ -72,7 +81,7 @@ export function assertGuardIdentity({guardPackage,source,target,guardBinding}){
  if(!guardPackage?.manifest||guardPackage[loadedGuard]!==true||guardPackage.loadedFromDisk!==true)fail('GUARD_PACKAGE_NOT_LOADED');
  if(guardPackage.manifest.source!==source)fail('GUARD_SOURCE_MISMATCH');
  const actual=guardPackage.manifest.target;
- if(!actual||actual.projectRef!==target.projectRef||actual.transport!==target.transport||actual.tlsPolicy!==target.tlsPolicy)fail('GUARD_TARGET_MISMATCH');
+ if(!actual||!sameTarget(actual,target))fail('GUARD_TARGET_MISMATCH');
  if(guardBinding&&JSON.stringify(guardPackage.manifest.guardBinding)!==JSON.stringify(guardBinding))fail('GUARD_BINDING_MISMATCH');
  for(const required of requiredChecks){if(typeof guardPackage.checks?.[required]!=='string')fail(`GUARD_MISSING_${required}`);assertGuardSql(required,guardPackage.checks[required]);}
  return true;
@@ -110,7 +119,7 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
   return rows;
  };
  let sessionUser=null;
- const runGuard=async(db,step,stage='pre')=>{const sql=guardPackage.checks[guardName(step,stage)]??guardPackage.checks[step];if(sql?.trim())await db.query(sql);};
+ const runGuard=async(db,step,stage='pre')=>{const name=guardName(step,stage);const sql=guardPackage.checks[name];if(typeof sql!=='string'||!sql.trim())fail(`GUARD_MISSING_${name}`);await db.query(sql);};
  const assertNoTemporaryAuthority=async(db)=>{
   const temp=ownerRoles.length===0?[]:await membershipRows(db,ownerRoles);
   const retained=new Set(ownerRoles.map(role=>`${role}|postgres|supabase_admin|true|false|false`));
@@ -130,11 +139,11 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
    const stream=client.connection?.stream;
    const encrypted=Boolean(stream?.encrypted);const authorized=stream?.authorized===true&&stream?.authorizationError==null;
    if(localQualification){if(target.tlsPolicy!=='fixture-no-tls'||!target.projectRef.startsWith('local-')||encrypted)fail('LOCAL_FIXTURE_TRANSPORT_MISMATCH');}
-   else if(target.tlsPolicy!=='verify-full'||!encrypted||!authorized)fail('TLS_VERIFY_FULL_REQUIRED');
+   else if(target.transport!=='session-pooler'||target.tlsPolicy!=='verify-full'||target.database!=='postgres'||String(target.databasePort)!=='5432'||!encrypted||!authorized)fail('TLS_VERIFY_FULL_REQUIRED');
    const identity=(await query("SELECT current_user AS current_user,session_user AS session_user,current_database() AS database,pg_catalog.current_setting('transaction_read_only') AS read_only")).rows[0];
    sessionUser=identity?.current_user;
-   if(!sessionUser||sessionUser!== (plan.executorRole??'postgres')||identity.session_user!==sessionUser||identity.database!==(target.database??'portable')||identity.read_only!=='off')fail('EXECUTOR_SESSION_BINDING');
-   if(target.tlsPolicy==='verify-full'&&target.databaseHost&&client.connectionParameters?.host!==target.databaseHost)fail('TARGET_HOST_MISMATCH');
+   if(!sessionUser||sessionUser!== (plan.executorRole??'postgres')||identity.session_user!==sessionUser||identity.database!==(target.database??'postgres')||identity.read_only!=='off')fail('EXECUTOR_SESSION_BINDING');
+   if(target.tlsPolicy==='verify-full'&&(client.connectionParameters?.host!==target.databaseHost||String(client.connectionParameters?.port??'5432')!==String(target.databasePort)))fail('TARGET_HOST_MISMATCH');
    return {status:'SESSION_BOUND',identity,transport:localQualification?'LOCAL_PLAIN_FIXTURE':'TLS_VERIFY_FULL'};
   },
   inspectState:async({candidateIds=[]}={})=>{
@@ -207,6 +216,9 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
   postcleanup:async()=>{await query(cleanupPostconditionsSql);},
   finalObservation:async()=>{
    const observer=await freshClient();try{
+    const observerStream=observer.connection?.stream;if(!localQualification&&(!observerStream?.encrypted||observerStream.authorized!==true||observerStream.authorizationError!=null))fail('FINAL_OBSERVER_TLS_REQUIRED');
+    const observerIdentity=(await observer.query("SELECT current_user AS current_user,session_user AS session_user,current_database() AS database,pg_catalog.current_setting('transaction_read_only') AS read_only")).rows[0];
+    if(observerIdentity?.current_user!==(plan.executorRole??'postgres')||observerIdentity?.session_user!==observerIdentity?.current_user||observerIdentity?.database!==(target.database??'postgres')||observerIdentity?.read_only!=='off')fail('FINAL_OBSERVER_IDENTITY_MISMATCH');
     const row=(await observer.query("SELECT count(*)::int AS n FROM pg_roles WHERE rolname=ANY($1::text[])",[wmsRoles])).rows[0];if(row.n!==4)fail('FINAL_ROLE_OBSERVATION');
     const memberships=(await observer.query("SELECT count(*)::int AS n FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles mr ON mr.oid=m.member WHERE r.rolname=ANY($1::text[]) AND mr.rolname='postgres'",[[...wmsRoles,plan.owner,plan.deployer]])).rows[0];if(memberships.n!==6)fail('FINAL_H04B_OBSERVATION');
     await assertNoTemporaryAuthority(observer);await exactMemberships(observer);await runGuard(observer,'independent-final-observation');
