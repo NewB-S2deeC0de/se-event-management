@@ -1,0 +1,24 @@
+{
+  "format": "wms-protected-target-guard-binding/v1",
+  "source": "f9703b251b4a8db8ac46be99207cd1043061f56b",
+  "storage": "protected-external-only",
+  "status": "EXTERNAL_PROTECTED_BINDING_REQUIRED",
+  "rawBytesCommitted": false,
+  "containsProviderDefinitions": false,
+  "containsRawCatalogSnapshots": false,
+  "guards": {
+    "preflightSha256": "EXTERNAL_PROTECTED_HASH",
+    "postcleanupSha256": "EXTERNAL_PROTECTED_HASH",
+    "policySha256": "EXTERNAL_PROTECTED_HASH",
+    "realtimeSha256": "EXTERNAL_PROTECTED_HASH"
+  },
+  "requiredAt": [
+    "bootstrap-policy",
+    "before-010",
+    "before-020",
+    "before-030",
+    "before-040",
+    "postcleanup",
+    "independent-final-observation"
+  ]
+}

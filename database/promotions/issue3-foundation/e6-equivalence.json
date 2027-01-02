@@ -1,0 +1,40 @@
+{
+  "format": "wms-e6-equivalence/v2",
+  "status": "EFFECT_EQUIVALENCE_REVIEW_REQUIRED",
+  "source": "f9703b251b4a8db8ac46be99207cd1043061f56b",
+  "protectedBytesAvailable": true,
+  "protectedReceipt": {
+    "materializationReceiptSha256": "795a137fd6592c2a3eba2b3fad59622aa77f87ccd76dea3a10025f5ceb8217b4",
+    "phaseRawSha256": {
+      "010": "2a6a10bc18596db177ebb409d05621fd415dfeab0dd671767937def0423f4886",
+      "020": "a92e91fcf746c28681ae9b6300685c3e2abe8083a93789b50e992d79e7f0e21d",
+      "030": "7b8fb9daf048d94af08cf8421077a761ec1b287b5ed9b7c1d91a2d27c7c6f9de",
+      "040": "5af9fb358ecb5d5caa98418dae18d499a25a07b01328c56304868061d84ad32f",
+      "postcleanup": "c74d8b4326d18dec68bcf9dcab40670a285b92ca8a442fc1dd50198601f11590"
+    }
+  },
+  "candidatePayloadSha256": {
+    "010": "a015be8f2bddcbe9659f86f0cb6b550f2197a0d0b0871b5078d991e3bab936d8",
+    "020": "4ee7d7d36dd9aa9b656946fe1eff2de90e90fa05552cdff83ea84b699bcdfdfe",
+    "030": "8f2005800821e6604caaf2f7f9d697dc98d0040cd4e6f6e682ab8ee44e7793f4",
+    "040": "8070c2e325debb0b27c6d3cdb1e6b8e2e78c334feb9af2cae166ed58c4c4d131"
+  },
+  "statementMapping": {
+    "format": "wms-e6-statement-group-mapping/v1",
+    "status": "EFFECT_EQUIVALENCE_REVIEW_REQUIRED",
+    "path": "/tmp/issue3-e6-statement-map-final-3d263fb/statement-group-mapping.json",
+    "sha256": "be7948cf40590d41e3a2cbb112e3a4386befa082465f5f2fe019d87882642c51",
+    "currentSource": "3d263fb125802a93c2d8696406bc78f33e7414d3",
+    "completeStatementCoverage": true,
+    "byteEqualityNotSemantic": true
+  },
+  "blockingInvariant": "All protected statements are byte-inventoried, but transformed groups and external guard checkpoint effects still require independent semantic approval.",
+  "errorCode": "E6_EFFECT_EQUIVALENCE_REVIEW_REQUIRED",
+  "unresolved": [
+    "The recovered protected phase bytes match the recorded phase hashes and are retained outside Git.",
+    "The complete statement inventory accounts for every original/current statement, but transformed groups remain review-required and are not semantic PASS results.",
+    "The external guard package is loader-compatible and unapproved; it carries no historical authorization or release trust.",
+    "A release reviewer must approve the effect relation against the original target catalog, receipt and current promotion source.",
+    "This record does not authorize migration repair, Hosted execution, release, or activation."
+  ]
+}

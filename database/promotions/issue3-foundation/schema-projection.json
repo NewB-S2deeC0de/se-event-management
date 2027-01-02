@@ -1,0 +1,29 @@
+{
+  "format": "wms-reviewed-schema-projection/v1",
+  "providerDefinitionsExcluded": true,
+  "rawCatalogSnapshotsExcluded": true,
+  "officialMigrations": [
+    "20261127212544_init_wms",
+    "20261129194644_update_wms_schema",
+    "20261214000000_registration_request_payload"
+  ],
+  "WMSObjects": [
+    "wms schema",
+    "wms_app_runtime",
+    "wms_read_owner",
+    "wms_mutation_owner",
+    "wms_provision_owner",
+    "four Issue #3 entry points",
+    "Foundation helper routines",
+    "WMS RLS policies"
+  ],
+  "externalContracts": [
+    "auth.users(id,raw_user_meta_data)",
+    "auth.uid()",
+    "auth.jwt()",
+    "auth.role()",
+    "auth.email()",
+    "realtime schema deny/reachability guard"
+  ],
+  "parityMethod": "object identity, owner, ACL, policy, trigger and invariant assertions; provider bodies remain external evidence"
+}
