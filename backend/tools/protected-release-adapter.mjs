@@ -23,11 +23,13 @@ async function assertTrustedPath(path,{directory=false}={}){
  if(initial.isSymbolicLink()||(!directory&&!initial.isFile())||(directory&&!initial.isDirectory()))fail('GUARD_PATH_NOT_REGULAR');
  const actual=await realpath(requested).catch(()=>fail('GUARD_PATH_MISSING'));
  if(actual===repoRoot||actual.startsWith(`${repoRoot}${sep}`))fail('GUARD_MUST_BE_EXTERNAL');
+ const runnerTemp=process.env.RUNNER_TEMP?resolve(process.env.RUNNER_TEMP):null;
  let cursor=requested;
  while(cursor&&cursor!==sep){
   const stat=await lstat(cursor).catch(()=>fail('GUARD_PATH_MISSING'));
   if(stat.isSymbolicLink())fail('GUARD_PATH_SYMLINK');
-  if(process.getuid&&stat.uid!==process.getuid()&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0&&(stat.mode&0o002)!==0))fail('GUARD_OWNER_MISMATCH');
+  const trustedRunnerParent=runnerTemp&&stat.isDirectory()&&(cursor===runnerTemp||cursor.startsWith(`${runnerTemp}${sep}`));
+  if(process.getuid&&stat.uid!==process.getuid()&&!trustedRunnerParent&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0&&(stat.mode&0o002)!==0))fail('GUARD_OWNER_MISMATCH');
   if((stat.mode&0o022)!==0&&!(stat.isDirectory()&&(stat.mode&0o1000)!==0))fail('GUARD_WRITABLE_BY_OTHER');
   const parent=resolve(cursor,'..');if(parent===cursor)break;cursor=parent;
  }
