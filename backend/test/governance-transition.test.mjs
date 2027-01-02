@@ -8,6 +8,7 @@ import {
  validateGovernanceTransition,
  validateDelegationApproval,
  validateStandingDelegation,
+ validateSuccessorLineage,
  validateSingleOwnerAuthorization,
  transitionPlanDigest,
  transitionScope,
@@ -134,6 +135,17 @@ test('standing delegation materializes only with exact scope, succession, target
   {sourceSuccession:{allowed:true,parent:'14fd70bc7068da62043f235db468f1dbe8823cf9',requirements:['recorded-parent']}},
   {nonDelegable:['FINAL_ACCEPTANCE']},
  ]) assert.throws(()=>activateStandingGovernanceTransition(proposedBytes,standing('DatBui1826','Private Reviewer',change),foundationBytes,{now:NOW}),/STANDING_/);
+});
+
+test('successor lineage is derived from actual Git objects and rejects a substituted parent',()=>{
+ const repositoryRoot=process.cwd();
+ const current='fb3df3fc4c6d910f379d92decdb265acb70de675';
+ const parent='ddaf554fb0dd1bfd56caa5cf5a5de992b68cdc64';
+ const baseline='f9703b251b4a8db8ac46be99207cd1043061f56b';
+ const paths=['backend/test/governance-transition.test.mjs','backend/tools/governance-transition.mjs','backend/tools/protected-release-adapter.mjs'];
+ const result=validateSuccessorLineage({repositoryRoot,currentSource:current,parentSource:parent,delegatedBaseline:baseline,recordedDiffSha256:'ada22ad664c996b765932d7b867aa939c82e4cfc8df17c04e795335789ca5e0a',approvedPaths:paths,artifactHashes:{'backend/tools/protected-release-adapter.mjs':'c3a650d4306be8cb5176642bead038d67c02a416d02dda055f6c0981747e2cba'},ciEvidence:{source:current,status:'PASS',workflows:[{head:current,status:'PASS'}]}});
+ assert.equal(result.status,'SUCCESSOR_LINEAGE_VERIFIED');
+ assert.throws(()=>validateSuccessorLineage({repositoryRoot,currentSource:current,parentSource:baseline,delegatedBaseline:baseline,recordedDiffSha256:result.recordedDiffSha256,approvedPaths:paths,ciEvidence:{source:current,status:'PASS',workflows:[{head:current,status:'PASS'}]}}),/SUCCESSOR_PARENT_MISMATCH/);
 });
 
 test('historical E4 remains committed-verified and fresh-after is bound to the single-owner window',()=>{
