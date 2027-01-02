@@ -4,7 +4,23 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {BASE_SOURCE,GUARD_CHECK_NAMES,makeGuardBinding,sha256} from '../tools/portable-foundation-release.mjs';
-import {loadProtectedGuardPackage} from '../tools/protected-release-adapter.mjs';
+import {classifyCatalogState,loadProtectedGuardPackage} from '../tools/protected-release-adapter.mjs';
+
+test('catalog-derived C state requires installed effects and distinguishes unreconciled history',()=>{
+ const wmsRoles=['wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'];
+ const catalog={wms_schema:1,wms_roles:4,installed_issue3_routines:4,candidate_migrations:0};
+ const detected=classifyCatalogState({catalog,candidateIds:['candidate-010','candidate-020'],wmsRoles});
+ assert.deepEqual(detected,{state:'C',classification:'C_ALREADY_INSTALLED_UNRECONCILED_HISTORY',historyReconciled:false,installedEffectVerified:true});
+ const reconciled=classifyCatalogState({catalog:{...catalog,candidate_migrations:2},candidateIds:['candidate-010','candidate-020'],wmsRoles});
+ assert.equal(reconciled.classification,'C_ALREADY_INSTALLED_RECONCILIATION_ONLY');
+ assert.equal(reconciled.historyReconciled,true);
+});
+
+test('catalog-derived partial effects remain D and fail closed',()=>{
+ const wmsRoles=['wms_app_runtime','wms_read_owner','wms_mutation_owner','wms_provision_owner'];
+ const detected=classifyCatalogState({catalog:{wms_schema:1,wms_roles:4,installed_issue3_routines:3,candidate_migrations:0},candidateIds:['candidate'],wmsRoles});
+ assert.deepEqual(detected,{state:'D',classification:'D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED',historyReconciled:false,installedEffectVerified:false});
+});
 
 test('protected guard loader requires exact checkpoint mapping and preserves unapproved status',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'wms-guard-loader-'));try{

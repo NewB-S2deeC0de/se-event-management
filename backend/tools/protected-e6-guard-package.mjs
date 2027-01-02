@@ -64,7 +64,9 @@ export function validateCheckpointMap(checkpointMap,sourceFiles,payloads={}){
   }
   if(!allPhases.includes(entry.phase)||!Number.isInteger(entry.ordinal)||entry.ordinal<1||!/^[a-f0-9]{64}$/u.test(entry.sha256)||!Number.isInteger(entry.start)||!Number.isInteger(entry.end)||entry.start<0||entry.end<=entry.start)fail('CHECKPOINT_MAPPING_INVALID');
   const source=sourceFiles[entry.phase]?.inventory.find(statement=>statement.ordinal===entry.ordinal);if(!source||source.sha256!==entry.sha256||!source.readOnly||source.start!==entry.start||source.end!==entry.end)fail('CHECKPOINT_STATEMENT_BINDING');
-  if(!['before-phase','after-payload','after-postcleanup'].includes(entry.execution))fail('CHECKPOINT_EXECUTION_BINDING');
+  if(!['pre-010','before-phase','after-payload','after-postcleanup'].includes(entry.execution))fail('CHECKPOINT_EXECUTION_BINDING');
+  if(entry.checkName==='bootstrap'&&entry.execution!=='pre-010')fail('CHECKPOINT_EXECUTION_BINDING');
+  if(entry.execution==='pre-010'&&(entry.checkName!=='bootstrap'||entry.phase!=='010'||entry.currentPhase!==undefined||entry.currentAfterOrdinal!==undefined))fail('CHECKPOINT_EXECUTION_BINDING');
   if(entry.execution==='after-payload'&&(!Number.isInteger(entry.currentAfterOrdinal)||entry.currentAfterOrdinal<1))fail('CHECKPOINT_EXECUTION_BINDING');
   if(entry.execution==='before-phase'&&entry.currentAfterOrdinal!==undefined)fail('CHECKPOINT_EXECUTION_BINDING');
   if(entry.execution==='after-postcleanup'&&entry.phase!=='postcleanup')fail('CHECKPOINT_EXECUTION_BINDING');
@@ -91,11 +93,11 @@ export function deriveCheckpointMap({sourceFiles,payloads}={}){
  const entries=[];let checkpointOrder=0;
  const add=(phase,ordinal,checkName,execution,currentAfterOrdinal)=>{
   const source=sourceFiles[phase]?.inventory.find(item=>item.ordinal===ordinal);if(!source)fail(`CHECKPOINT_SOURCE_ORDINAL_${phase}_${ordinal}`);
-  const definition=CHECKPOINT_DEFINITIONS[checkName];const currentPhase=phase==='postcleanup'?undefined:phase;
+  const definition=CHECKPOINT_DEFINITIONS[checkName];const currentPhase=execution==='after-payload'?phase:undefined;
   entries.push({phase,ordinal,sha256:source.sha256,start:source.start,end:source.end,checkName,checkpoint:definition.checkpoint,state:definition.state,checkpointOrder:++checkpointOrder,execution,...(currentPhase?{currentPhase,currentPayloadSha256:payloadInfo[currentPhase].sha256,currentPayloadStatementCount:payloadInfo[currentPhase].count}:{}),...(currentAfterOrdinal===undefined?{}:{currentAfterOrdinal})});
  };
  const addFinal=()=>{const d=CHECKPOINT_DEFINITIONS.final;entries.push({phase:'derived-final',ordinal:0,sha256:sha(FINAL_DERIVED_GUARD_SQL),start:0,end:FINAL_DERIVED_GUARD_SQL.length,checkName:'final',checkpoint:d.checkpoint,state:d.state,checkpointOrder:++checkpointOrder,execution:'final-observation',derived:true,sql:FINAL_DERIVED_GUARD_SQL});};
- for(const ordinal of [2,3,4,5,6,7,8,9,10,11,12,13,14])add('010',ordinal,'bootstrap','before-phase');
+ for(const ordinal of [2,3,4,5,6,7,8,9,10,11,12,13,14])add('010',ordinal,'bootstrap','pre-010');
  add('010',21,'010','after-payload',20);
  add('010',43,'post-010','after-payload',33);
  add('010',48,'post-010','after-payload',36);

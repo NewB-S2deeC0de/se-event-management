@@ -51,3 +51,16 @@ test('source-derived map rejects a semantically reordered checkpoint',async()=>{
  const swapped={...map,entries:map.entries.map((entry,index)=>index===0?{...entry,checkpointOrder:2}:index===1?{...entry,checkpointOrder:1}:entry)};
  assert.throws(()=>validateCheckpointMap(swapped,sourceFiles,payloads),error=>['CHECKPOINT_ORDER_INVALID','CHECKPOINT_ORDER_SEMANTICS'].includes(error.code));
 });
+
+test('source-derived bootstrap guards bind to the post-bootstrap pre-010 anchor',()=>{
+ const sourceFiles={};
+ for(const [phase,count] of Object.entries({'010':51,'020':24,'030':15,'040':15,postcleanup:12})){const text=fixtureSql(phase,count);sourceFiles[phase]={text,inventory:inventoryStatements(phase,text),sha256:''};}
+ const payloads=Object.fromEntries(Object.entries({'010':38,'020':22,'030':12,'040':12}).map(([phase,count])=>[phase,Array.from({length:count},()=>`SELECT 1;\n`).join('')]));
+ const map=deriveCheckpointMap({sourceFiles,payloads});
+ const bootstrap=map.entries.filter(entry=>entry.checkName==='bootstrap');
+ assert.equal(bootstrap.length,13);
+ assert.ok(bootstrap.every(entry=>entry.execution==='pre-010'&&entry.phase==='010'));
+ assert.equal(map.entries.some(entry=>entry.checkName==='bootstrap'&&entry.execution==='before-phase'),false);
+ const invalid={...map,entries:map.entries.map((entry,index)=>index===0?{...entry,execution:'before-phase'}:entry)};
+ assert.throws(()=>validateCheckpointMap(invalid,sourceFiles,payloads),error=>error.code==='CHECKPOINT_EXECUTION_BINDING');
+});

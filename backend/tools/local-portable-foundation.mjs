@@ -72,7 +72,8 @@ async function baseline(client,state){
 async function prepareCatalogClassification(client,state,candidateIds){
   if(state==='C'){
     await q(client,'CREATE SCHEMA wms');
-    for(const id of candidateIds)await q(client,'INSERT INTO supabase_migrations.schema_migrations(version,name) VALUES($1,$1)',[id]);
+    await q(client,"CREATE ROLE wms_app_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE wms_read_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE wms_mutation_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS; CREATE ROLE wms_provision_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;");
+    await q(client,"CREATE FUNCTION wms.get_my_profile(uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$; CREATE FUNCTION wms.assert_workshop_owner(uuid,uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$; CREATE FUNCTION wms.create_workshop(text) RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$; CREATE FUNCTION wms.set_workshop_banner(uuid,text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN NULL; END $$;");
   }else if(state==='D'){
     await q(client,'CREATE SCHEMA wms');
   }else throw new Error(`UNKNOWN_CATALOG_CLASSIFICATION:${state}`);
@@ -124,7 +125,7 @@ async function writeGuardPackage(output,target,source,promotionSource,state,payl
   const sourcePhase=Object.fromEntries(GUARD_CHECK_NAMES.map(name=>[name,`local-${name}`]));
   const checkpoint={bootstrap:'bootstrap-policy','010':'before-010','020':'before-020','030':'before-030','040':'before-040','post-010':'after-010','post-020':'after-020','post-030':'after-030','post-040':'after-040',postcleanup:'postcleanup',final:'independent-final-observation'};
   const phaseCount=Object.fromEntries(phaseFiles.map(phase=>[phase,inventoryStatements(phase,payloads[phase]).length]));
-  const execution=name=>name==='bootstrap'?'before-phase':name==='postcleanup'?'after-postcleanup':name==='final'?'final-observation':'after-payload';
+  const execution=name=>name==='bootstrap'?'pre-010':name==='postcleanup'?'after-postcleanup':name==='final'?'final-observation':'after-payload';
   const currentPhase=name=>name.startsWith('post-')?name.slice(5):name;
   const statementChecks=[];const checks={};for(const [index,name] of GUARD_CHECK_NAMES.entries()){const sql=checksSql[name];const path=join(guardDir,`${name}.sql`);await writeFile(path,sql,{mode:0o600,flag:'wx'});const digest=sha256(sql);const mode=execution(name);const phase=currentPhase(name);const after=mode==='after-payload'?phaseCount[phase]:undefined;checks[name]={checkName:name,sourcePhase:sourcePhase[name],checkpoint:checkpoint[name],state:'LOCAL_SYNTHETIC',path:`${name}.sql`,sha256:digest,statementCount:1,statementHashes:[digest],sourceOrdinals:[1],checkpointOrder:[index+1]};statementChecks.push({statementId:`local-${name}:1`,phase:`local-${name}`,ordinal:1,checkName:name,checkpoint:checkpoint[name],state:'LOCAL_SYNTHETIC',checkpointOrder:index+1,execution:mode,currentPhase:mode==='after-payload'?phase:undefined,currentAfterOrdinal:after,path:`${name}.sql`,sha256:digest});}
   const guardBinding=makeGuardBinding({preflightSha256:checks.bootstrap.sha256,postcleanupSha256:checks.postcleanup.sha256,policySha256:checks['010'].sha256,realtimeSha256:checks['020'].sha256,checkHashes:Object.fromEntries(GUARD_CHECK_NAMES.map(name=>[name,checks[name].sha256])),source,promotionSource,target});
@@ -170,15 +171,18 @@ async function runState(state,packageData,rootOutput){
       const files=await readdir(output);
       const durableFiles=files.filter(file=>/^\d{2}-/.test(file));
       assert.equal(durableFiles.length,0);
-      const result={state,status:'FAIL_CLOSED_LOCAL_ONLY',classification:detected.classification,catalog:detected.catalog,executorDenied:true,mutationAttempted:false,durableIntentWritten:false,denial,evidenceRoot:output};
+      const result={state,status:'FAIL_CLOSED_LOCAL_ONLY',classification:detected.classification,historyReconciled:detected.historyReconciled??false,installedEffectVerified:detected.installedEffectVerified??false,catalog:detected.catalog,executorDenied:true,mutationAttempted:false,durableIntentWritten:false,denial,evidenceRoot:output};
       await writeFile(join(output,'classification-result.json'),`${JSON.stringify(result,null,2)}\n`,{mode:0o600,flag:'wx'});
       return result;
     }
     const receipt=await executePortableQualification({manifest,payloads:packageData.payloads,guardBinding:guard,target,authorization,currentCheckoutCommit,client:adapter,durable,operationId:`LOCAL-${state}-${randomUUID()}`});
+    const checkpointDispatch=adapter.checkpointDispatch();
+    assert.ok(checkpointDispatch.some(entry=>entry.checkName==='bootstrap'&&entry.dispatchStep==='010'&&entry.execution==='pre-010'));
+    assert.equal(checkpointDispatch.some(entry=>entry.checkName==='bootstrap'&&entry.dispatchStep==='bootstrap-roles'),false);
     const backfill=await runCanonicalBackfillQualification(admin,output);
     const preserved=(await q(admin,"SELECT count(*)::int AS users,(SELECT count(*)::int FROM public.workshops) AS workshops,(SELECT count(*)::int FROM public.registrations) AS registrations FROM public.users")).rows[0];
     assert.deepEqual(preserved,baselineResult.counts);
-    return {state,status:'PASS LOCAL',container:name,officialMigrations:baselineResult.migrationHashes,baseline:baselineResult.counts,preserved,receipt:receipt.status,backfill,evidenceRoot:output};
+    return {state,status:'PASS LOCAL',container:name,officialMigrations:baselineResult.migrationHashes,baseline:baselineResult.counts,preserved,receipt:receipt.status,backfill,checkpointDispatch,checkpointDispatchVerified:true,qualificationScope:'LOCAL_SYNTHETIC_QUALIFICATION',exactRecoveredTargetGuardsExecuted:false,evidenceRoot:output};
   }finally{await admin?.end().catch(()=>{});if(created)await docker('rm','--force',name).catch(()=>{});}
 }
 
@@ -186,7 +190,7 @@ export async function runPortableQualification({outputRoot}={}){
   const packageData=await loadPackage();const out=outputRoot??await mkdtemp(join(tmpdir(),'wms-portable-qualification-'));await mkdir(out,{recursive:true,mode:0o700});
   const results=[await runState('A',packageData,out),await runState('B',packageData,out),await runState('C',packageData,out),await runState('D',packageData,out)];
   const stateC=results.find(result=>result.state==='C');const stateD=results.find(result=>result.state==='D');
-  const report={format:'wms-portable-qualification/v1',status:'PASS_LOCAL_ONLY',source:packageData.manifest.source,hostedMutation:false,states:results,ordinaryRunner:'tested_by_unit_negative_cases',stateC,stateD,actualCatalogDerivedStates:true,officialMigrationsByteIdentical:true};
+  const report={format:'wms-portable-qualification/v1',status:'PASS_LOCAL_ONLY',qualificationScope:'LOCAL_SYNTHETIC_QUALIFICATION',checkpointDispatch:'MAPPED_FIXTURE_SAFE_GUARDS',exactRecoveredTargetGuardsExecuted:false,source:packageData.manifest.source,hostedMutation:false,states:results,ordinaryRunner:'tested_by_unit_negative_cases',stateC,stateD,actualCatalogDerivedStates:true,officialMigrationsByteIdentical:true};
   await writeFile(join(out,'qualification-report.json'),`${JSON.stringify(report,null,2)}\n`,{mode:0o600,flag:'wx'});
   return report;
 }

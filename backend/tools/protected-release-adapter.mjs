@@ -19,6 +19,20 @@ const loadedGuard=Symbol('loaded-protected-guard');
 const assertHex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value);
 const sameTarget=(a,b)=>['projectRef','transport','tlsPolicy','database','databaseHost','databasePort'].every(key=>(a?.[key]??null)===(b?.[key]??null));
 
+export function classifyCatalogState({catalog={},candidateIds=[],wmsRoles=[]}={}){
+ const candidateMigrations=Number(catalog.candidate_migrations??0);
+ const wmsSchema=Number(catalog.wms_schema??0);
+ const wmsRoleCount=Number(catalog.wms_roles??0);
+ const installedRoutines=Number(catalog.installed_issue3_routines??0);
+ const installedEffectVerified=wmsSchema===1&&wmsRoleCount===wmsRoles.length&&wmsRoles.length===4&&installedRoutines===4;
+ if(installedEffectVerified){
+  const historyReconciled=candidateIds.length>0&&candidateMigrations===candidateIds.length;
+  return {state:'C',classification:historyReconciled?'C_ALREADY_INSTALLED_RECONCILIATION_ONLY':'C_ALREADY_INSTALLED_UNRECONCILED_HISTORY',historyReconciled,installedEffectVerified};
+ }
+ if(candidateMigrations>0||wmsSchema>0||wmsRoleCount>0||installedRoutines>0)return {state:'D',classification:'D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED',historyReconciled:false,installedEffectVerified:false};
+ return null;
+}
+
 async function assertTrustedPath(path,{directory=false}={}){
  const requested=resolve(path);
  const initial=await lstat(requested).catch(()=>fail('GUARD_PATH_MISSING'));
@@ -84,7 +98,7 @@ export async function loadProtectedGuardPackage({directory,source,promotionSourc
  const mappedKeys=new Set();let lastOrder=0;
  if(syntheticStatementMap){for(const item of statementMap.entries){if(!item||typeof item.phase!=='string'||!Number.isInteger(item.ordinal)||typeof item.checkName!=='string'||!requiredChecks.includes(item.checkName)||!Number.isInteger(item.checkpointOrder)||item.checkpointOrder<=lastOrder)fail('GUARD_STATEMENT_MAP_INVALID');const key=`${item.phase}:${item.ordinal}`;if(mappedKeys.has(key))fail('GUARD_STATEMENT_MAP_DUPLICATE');mappedKeys.add(key);lastOrder=item.checkpointOrder;}}
  if(syntheticStatementMap&&statementChecks){for(const statement of statementChecks){if(typeof statement.statementId!=='string'||typeof statement.path!=='string'||!/^[a-f0-9]{64}$/.test(statement.sha256))fail('GUARD_STATEMENT_CHECK_BINDING');const statementPath=resolve(base,statement.path);if(!statementPath.startsWith(base+sep))fail('GUARD_PATH_INVALID');await assertTrustedPath(statementPath);const statementBytes=await readFile(statementPath);if(sha(statementBytes)!==statement.sha256)fail('GUARD_STATEMENT_HASH_MISMATCH');assertGuardSql(statement.checkName,statementBytes.toString('utf8'));loadedStatementChecks.push({...statement,sql:statementBytes.toString('utf8')});}}
- if(!syntheticStatementMap)for(const item of statementMap.entries){if(!item||typeof item.phase!=='string'||!Number.isInteger(item.ordinal)||!/^[a-f0-9]{64}$/.test(item.sha256)||!Number.isInteger(item.start)||!Number.isInteger(item.end)||item.start<0||item.end<item.start||typeof item.checkName!=='string'||!requiredChecks.includes(item.checkName)||typeof item.checkpoint!=='string'||typeof item.state!=='string'||!Number.isInteger(item.checkpointOrder)||item.checkpointOrder<=lastOrder||!['before-phase','after-payload','after-postcleanup','final-observation'].includes(item.execution))fail('GUARD_STATEMENT_MAP_INVALID');const key=`${item.phase}:${item.ordinal}`;if(mappedKeys.has(key))fail('GUARD_STATEMENT_MAP_DUPLICATE');mappedKeys.add(key);lastOrder=item.checkpointOrder;const entry=manifest.checks[item.checkName];if(entry.sourcePhase!==item.phase||!entry.sourceOrdinals.includes(item.ordinal)||!entry.statementHashes.includes(item.sha256)||entry.checkpoint!==item.checkpoint||entry.state!==item.state)fail('GUARD_STATEMENT_MAP_BINDING');const statement=statementChecks.find(candidate=>candidate.statementId===key);if(!statement||statement.path!==item.path||statement.sha256!==item.guardFileSha256||statement.checkpointOrder!==item.checkpointOrder||statement.execution!==item.execution)fail('GUARD_STATEMENT_CHECK_BINDING');const statementPath=resolve(base,statement.path);if(!statementPath.startsWith(base+sep))fail('GUARD_PATH_INVALID');await assertTrustedPath(statementPath);const statementBytes=await readFile(statementPath);if(sha(statementBytes)!==statement.sha256)fail('GUARD_STATEMENT_HASH_MISMATCH');assertGuardSql(`${item.checkName}-${item.checkpointOrder}`,statementBytes.toString('utf8'));loadedStatementChecks.push({...statement,sql:statementBytes.toString('utf8')});}
+ if(!syntheticStatementMap)for(const item of statementMap.entries){if(!item||typeof item.phase!=='string'||!Number.isInteger(item.ordinal)||!/^[a-f0-9]{64}$/.test(item.sha256)||!Number.isInteger(item.start)||!Number.isInteger(item.end)||item.start<0||item.end<item.start||typeof item.checkName!=='string'||!requiredChecks.includes(item.checkName)||typeof item.checkpoint!=='string'||typeof item.state!=='string'||!Number.isInteger(item.checkpointOrder)||item.checkpointOrder<=lastOrder||!['pre-010','before-phase','after-payload','after-postcleanup','final-observation'].includes(item.execution)||(item.checkName==='bootstrap'&&item.execution!=='pre-010')||(item.execution==='pre-010'&&(item.checkName!=='bootstrap'||item.phase!=='010'||item.currentPhase!==undefined||item.currentAfterOrdinal!==undefined)))fail('GUARD_STATEMENT_MAP_INVALID');const key=`${item.phase}:${item.ordinal}`;if(mappedKeys.has(key))fail('GUARD_STATEMENT_MAP_DUPLICATE');mappedKeys.add(key);lastOrder=item.checkpointOrder;const entry=manifest.checks[item.checkName];if(entry.sourcePhase!==item.phase||!entry.sourceOrdinals.includes(item.ordinal)||!entry.statementHashes.includes(item.sha256)||entry.checkpoint!==item.checkpoint||entry.state!==item.state)fail('GUARD_STATEMENT_MAP_BINDING');const statement=statementChecks.find(candidate=>candidate.statementId===key);if(!statement||statement.path!==item.path||statement.sha256!==item.guardFileSha256||statement.checkpointOrder!==item.checkpointOrder||statement.execution!==item.execution)fail('GUARD_STATEMENT_CHECK_BINDING');const statementPath=resolve(base,statement.path);if(!statementPath.startsWith(base+sep))fail('GUARD_PATH_INVALID');await assertTrustedPath(statementPath);const statementBytes=await readFile(statementPath);if(sha(statementBytes)!==statement.sha256)fail('GUARD_STATEMENT_HASH_MISMATCH');assertGuardSql(`${item.checkName}-${item.checkpointOrder}`,statementBytes.toString('utf8'));loadedStatementChecks.push({...statement,sql:statementBytes.toString('utf8')});}
  return Object.freeze({manifest,checks,base,statementMap,statementChecks:loadedStatementChecks,trust,manifestSha256:sha(manifestBytes),loadedFromDisk:true,[loadedGuard]:true});
 }
 
@@ -145,10 +159,11 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
   if(result.rows.length!==wmsRoles.length||result.rows.some(row=>row.rolsuper||row.rolbypassrls||row.rolcreatedb||row.rolcreaterole||row.rolinherit||row.rolcanlogin!==(row.rolname==='wms_app_runtime')))fail('WMS_ROLE_FLAGS');
  };
  const hasStatementMap=Array.isArray(guardPackage.statementChecks)&&guardPackage.statementChecks.length>0;
- const runMappedGuard=async(db,name,{execution,currentPhase,currentAfterOrdinal}={})=>{
+ const dispatchTrace=[];
+ const runMappedGuard=async(db,name,{execution,currentPhase,currentAfterOrdinal,dispatchStep}={})=>{
   if(!hasStatementMap)return false;
   const statements=guardPackage.statementChecks.filter(statement=>statement.checkName===name&&statement.execution===execution&&(currentPhase===undefined||statement.currentPhase===currentPhase)&&(currentAfterOrdinal===undefined||statement.currentAfterOrdinal===currentAfterOrdinal)).sort((a,b)=>a.checkpointOrder-b.checkpointOrder);
-  for(const statement of statements)await db.query(statement.sql);
+  for(const statement of statements){await db.query(statement.sql);dispatchTrace.push({checkName:name,statementId:statement.statementId,checkpointOrder:statement.checkpointOrder,execution,dispatchStep:dispatchStep??currentPhase??(execution==='final-observation'?'independent-final-observation':execution),currentPhase:statement.currentPhase,currentAfterOrdinal:statement.currentAfterOrdinal});}
   return statements.length>0;
  };
  return {
@@ -169,10 +184,10 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
     (SELECT count(*)::int FROM pg_catalog.pg_namespace WHERE nspname='wms') AS wms_schema,
     (SELECT count(*)::int FROM pg_catalog.pg_roles WHERE rolname=ANY($1::text[])) AS wms_roles,
     (SELECT count(*)::int FROM supabase_migrations.schema_migrations WHERE version=ANY($2::text[])) AS candidate_migrations,
+    (SELECT count(*)::int FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='wms' AND p.proname IN ('get_my_profile','assert_workshop_owner','create_workshop','set_workshop_banner')) AS installed_issue3_routines,
     (SELECT count(*)::int FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('users','workshops','registrations')) AS business_tables`,[wmsRoles,candidateIds])).rows[0];
-   const candidateMigrations=Number(row?.candidate_migrations??0),wmsSchema=Number(row?.wms_schema??0),wmsRoleCount=Number(row?.wms_roles??0);
-   if(candidateMigrations===candidateIds.length&&candidateIds.length>0&&wmsSchema) return {state:'C',classification:'C_ALREADY_INSTALLED_RECONCILIATION_ONLY',catalog:row};
-   if(candidateMigrations>0||wmsSchema>0||wmsRoleCount>0) return {state:'D',classification:'D_UNKNOWN_OR_PARTIAL_FAIL_CLOSED',catalog:row};
+   const classified=classifyCatalogState({catalog:row,candidateIds,wmsRoles});
+   if(classified)return {...classified,catalog:row};
    const data=(await query("SELECT (SELECT count(*)::int FROM public.users) AS users,(SELECT count(*)::int FROM public.workshops) AS workshops,(SELECT count(*)::int FROM public.registrations) AS registrations")).rows[0];
    return {state:Number(data.users)+Number(data.workshops)+Number(data.registrations)>0?'B':'A',classification:'FIRST_FOUNDATION_LIFECYCLE',catalog:{...row,data}};
   },
@@ -180,15 +195,16 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
   commit:async()=>query('COMMIT'),
   rollback:async()=>query('ROLLBACK'),
   guardBefore:async step=>{
-   if(hasStatementMap){
-    if(step==='bootstrap-roles')await runMappedGuard(client,'bootstrap',{execution:'before-phase'});
-    else if(['020','030','040'].includes(step))await runMappedGuard(client,step,{execution:'before-phase'});
-   }else await runGuard(client,step);
    if(step==='010'){
     const rows=(await query("SELECT r.rolname AS role,mr.rolname AS member,gr.rolname AS grantor,m.admin_option AS admin,m.set_option AS set,m.inherit_option AS inherit FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles mr ON mr.oid=m.member JOIN pg_roles gr ON gr.oid=m.grantor WHERE r.rolname=ANY($1::text[]) AND mr.rolname='postgres' ORDER BY 1",[[...wmsRoles,plan.owner,plan.deployer]])).rows;
     const actual=new Set(rows.map(row=>`${row.role}|${row.member}|${row.grantor}|${row.admin}|${row.set}|${row.inherit}`));
     if(actual.size!==expectedH04B.size||[...expectedH04B].some(x=>!actual.has(x)))fail(`H04B_BOOTSTRAP_MISMATCH:${JSON.stringify(rows)}`);
+    if(hasStatementMap)await runMappedGuard(client,'bootstrap',{execution:'pre-010',dispatchStep:step});
+    else await runGuard(client,step);
+    return;
    }
+   if(hasStatementMap){if(['020','030','040'].includes(step))await runMappedGuard(client,step,{execution:'before-phase',dispatchStep:step});}
+   else await runGuard(client,step);
   },
   bootstrapRoles:async()=>{
    await query(`CREATE ROLE ${qi(plan.owner)} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`);
@@ -245,5 +261,6 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
     await assertNoTemporaryAuthority(observer);await exactMemberships(observer);if(hasStatementMap)await runMappedGuard(observer,'final',{execution:'final-observation'});else await runGuard(observer,'independent-final-observation');
    }finally{await observer.end().catch(()=>{});}
   },
+  checkpointDispatch:()=>dispatchTrace.map(entry=>({...entry})),
  };
 }
