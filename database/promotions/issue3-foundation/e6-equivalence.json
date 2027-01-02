@@ -22,8 +22,9 @@
   "statementMapping": {
     "format": "wms-e6-statement-group-mapping/v1",
     "status": "EFFECT_EQUIVALENCE_REVIEW_REQUIRED",
-    "path": "/tmp/issue3-e6-statement-map-r10f/statement-group-mapping.json",
-    "sha256": "2a882f1a7ecd3c86ef44c96a17cdf140380cc433602be7840f8068dbdfbefd52",
+    "path": "/tmp/issue3-e6-statement-map-final/statement-group-mapping.json",
+    "sha256": "8305e2e31595714967f55006dd7cb2162ae7c0601b54b20c6d37abe58dbbc74b",
+    "currentSource": "62fc25342965719c967c1af4956feb351bae48f7",
     "completeStatementCoverage": true,
     "byteEqualityNotSemantic": true
   },
