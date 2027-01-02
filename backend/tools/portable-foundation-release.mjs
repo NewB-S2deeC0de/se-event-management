@@ -226,7 +226,7 @@ export function makeTransformationManifest({source=BASE_SOURCE,payloads,transfor
   };
 }
 
-export function validateReleasePackage({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,currentCheckoutCommit,now=new Date(),requireProtectedAuthorization=false}={}){
+export function validateReleasePackage({manifest,payloads,guardBinding,guardPackage,source=BASE_SOURCE,target,authorization,currentCheckoutCommit,now=new Date(),requireProtectedAuthorization=false}={}){
   if(!manifest||manifest.format!==RELEASE_FORMAT||manifest.status!=='INACTIVE_CANDIDATE')fail('PACKAGE_NOT_INACTIVE_CANDIDATE');
   if(manifest.source!==source||source!==BASE_SOURCE)fail('PACKAGE_SOURCE_MISMATCH');
   if(manifest.activeMigrationPath||manifest.releaseAuthorized)fail('PACKAGE_ACTIVE_OR_AUTHORIZED');
@@ -242,11 +242,17 @@ export function validateReleasePackage({manifest,payloads,guardBinding,source=BA
   const localTarget=target?.tlsPolicy==='fixture-no-tls'&&typeof target.projectRef==='string'&&target.projectRef.startsWith('local-');
   const reviewedRemoteTarget=target?.transport==='session-pooler'&&target.tlsPolicy==='verify-full'&&target.database==='postgres'&&target.databaseHost&&String(target.databasePort)==='5432';
   if(!target?.projectRef||(!localTarget&&!reviewedRemoteTarget))fail('TARGET_BINDING_REQUIRED');
-  if(localTarget&&(!authorization||authorization.kind!=='fixture-only'))fail('FIXTURE_AUTHORIZATION_REQUIRED');
+ if(localTarget&&(!authorization||authorization.kind!=='fixture-only'))fail('FIXTURE_AUTHORIZATION_REQUIRED');
   if(!guardBinding.targetBinding||['projectRef','transport','tlsPolicy','database','databaseHost','databasePort'].some(key=>(guardBinding.targetBinding[key]??null)!==(target[key]??null)))fail('GUARD_TARGET_MISMATCH');
   if(guardBinding.historicalSource!==source||guardBinding.promotionSource!==currentCheckoutCommit)fail('GUARD_SOURCE_MISMATCH');
-  if(!authorization||authorization.source!==currentCheckoutCommit||authorization.historicalSource!==source||authorization.checkoutCommit!==currentCheckoutCommit||authorization.exclusive!==true||authorization.validUntil===undefined||!Array.isArray(authorization.scope)||!authorization.scope.includes('PORTABLE_FOUNDATION_QUALIFICATION'))fail('AUTHORIZATION_BINDING_REQUIRED');
-  if(requireProtectedAuthorization&&authorization[loadedAuthorization]!==true)fail('PROTECTED_AUTHORIZATION_REQUIRED');
+ if(!authorization||authorization.source!==currentCheckoutCommit||authorization.historicalSource!==source||authorization.checkoutCommit!==currentCheckoutCommit||authorization.exclusive!==true||authorization.validUntil===undefined||!Array.isArray(authorization.scope))fail('AUTHORIZATION_BINDING_REQUIRED');
+ if(requireProtectedAuthorization){
+  if(authorization.format!=='wms-single-owner-authorization/v1'||!authorization.scope.includes('PORTABLE_FOUNDATION_RELEASE'))fail('RELEASE_AUTHORIZATION_REQUIRED');
+  if(!authorization.guardManifestSha256||authorization.guardManifestSha256!==guardPackage?.manifestSha256||guardPackage?.manifest?.approvalStatus!=='APPROVED'||guardPackage?.manifest?.releaseAuthorized!==true||guardPackage?.trust?.approvalStatus!=='APPROVED'||guardPackage?.trust?.releaseAuthorized!==true)fail('PROTECTED_GUARD_APPROVAL_REQUIRED');
+  if(authorization[loadedAuthorization]!==true)fail('PROTECTED_AUTHORIZATION_REQUIRED');
+  if(authorization.guardBindingSha256!==sha256(JSON.stringify(guardBinding)))fail('GUARD_AUTHORIZATION_BINDING_REQUIRED');
+  for(const phase of phaseKeys)if(authorization.payloadSha256?.[phase]!==manifest.payloadSha256?.[phase]||authorization.payloadSha256?.[phase]!==sha256(payloads[phase]))fail('PAYLOAD_AUTHORIZATION_BINDING_REQUIRED');
+ }else if(authorization.format!=='wms-portable-qualification-authorization/v1'||!authorization.scope.includes('PORTABLE_FOUNDATION_QUALIFICATION')||!localTarget)fail('QUALIFICATION_AUTHORIZATION_REQUIRED');
   if(authorization.target&&JSON.stringify(authorization.target)!==JSON.stringify(target))fail('AUTHORIZATION_TARGET_MISMATCH');
   const validUntil=Date.parse(authorization.validUntil);
   if(!Number.isFinite(validUntil)||validUntil<=now.getTime())fail('AUTHORIZATION_EXPIRED');
@@ -305,8 +311,8 @@ export function assertExecutionState({state}={}){
  return state;
 }
 
-async function executePortableReleaseCore({manifest,payloads,guardBinding,source=BASE_SOURCE,target,authorization,client,durable,state,currentCheckoutCommit,requireProtectedAuthorization=false,now=new Date(),operationId=`portable-${Date.now()}`}={}){
-  validateReleasePackage({manifest,payloads,guardBinding,source,target,authorization,currentCheckoutCommit,now,requireProtectedAuthorization});
+async function executePortableReleaseCore({manifest,payloads,guardBinding,guardPackage,source=BASE_SOURCE,target,authorization,client,durable,state,currentCheckoutCommit,requireProtectedAuthorization=false,now=new Date(),operationId=`portable-${Date.now()}`}={}){
+ validateReleasePackage({manifest,payloads,guardBinding,guardPackage,source,target,authorization,currentCheckoutCommit,now,requireProtectedAuthorization});
   if(!client||!durable)fail('EXECUTOR_DEPENDENCIES_REQUIRED');
   if(typeof client.preflight!=='function'||typeof client.inspectState!=='function')fail('PROTECTED_STATE_ADAPTER_REQUIRED');
   await client.preflight({source,target,authorization,currentCheckoutCommit});
@@ -361,7 +367,7 @@ export async function executePortableRelease(args={}){
 // release path and rejects real target transport by construction.
 export async function executePortableQualification(args={}){
   if(args.client?.kind!=='protected-pg-qualification-adapter')fail('QUALIFICATION_ADAPTER_REQUIRED');
-  return executePortableReleaseCore({...args,requireProtectedAuthorization:true});
+ return executePortableReleaseCore({...args,requireProtectedAuthorization:false});
 }
 
 // Unit tests may exercise the ledger state machine with an in-memory adapter,

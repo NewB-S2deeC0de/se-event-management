@@ -58,7 +58,7 @@ export function isReadOnlyStatement(text){
  const clean=withoutComments(text).trim();
  if(/^(?:BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\b/iu.test(clean))return false;
  if(/^(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE|VACUUM|COPY)\b/iu.test(clean))return false;
- if(/^DO\b/iu.test(clean)&&/\bEXECUTE\s+(?:format\s*\(\s*)?['"]\s*(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE)\b/iu.test(clean))return false;
+ if(/^DO\b/iu.test(clean))return !/\bEXECUTE\s+(?:format\s*\(\s*)?['"]\s*(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE)\b/iu.test(clean);
  return !/\b(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE|VACUUM|COPY)\s+(?:OR\s+REPLACE\s+)?(?:ROLE|SCHEMA|FUNCTION|TRIGGER|POLICY|TABLE|TYPE|VIEW|SEQUENCE|ON|INTO|FROM|TO|PUBLIC|ALL|DATABASE|EXTENSION|MATERIALIZED|TEMP|TEMPORARY)\b/iu.test(clean)
    && !/\b(?:ENABLE|DISABLE)\s+ROW\s+LEVEL\s+SECURITY\b/iu.test(clean);
 }

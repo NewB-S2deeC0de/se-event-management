@@ -20,7 +20,7 @@ function packageFixture(payloads){
   const baselines={ '010':'9527f9f7d770ffd524a004a0d2ca18a6ad59f370b5feb8c6a8d9a1470d1f050e','020':'738d1ec39f57523adfe43763044faed1c4b785418046cc04a855b48f9a59a1ee','030':'f4a165969ebc845fe88c21f0a6b85233460e2a6673d982c56909d283ed22b351','040':'ea4ff37cfbe2fe0a5760838bcb318b8866de82fab302e3b383258510b5d14ed1'};
   const transformations=Object.fromEntries(Object.keys(payloads).map(phase=>[phase,{phase,payloadSha256:sha256(payloads[phase]),sourceSha256:baselines[phase],originalProtectedE6Sha256:protectedHashes[phase]}]));
   const manifest={...makeTransformationManifest({source:BASE_SOURCE,payloads,transformations,guardBinding:guard,candidateIds:['20270101150000_roles_acl_candidate','20270101150001_shared_helpers_candidate','20270101150002_provisioning_candidate','20270101150003_issue3_routines_candidate']}),promotionSource:'c'.repeat(40)};
-  return {manifest,payloads,guard,guardBinding:guard,target,authorization:{kind:'fixture-only',source:'c'.repeat(40),historicalSource:BASE_SOURCE,checkoutCommit:'c'.repeat(40),reference:'UNIT-AUTH',exclusive:true,scope:['PORTABLE_FOUNDATION_QUALIFICATION'],validUntil:new Date(Date.now()+60000).toISOString(),advisoryOnly:false}};
+  return {manifest,payloads,guard,guardBinding:guard,target,authorization:{format:'wms-portable-qualification-authorization/v1',kind:'fixture-only',source:'c'.repeat(40),historicalSource:BASE_SOURCE,checkoutCommit:'c'.repeat(40),reference:'UNIT-AUTH',exclusive:true,scope:['PORTABLE_FOUNDATION_QUALIFICATION'],validUntil:new Date(Date.now()+60000).toISOString(),advisoryOnly:false}};
 }
 
 test('portable renderer strips only outer transaction anchors and retires the bridge structurally',async()=>{
@@ -86,4 +86,13 @@ test('inactive package cannot be activated by release-package validation',async(
   const rendered=renderPortablePayloads(await sources());const fixture=packageFixture(rendered.payloads);const valid=validateReleasePackage({...fixture,currentCheckoutCommit:'c'.repeat(40)});assert.equal(valid.status,'PACKAGE_VALID_INACTIVE');
   assert.throws(()=>validateReleasePackage({...fixture,currentCheckoutCommit:'c'.repeat(40),manifest:{...fixture.manifest,releaseAuthorized:true}}),e=>e.code==='PACKAGE_ACTIVE_OR_AUTHORIZED');
   assert.throws(()=>validateReleasePackage({...fixture,currentCheckoutCommit:'c'.repeat(40),source:'a'.repeat(40)}),e=>e.code==='PACKAGE_SOURCE_MISMATCH');
+});
+
+test('real execution rejects qualification-only authorization and unapproved guard before preflight',async()=>{
+ const rendered=renderPortablePayloads(await sources());const fixture=packageFixture(rendered.payloads);let preflight=false;
+ const guardPackage={manifest:{approvalStatus:'UNAPPROVED',releaseAuthorized:false},trust:{approvalStatus:'UNAPPROVED',releaseAuthorized:false},manifestSha256:'a'.repeat(64)};
+ await assert.rejects(executePortableRelease({...fixture,guardPackage,currentCheckoutCommit:'c'.repeat(40),client:{kind:'protected-pg-adapter',preflight:async()=>{preflight=true;},inspectState:async()=>({state:'A'})},durable:{write:async()=>{}}}),e=>e.code==='RELEASE_AUTHORIZATION_REQUIRED');
+ const releaseAuthorization={...fixture.authorization,format:'wms-single-owner-authorization/v1',scope:['PORTABLE_FOUNDATION_RELEASE'],guardManifestSha256:guardPackage.manifestSha256,guardBindingSha256:sha256(JSON.stringify(fixture.guardBinding)),payloadSha256:fixture.manifest.payloadSha256};
+ await assert.rejects(executePortableRelease({...fixture,authorization:releaseAuthorization,guardPackage,currentCheckoutCommit:'c'.repeat(40),client:{kind:'protected-pg-adapter',preflight:async()=>{preflight=true;},inspectState:async()=>({state:'A'})},durable:{write:async()=>{}}}),e=>e.code==='PROTECTED_GUARD_APPROVAL_REQUIRED');
+ assert.equal(preflight,false);
 });

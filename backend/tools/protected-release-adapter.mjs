@@ -51,16 +51,17 @@ function assertGuardSql(name,sql){
  return sql;
 }
 
-export async function loadProtectedGuardPackage({directory,source,promotionSource,target}={}){
+export async function loadProtectedGuardPackage({directory,source,promotionSource,target,allowApproved=false}={}){
  if(typeof directory!=='string'||!directory.startsWith('/')||directory.includes(`${sep}.git${sep}`))fail('GUARD_DIRECTORY_REQUIRED');
  const base=await assertTrustedPath(directory,{directory:true});
  const manifestPath=resolve(base,'guard-package.json');
  await assertTrustedPath(manifestPath);
  const manifestBytes=await readFile(manifestPath);const manifest=JSON.parse(manifestBytes.toString('utf8'));
- if(manifest.format!=='wms-protected-guard-package/v1'||manifest.source!==source||manifest.promotionSource!==promotionSource||manifest.status!=='PROTECTED_EXTERNAL'||manifest.approvalStatus!=='UNAPPROVED'||manifest.releaseAuthorized!==false||!manifest.guardBinding)fail('GUARD_PACKAGE_BINDING');
+ const unapproved=manifest.approvalStatus==='UNAPPROVED'&&manifest.releaseAuthorized===false;const approved=manifest.approvalStatus==='APPROVED'&&manifest.releaseAuthorized===true;
+ if(manifest.format!=='wms-protected-guard-package/v1'||manifest.source!==source||manifest.promotionSource!==promotionSource||manifest.status!=='PROTECTED_EXTERNAL'||(!unapproved&&!(allowApproved&&approved))||!manifest.guardBinding)fail('GUARD_PACKAGE_BINDING');
  if(!manifest.target||!sameTarget(manifest.target,target))fail('GUARD_TARGET_MISMATCH');
  const trustPath=resolve(base,'trust-anchor.json');await assertTrustedPath(trustPath);const trust=JSON.parse(await readFile(trustPath,'utf8'));
- if(trust.format!=='wms-protected-guard-trust/v1'||trust.source!==source||trust.promotionSource!==promotionSource||trust.approvalStatus!=='UNAPPROVED'||JSON.stringify(trust.target)!==JSON.stringify(manifest.target)||trust.manifestSha256!==sha(manifestBytes))fail('GUARD_TRUST_ANCHOR_MISMATCH');
+ if(trust.format!=='wms-protected-guard-trust/v1'||trust.source!==source||trust.promotionSource!==promotionSource||JSON.stringify(trust.target)!==JSON.stringify(manifest.target)||trust.manifestSha256!==sha(manifestBytes)||(unapproved?(trust.approvalStatus!=='UNAPPROVED'||trust.releaseAuthorized!==false):(trust.approvalStatus!=='APPROVED'||trust.releaseAuthorized!==true)))fail('GUARD_TRUST_ANCHOR_MISMATCH');
  if(!Array.isArray(trust.requiredChecks)||JSON.stringify(trust.requiredChecks)!==JSON.stringify(requiredChecks))fail('GUARD_CHECK_SET_MISMATCH');
  const checks={};
  if(JSON.stringify(Object.keys(manifest.checks??{}).sort())!==JSON.stringify([...requiredChecks].sort()))fail('GUARD_CHECK_SET_MISMATCH');
@@ -73,8 +74,13 @@ export async function loadProtectedGuardPackage({directory,source,promotionSourc
  for(const name of requiredChecks)if(mapping[name]!==manifest.checks[name].sha256)fail('GUARD_BINDING_HASH_MISMATCH');
  for(const key of ['preflightSha256','postcleanupSha256','policySha256','realtimeSha256'])if(!assertHex(manifest.guardBinding.guards?.[key])||!requiredChecks.some(name=>manifest.checks[name].sha256===manifest.guardBinding.guards[key]))fail('GUARD_BINDING_HASH_MISMATCH');
  if(JSON.stringify(Object.keys(manifest.checkpoints??{}).sort())!==JSON.stringify([...requiredChecks].sort()))fail('GUARD_CHECKPOINT_MAPPING_REQUIRED');
- for(const name of requiredChecks){const checkpoint=manifest.checkpoints[name];const entry=manifest.checks[name];if(!checkpoint||checkpoint.checkName!==name||checkpoint.sourcePhase!==entry.sourcePhase||checkpoint.checkpoint!==entry.checkpoint||checkpoint.hash!==entry.sha256)fail('GUARD_CHECKPOINT_MAPPING_REQUIRED');}
- return Object.freeze({manifest,checks,base,loadedFromDisk:true,[loadedGuard]:true});
+ for(const name of requiredChecks){const checkpoint=manifest.checkpoints[name];const entry=manifest.checks[name];if(!checkpoint||checkpoint.checkName!==name||checkpoint.sourcePhase!==entry.sourcePhase||checkpoint.checkpoint!==entry.checkpoint||checkpoint.hash!==entry.sha256||checkpoint.state!==entry.state||JSON.stringify(checkpoint.sourceOrdinals)!==JSON.stringify(entry.sourceOrdinals)||JSON.stringify(checkpoint.checkpointOrder)!==JSON.stringify(entry.checkpointOrder))fail('GUARD_CHECKPOINT_MAPPING_REQUIRED');}
+ const statementMap=manifest.statementMap;
+ if(!statementMap||statementMap.format!=='wms-e6-checkpoint-map/v1'||!Array.isArray(statementMap.entries)||statementMap.entries.length===0)fail('GUARD_STATEMENT_MAP_REQUIRED');
+ const mappedKeys=new Set();let lastOrder=0;
+ for(const item of statementMap.entries){if(!item||typeof item.phase!=='string'||!Number.isInteger(item.ordinal)||!/^[a-f0-9]{64}$/.test(item.sha256)||typeof item.checkName!=='string'||!requiredChecks.includes(item.checkName)||typeof item.checkpoint!=='string'||typeof item.state!=='string'||!Number.isInteger(item.checkpointOrder)||item.checkpointOrder<=lastOrder)fail('GUARD_STATEMENT_MAP_INVALID');const key=`${item.phase}:${item.ordinal}`;if(mappedKeys.has(key))fail('GUARD_STATEMENT_MAP_DUPLICATE');mappedKeys.add(key);lastOrder=item.checkpointOrder;const entry=manifest.checks[item.checkName];if(entry.sourcePhase!==item.phase||!entry.sourceOrdinals.includes(item.ordinal)||!entry.statementHashes.includes(item.sha256)||entry.checkpoint!==item.checkpoint||entry.state!==item.state)fail('GUARD_STATEMENT_MAP_BINDING');}
+ if(statementMap.provenance==='RECOVERED_PROTECTED_E6'&&statementMap.completeStatementCoverage!==true)fail('GUARD_STATEMENT_MAP_INCOMPLETE');
+ return Object.freeze({manifest,checks,base,statementMap,trust,manifestSha256:sha(manifestBytes),loadedFromDisk:true,[loadedGuard]:true});
 }
 
 export function assertGuardIdentity({guardPackage,source,target,guardBinding}){
