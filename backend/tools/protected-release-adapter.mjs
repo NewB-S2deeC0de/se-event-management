@@ -12,7 +12,7 @@ import {splitSqlStatements} from './sql-statement-groups.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fail=code=>{throw Object.assign(new Error(code),{code})};
 const qi=value=>`"${String(value).replaceAll('"','""')}"`;
-const guardName=(step,stage='pre')=>{if(step==='bootstrap-roles'||step==='bootstrap-policy'||step==='bootstrap-h04b')return 'bootstrap';if(step==='postcleanup')return 'postcleanup';if(step==='independent-final-observation')return 'final';return stage==='post'?`post-${step}`:step;};
+const guardName=(step,stage='pre')=>{if(step==='bootstrap-roles'||step==='bootstrap-policy'||step==='bootstrap-h04b')return 'bootstrap';if(step==='grant-temp-owner-authority')return 'post-010';if(step==='revoke-temp-authority')return 'post-040';if(step==='postcleanup')return 'postcleanup';if(step==='independent-final-observation')return 'final';return stage==='post'?`post-${step}`:step;};
 const requiredChecks=Object.freeze(['bootstrap','010','020','030','040','post-010','post-020','post-030','post-040','postcleanup','final']);
 const repoRoot=resolve(fileURLToPath(new URL('../../',import.meta.url)));
 const loadedGuard=Symbol('loaded-protected-guard');
