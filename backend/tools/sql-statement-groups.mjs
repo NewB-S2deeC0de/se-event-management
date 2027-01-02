@@ -33,6 +33,28 @@ export function splitSqlStatements(sql){
 
 function withoutComments(text){return text.replace(/--[^\n]*(?:\n|$)/gu,' ').replace(/\/\*[\s\S]*?\*\//gu,' ');}
 
+function stripSqlLiterals(text){
+ let output='';let i=0;let quote=null;let dollar=null;
+ while(i<text.length){
+  if(dollar){if(text.startsWith(dollar,i)){i+=dollar.length;dollar=null;}else i++;continue;}
+  const ch=text[i];
+  if(quote){if(ch===quote){if(text[i+1]===quote){i+=2;continue;}quote=null;}i++;continue;}
+  if(ch==="'"||ch==='"'){quote=ch;i++;continue;}
+  if(ch==='$'){const match=text.slice(i).match(/^\$[A-Za-z_][A-Za-z0-9_]*\$|^\$\$/u);if(match){dollar=match[0];i+=dollar.length;continue;}}
+  output+=ch;i++;
+ }
+ return output;
+}
+
+export function doContainsDynamicMutation(text){
+ const clean=withoutComments(text).trim();
+ if(!/^DO\b/iu.test(clean))return false;
+ const opener=clean.match(/^DO\s+(\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$)/iu);
+ if(!opener)return false;
+ const body=clean.slice(opener[0].length);const bodyEnd=body.lastIndexOf(opener[1]);
+ return /\bEXECUTE\b/iu.test(stripSqlLiterals(bodyEnd>=0?body.slice(0,bodyEnd):body));
+}
+
 export function statementClass(text){
  const clean=withoutComments(text).trim();
  const first=clean.match(/^(?:SET\s+(?:LOCAL\s+)?[^;]+;|DO\s+\$[^$]*\$|CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|TRIGGER|POLICY|SCHEMA|TABLE|ROLE)|ALTER\s+[^;]+;|REVOKE\s+[^;]+;|GRANT\s+[^;]+;|DROP\s+[^;]+;|SELECT\b|WITH\b|BEGIN\s*;|COMMIT\s*;)/iu)?.[0]??clean.slice(0,40);
@@ -58,7 +80,7 @@ export function isReadOnlyStatement(text){
  const clean=withoutComments(text).trim();
  if(/^(?:BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\b/iu.test(clean))return false;
  if(/^(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE|VACUUM|COPY)\b/iu.test(clean))return false;
- if(/^DO\b/iu.test(clean))return !/\bEXECUTE\s+(?:format\s*\(\s*)?['"]\s*(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE)\b/iu.test(clean);
+ if(/^DO\b/iu.test(clean))return !doContainsDynamicMutation(clean);
  return !/\b(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE|VACUUM|COPY)\s+(?:OR\s+REPLACE\s+)?(?:ROLE|SCHEMA|FUNCTION|TRIGGER|POLICY|TABLE|TYPE|VIEW|SEQUENCE|ON|INTO|FROM|TO|PUBLIC|ALL|DATABASE|EXTENSION|MATERIALIZED|TEMP|TEMPORARY)\b/iu.test(clean)
    && !/\b(?:ENABLE|DISABLE)\s+ROW\s+LEVEL\s+SECURITY\b/iu.test(clean);
 }

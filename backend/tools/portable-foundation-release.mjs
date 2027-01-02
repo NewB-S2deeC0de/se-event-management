@@ -343,7 +343,8 @@ async function executePortableReleaseCore({manifest,payloads,guardBinding,guardP
       completed.push(record);previousRecordSha256=recordDigest(record);
       await durableRecord(durable,record);
     }
-    const receipt={format:'wms-portable-operation-receipt/v1',operationId,status:requireProtectedAuthorization?'EXECUTED_INACTIVE_PROTECTED_PATH':'QUALIFIED_LOCAL_ONLY',state:effectiveState,source,target,completedPhases:completed,releaseAuthorized:false,hostedMutation:false,createdAt:timestamp()};
+    const protectedExecution=requireProtectedAuthorization===true;
+    const receipt={format:'wms-portable-operation-receipt/v1',operationId,status:protectedExecution?'EXECUTED_PROTECTED_PATH':'QUALIFIED_LOCAL_ONLY',state:effectiveState,source,target,completedPhases:completed,releaseAuthorized:protectedExecution,hostedMutation:protectedExecution&&target.transport==='session-pooler'&&!String(target.projectRef).startsWith('local-'),createdAt:timestamp()};
     await durableRecord(durable,receipt);
     return receipt;
   }catch(error){

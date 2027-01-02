@@ -14,6 +14,7 @@ import {fileURLToPath} from 'node:url';
 import {executePortableQualification,makeGuardBinding,sha256,validateReleasePackage,loadProtectedAuthorization,GUARD_CHECK_NAMES,helperAclPostconditionsSql} from './portable-foundation-release.mjs';
 import {createPostgresReleaseAdapter,establishLocalH04BFixture,loadProtectedGuardPackage} from './protected-release-adapter.mjs';
 import {realtimeDenySql} from './realtime-deny.mjs';
+import {inventoryStatements} from './sql-statement-groups.mjs';
 
 const require=createRequire(new URL('../package.json',import.meta.url));
 const pg=require('pg');
@@ -105,7 +106,7 @@ async function runCanonicalBackfillQualification(client,output){
   }
 }
 
-async function writeGuardPackage(output,target,source,promotionSource,state){
+async function writeGuardPackage(output,target,source,promotionSource,state,payloads){
   const guardDir=join(output,'protected-guards');await mkdir(guardDir,{recursive:true,mode:0o700});
   const checksSql={
     bootstrap:`DO $g$ BEGIN IF current_user<>'postgres' OR current_database()<>'portable' THEN RAISE EXCEPTION 'guard identity'; END IF; END $g$;`,
@@ -122,11 +123,14 @@ async function writeGuardPackage(output,target,source,promotionSource,state){
   };
   const sourcePhase=Object.fromEntries(GUARD_CHECK_NAMES.map(name=>[name,`local-${name}`]));
   const checkpoint={bootstrap:'bootstrap-policy','010':'before-010','020':'before-020','030':'before-030','040':'before-040','post-010':'after-010','post-020':'after-020','post-030':'after-030','post-040':'after-040',postcleanup:'postcleanup',final:'independent-final-observation'};
-  const checks={};for(const [index,name] of GUARD_CHECK_NAMES.entries()){const sql=checksSql[name];const path=join(guardDir,`${name}.sql`);await writeFile(path,sql,{mode:0o600,flag:'wx'});const digest=sha256(sql);checks[name]={checkName:name,sourcePhase:sourcePhase[name],checkpoint:checkpoint[name],state:'LOCAL_SYNTHETIC',path:`${name}.sql`,sha256:digest,statementCount:1,statementHashes:[digest],sourceOrdinals:[1],checkpointOrder:[index+1]};}
+  const phaseCount=Object.fromEntries(phaseFiles.map(phase=>[phase,inventoryStatements(phase,payloads[phase]).length]));
+  const execution=name=>name==='bootstrap'?'before-phase':name==='postcleanup'?'after-postcleanup':name==='final'?'final-observation':'after-payload';
+  const currentPhase=name=>name.startsWith('post-')?name.slice(5):name;
+  const statementChecks=[];const checks={};for(const [index,name] of GUARD_CHECK_NAMES.entries()){const sql=checksSql[name];const path=join(guardDir,`${name}.sql`);await writeFile(path,sql,{mode:0o600,flag:'wx'});const digest=sha256(sql);const mode=execution(name);const phase=currentPhase(name);const after=mode==='after-payload'?phaseCount[phase]:undefined;checks[name]={checkName:name,sourcePhase:sourcePhase[name],checkpoint:checkpoint[name],state:'LOCAL_SYNTHETIC',path:`${name}.sql`,sha256:digest,statementCount:1,statementHashes:[digest],sourceOrdinals:[1],checkpointOrder:[index+1]};statementChecks.push({statementId:`local-${name}:1`,phase:`local-${name}`,ordinal:1,checkName:name,checkpoint:checkpoint[name],state:'LOCAL_SYNTHETIC',checkpointOrder:index+1,execution:mode,currentPhase:mode==='after-payload'?phase:undefined,currentAfterOrdinal:after,path:`${name}.sql`,sha256:digest});}
   const guardBinding=makeGuardBinding({preflightSha256:checks.bootstrap.sha256,postcleanupSha256:checks.postcleanup.sha256,policySha256:checks['010'].sha256,realtimeSha256:checks['020'].sha256,checkHashes:Object.fromEntries(GUARD_CHECK_NAMES.map(name=>[name,checks[name].sha256])),source,promotionSource,target});
   const checkpoints=Object.fromEntries(GUARD_CHECK_NAMES.map(name=>[name,{checkName:name,sourcePhase:sourcePhase[name],checkpoint:checkpoint[name],state:'LOCAL_SYNTHETIC',hash:checks[name].sha256,sourceOrdinals:[1],checkpointOrder:checks[name].checkpointOrder}]));
-  const statementMap={format:'wms-e6-checkpoint-map/v1',provenance:'LOCAL_SYNTHETIC_QUALIFICATION',completeStatementCoverage:false,entries:GUARD_CHECK_NAMES.map((name,index)=>({phase:`local-${name}`,ordinal:1,sha256:checks[name].sha256,checkName:name,checkpoint:checkpoint[name],state:'LOCAL_SYNTHETIC',checkpointOrder:index+1}))};
-  const guardManifest={format:'wms-protected-guard-package/v1',status:'PROTECTED_EXTERNAL',approvalStatus:'UNAPPROVED',releaseAuthorized:false,source,promotionSource,target,guardBinding,checks,checkpoints,statementMap};
+  const statementMap={format:'wms-e6-checkpoint-map/v1',provenance:'LOCAL_SYNTHETIC_QUALIFICATION',completeStatementCoverage:false,entries:statementChecks.map(statement=>({...statement,start:0,end:0,guardFileSha256:statement.sha256}))};
+  const guardManifest={format:'wms-protected-guard-package/v1',status:'PROTECTED_EXTERNAL',approvalStatus:'UNAPPROVED',releaseAuthorized:false,source,promotionSource,target,guardBinding,checks,checkpoints,statementMap,statementChecks};
   const manifestBytes=`${JSON.stringify(guardManifest,null,2)}\n`;await writeFile(join(guardDir,'guard-package.json'),manifestBytes,{mode:0o600,flag:'wx'});
   await writeFile(join(guardDir,'trust-anchor.json'),`${JSON.stringify({format:'wms-protected-guard-trust/v1',source,promotionSource,approvalStatus:'UNAPPROVED',releaseAuthorized:false,target,manifestSha256:sha256(manifestBytes),requiredChecks:[...GUARD_CHECK_NAMES]},null,2)}\n`,{mode:0o600,flag:'wx'});
   return {guardPackage:await loadProtectedGuardPackage({directory:guardDir,source,promotionSource,target}),guardBinding};
@@ -147,7 +151,7 @@ async function runState(state,packageData,rootOutput){
     const durable={write:async record=>writeFile(join(output,`${String(sequence++).padStart(2,'0')}-${record.phase??record.status}.json`),`${JSON.stringify(record,null,2)}\n`,{mode:0o600,flag:'wx'})};
     const target={projectRef:`local-${state.toLowerCase()}-fixture`,transport:'direct',tlsPolicy:'fixture-no-tls',database:'portable'};
     const currentCheckoutCommit=(await exec('git',['rev-parse','HEAD'])).stdout.trim();
-    const guardPackageData=await writeGuardPackage(join(rootOutput,state),target,packageData.manifest.source,currentCheckoutCommit,state);
+    const guardPackageData=await writeGuardPackage(join(rootOutput,state),target,packageData.manifest.source,currentCheckoutCommit,state,packageData.payloads);
     const guard=guardPackageData.guardBinding;
     const manifest={...packageData.manifest,protectedGuardBinding:guard,promotionSource:currentCheckoutCommit};
     const authorizationRecord={format:'wms-portable-qualification-authorization/v1',status:'ACTIVE',kind:'fixture-only',source:currentCheckoutCommit,historicalSource:packageData.manifest.source,checkoutCommit:currentCheckoutCommit,reference:`LOCAL-${state}-QUALIFICATION`,exclusive:true,advisoryOnly:false,scope:['PORTABLE_FOUNDATION_QUALIFICATION'],target,validUntil:new Date(Date.now()+300000).toISOString()};

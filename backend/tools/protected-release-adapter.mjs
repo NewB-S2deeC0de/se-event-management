@@ -7,7 +7,7 @@ import {lstat,readFile,realpath} from 'node:fs/promises';
 import {resolve,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {cleanupPostconditionsSql} from './materialize-foundation-candidate.mjs';
-import {splitSqlStatements} from './sql-statement-groups.mjs';
+import {doContainsDynamicMutation,splitSqlStatements} from './sql-statement-groups.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fail=code=>{throw Object.assign(new Error(code),{code})};
@@ -45,7 +45,7 @@ function assertGuardSql(name,sql){
  for(const statement of splitSqlStatements(sql)){
   const clean=statement.text.replace(/--[^\n]*(?:\n|$)/gu,' ').replace(/\/\*[\s\S]*?\*\//gu,' ').trim();
   if(/^(?:BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\s*;/iu.test(clean))fail(`GUARD_TRANSACTION_ESCAPE_${name}`);
-  if(/^DO\b/iu.test(clean)){if(/\bEXECUTE\s+(?:format\s*\(\s*)?['"]\s*(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE)\b/iu.test(clean))fail(`GUARD_DYNAMIC_MUTATION_${name}`);continue;}
+  if(/^DO\b/iu.test(clean)){if(doContainsDynamicMutation(clean))fail(`GUARD_DYNAMIC_MUTATION_${name}`);continue;}
   if(/^(?:CREATE|ALTER|DROP|GRANT|REVOKE|INSERT|UPDATE|DELETE|TRUNCATE|VACUUM|COPY)\b/iu.test(clean))fail(`GUARD_MUTATION_${name}`);
  }
  return sql;
@@ -76,11 +76,16 @@ export async function loadProtectedGuardPackage({directory,source,promotionSourc
  if(JSON.stringify(Object.keys(manifest.checkpoints??{}).sort())!==JSON.stringify([...requiredChecks].sort()))fail('GUARD_CHECKPOINT_MAPPING_REQUIRED');
  for(const name of requiredChecks){const checkpoint=manifest.checkpoints[name];const entry=manifest.checks[name];if(!checkpoint||checkpoint.checkName!==name||checkpoint.sourcePhase!==entry.sourcePhase||checkpoint.checkpoint!==entry.checkpoint||checkpoint.hash!==entry.sha256||checkpoint.state!==entry.state||JSON.stringify(checkpoint.sourceOrdinals)!==JSON.stringify(entry.sourceOrdinals)||JSON.stringify(checkpoint.checkpointOrder)!==JSON.stringify(entry.checkpointOrder))fail('GUARD_CHECKPOINT_MAPPING_REQUIRED');}
  const statementMap=manifest.statementMap;
- if(!statementMap||statementMap.format!=='wms-e6-checkpoint-map/v1'||!Array.isArray(statementMap.entries)||statementMap.entries.length===0)fail('GUARD_STATEMENT_MAP_REQUIRED');
+ const syntheticStatementMap=statementMap?.provenance==='LOCAL_SYNTHETIC_QUALIFICATION'&&statementMap.completeStatementCoverage===false;
+ if(!statementMap||statementMap.format!=='wms-e6-checkpoint-map/v1'||(!syntheticStatementMap&&(statementMap.provenance!=='SOURCE_DERIVED_RECONSTRUCTION'||statementMap.completeStatementCoverage!==true))||!Array.isArray(statementMap.entries)||statementMap.entries.length===0)fail('GUARD_STATEMENT_MAP_REQUIRED');
+ const statementChecks=Array.isArray(manifest.statementChecks)?manifest.statementChecks:null;
+ if(!syntheticStatementMap&&(!statementChecks||statementChecks.length!==statementMap.entries.length))fail('GUARD_STATEMENT_MAP_REQUIRED');
+ const loadedStatementChecks=[];
  const mappedKeys=new Set();let lastOrder=0;
- for(const item of statementMap.entries){if(!item||typeof item.phase!=='string'||!Number.isInteger(item.ordinal)||!/^[a-f0-9]{64}$/.test(item.sha256)||typeof item.checkName!=='string'||!requiredChecks.includes(item.checkName)||typeof item.checkpoint!=='string'||typeof item.state!=='string'||!Number.isInteger(item.checkpointOrder)||item.checkpointOrder<=lastOrder)fail('GUARD_STATEMENT_MAP_INVALID');const key=`${item.phase}:${item.ordinal}`;if(mappedKeys.has(key))fail('GUARD_STATEMENT_MAP_DUPLICATE');mappedKeys.add(key);lastOrder=item.checkpointOrder;const entry=manifest.checks[item.checkName];if(entry.sourcePhase!==item.phase||!entry.sourceOrdinals.includes(item.ordinal)||!entry.statementHashes.includes(item.sha256)||entry.checkpoint!==item.checkpoint||entry.state!==item.state)fail('GUARD_STATEMENT_MAP_BINDING');}
- if(statementMap.provenance==='RECOVERED_PROTECTED_E6'&&statementMap.completeStatementCoverage!==true)fail('GUARD_STATEMENT_MAP_INCOMPLETE');
- return Object.freeze({manifest,checks,base,statementMap,trust,manifestSha256:sha(manifestBytes),loadedFromDisk:true,[loadedGuard]:true});
+ if(syntheticStatementMap){for(const item of statementMap.entries){if(!item||typeof item.phase!=='string'||!Number.isInteger(item.ordinal)||typeof item.checkName!=='string'||!requiredChecks.includes(item.checkName)||!Number.isInteger(item.checkpointOrder)||item.checkpointOrder<=lastOrder)fail('GUARD_STATEMENT_MAP_INVALID');const key=`${item.phase}:${item.ordinal}`;if(mappedKeys.has(key))fail('GUARD_STATEMENT_MAP_DUPLICATE');mappedKeys.add(key);lastOrder=item.checkpointOrder;}}
+ if(syntheticStatementMap&&statementChecks){for(const statement of statementChecks){if(typeof statement.statementId!=='string'||typeof statement.path!=='string'||!/^[a-f0-9]{64}$/.test(statement.sha256))fail('GUARD_STATEMENT_CHECK_BINDING');const statementPath=resolve(base,statement.path);if(!statementPath.startsWith(base+sep))fail('GUARD_PATH_INVALID');await assertTrustedPath(statementPath);const statementBytes=await readFile(statementPath);if(sha(statementBytes)!==statement.sha256)fail('GUARD_STATEMENT_HASH_MISMATCH');assertGuardSql(statement.checkName,statementBytes.toString('utf8'));loadedStatementChecks.push({...statement,sql:statementBytes.toString('utf8')});}}
+ if(!syntheticStatementMap)for(const item of statementMap.entries){if(!item||typeof item.phase!=='string'||!Number.isInteger(item.ordinal)||!/^[a-f0-9]{64}$/.test(item.sha256)||!Number.isInteger(item.start)||!Number.isInteger(item.end)||item.start<0||item.end<item.start||typeof item.checkName!=='string'||!requiredChecks.includes(item.checkName)||typeof item.checkpoint!=='string'||typeof item.state!=='string'||!Number.isInteger(item.checkpointOrder)||item.checkpointOrder<=lastOrder||!['before-phase','after-payload','after-postcleanup','final-observation'].includes(item.execution))fail('GUARD_STATEMENT_MAP_INVALID');const key=`${item.phase}:${item.ordinal}`;if(mappedKeys.has(key))fail('GUARD_STATEMENT_MAP_DUPLICATE');mappedKeys.add(key);lastOrder=item.checkpointOrder;const entry=manifest.checks[item.checkName];if(entry.sourcePhase!==item.phase||!entry.sourceOrdinals.includes(item.ordinal)||!entry.statementHashes.includes(item.sha256)||entry.checkpoint!==item.checkpoint||entry.state!==item.state)fail('GUARD_STATEMENT_MAP_BINDING');const statement=statementChecks.find(candidate=>candidate.statementId===key);if(!statement||statement.path!==item.path||statement.sha256!==item.guardFileSha256||statement.checkpointOrder!==item.checkpointOrder||statement.execution!==item.execution)fail('GUARD_STATEMENT_CHECK_BINDING');const statementPath=resolve(base,statement.path);if(!statementPath.startsWith(base+sep))fail('GUARD_PATH_INVALID');await assertTrustedPath(statementPath);const statementBytes=await readFile(statementPath);if(sha(statementBytes)!==statement.sha256)fail('GUARD_STATEMENT_HASH_MISMATCH');assertGuardSql(`${item.checkName}-${item.checkpointOrder}`,statementBytes.toString('utf8'));loadedStatementChecks.push({...statement,sql:statementBytes.toString('utf8')});}
+ return Object.freeze({manifest,checks,base,statementMap,statementChecks:loadedStatementChecks,trust,manifestSha256:sha(manifestBytes),loadedFromDisk:true,[loadedGuard]:true});
 }
 
 export function assertGuardIdentity({guardPackage,source,target,guardBinding}){
@@ -139,6 +144,13 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
   const result=await query("SELECT rolname,rolcanlogin,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolinherit FROM pg_catalog.pg_roles WHERE rolname=ANY($1::text[])",[wmsRoles]);
   if(result.rows.length!==wmsRoles.length||result.rows.some(row=>row.rolsuper||row.rolbypassrls||row.rolcreatedb||row.rolcreaterole||row.rolinherit||row.rolcanlogin!==(row.rolname==='wms_app_runtime')))fail('WMS_ROLE_FLAGS');
  };
+ const hasStatementMap=Array.isArray(guardPackage.statementChecks)&&guardPackage.statementChecks.length>0;
+ const runMappedGuard=async(db,name,{execution,currentPhase,currentAfterOrdinal}={})=>{
+  if(!hasStatementMap)return false;
+  const statements=guardPackage.statementChecks.filter(statement=>statement.checkName===name&&statement.execution===execution&&(currentPhase===undefined||statement.currentPhase===currentPhase)&&(currentAfterOrdinal===undefined||statement.currentAfterOrdinal===currentAfterOrdinal)).sort((a,b)=>a.checkpointOrder-b.checkpointOrder);
+  for(const statement of statements)await db.query(statement.sql);
+  return statements.length>0;
+ };
  return {
   kind:localQualification?'protected-pg-qualification-adapter':'protected-pg-adapter',
   preflight:async()=>{
@@ -168,7 +180,10 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
   commit:async()=>query('COMMIT'),
   rollback:async()=>query('ROLLBACK'),
   guardBefore:async step=>{
-   await runGuard(client,step);
+   if(hasStatementMap){
+    if(step==='bootstrap-roles')await runMappedGuard(client,'bootstrap',{execution:'before-phase'});
+    else if(['020','030','040'].includes(step))await runMappedGuard(client,step,{execution:'before-phase'});
+   }else await runGuard(client,step);
    if(step==='010'){
     const rows=(await query("SELECT r.rolname AS role,mr.rolname AS member,gr.rolname AS grantor,m.admin_option AS admin,m.set_option AS set,m.inherit_option AS inherit FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles mr ON mr.oid=m.member JOIN pg_roles gr ON gr.oid=m.grantor WHERE r.rolname=ANY($1::text[]) AND mr.rolname='postgres' ORDER BY 1",[[...wmsRoles,plan.owner,plan.deployer]])).rows;
     const actual=new Set(rows.map(row=>`${row.role}|${row.member}|${row.grantor}|${row.admin}|${row.set}|${row.inherit}`));
@@ -197,8 +212,8 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
    if(!sessionUser)fail('EXECUTOR_SESSION_NOT_BOUND');
    for(const role of ownerRoles){await query(`GRANT ${qi(role)} TO postgres WITH ADMIN FALSE, INHERIT TRUE, SET TRUE`);await query(`GRANT CREATE ON SCHEMA wms TO ${qi(role)}`);}
   },
-  applyPayload:async(_step,payload)=>{if(typeof payload!=='string'||/^\s*BEGIN;|\bCOMMIT;\s*$/m.test(payload))fail('PAYLOAD_TRANSACTION_ESCAPE');await query(payload);},
-  assertRealtimeDeny:async step=>{await runGuard(client,step,step.match(/^(010|020|030|040)$/u)?'post':'pre');},
+  applyPayload:async(step,payload)=>{if(typeof payload!=='string'||/^\s*BEGIN;|\bCOMMIT;\s*$/m.test(payload))fail('PAYLOAD_TRANSACTION_ESCAPE');if(!hasStatementMap){await query(payload);return;}const statements=splitSqlStatements(payload);for(const [index,statement] of statements.entries()){await query(statement.text);const ordinal=index+1;for(const name of [step,`post-${step}`])await runMappedGuard(client,name,{execution:'after-payload',currentPhase:step,currentAfterOrdinal:ordinal});}},
+  assertRealtimeDeny:async step=>{if(hasStatementMap){if(step==='postcleanup')await runMappedGuard(client,'postcleanup',{execution:'after-postcleanup'});return;}await runGuard(client,step,step.match(/^(010|020|030|040)$/u)?'post':'pre');},
   assertWmsPostconditions:async step=>{await roleFlags();if(step==='020'){
     const row=(await query("SELECT count(*)::int AS n FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='wms' AND p.proname IN ('trim_input','lock_actor','project_workshop')")).rows[0];if(row.n!==3)fail('HELPER_POSTCONDITION');
    }if(step==='030'){
@@ -227,7 +242,7 @@ export function createPostgresReleaseAdapter({client,freshClient,guardPackage,gu
     if(observerIdentity?.current_user!==(plan.executorRole??'postgres')||observerIdentity?.session_user!==observerIdentity?.current_user||observerIdentity?.database!==(target.database??'postgres')||observerIdentity?.read_only!=='off')fail('FINAL_OBSERVER_IDENTITY_MISMATCH');
     const row=(await observer.query("SELECT count(*)::int AS n FROM pg_roles WHERE rolname=ANY($1::text[])",[wmsRoles])).rows[0];if(row.n!==4)fail('FINAL_ROLE_OBSERVATION');
     const memberships=(await observer.query("SELECT count(*)::int AS n FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles mr ON mr.oid=m.member WHERE r.rolname=ANY($1::text[]) AND mr.rolname='postgres'",[[...wmsRoles,plan.owner,plan.deployer]])).rows[0];if(memberships.n!==6)fail('FINAL_H04B_OBSERVATION');
-    await assertNoTemporaryAuthority(observer);await exactMemberships(observer);await runGuard(observer,'independent-final-observation');
+    await assertNoTemporaryAuthority(observer);await exactMemberships(observer);if(hasStatementMap)await runMappedGuard(observer,'final',{execution:'final-observation'});else await runGuard(observer,'independent-final-observation');
    }finally{await observer.end().catch(()=>{});}
   },
  };
